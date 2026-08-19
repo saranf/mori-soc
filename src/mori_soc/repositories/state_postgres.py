@@ -941,11 +941,17 @@ class PostgresStateRepository(StateRepository):
                             "period_start", "period_end")),
         "cycle_control": ("gov_cycle_controls", "cycle_control_id",
                          ("cycle_id", "control_ref", "evidence_status", "assessment_status")),
+        # v0.6 — 세부점검 정의(schema/024). 통제 아래의 실제 평가 단위.
+        "check_definition": ("gov_check_definitions", "check_id",
+                            ("framework_version_id", "control_definition_id", "check_uid",
+                             "display_code", "sequence", "title", "question_text",
+                             "content_hash")),
     }
     # nullable FK 컬럼 — 빈 문자열은 NULL 로 저장(존재하지 않는 ''을 참조하지 않도록).
     _NULLIFY_EMPTY_GOV = {("assurance_cycle", "scope_snapshot_id")}
     # backfill FK 순서 — 부모가 먼저 정규 테이블에 있어야 자식 FK 가 통과한다.
     _BACKFILL_ORDER = ("framework", "framework_version", "control_definition",
+                       "check_definition",
                        "organization_control", "scope_snapshot", "evidence_contract",
                        "evidence_mapping", "control_relationship",
                        "assurance_cycle", "cycle_control")

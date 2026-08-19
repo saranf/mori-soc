@@ -5,8 +5,8 @@
 - CORE = 스키마 구조 · 정본 경계 · rollup 판정 규칙 · API 계약
 - MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
 
-CORE: 3
-MINOR: 4
+CORE: 4
+MINOR: 6
 
 ---
 
@@ -71,3 +71,36 @@ DB·HTTP 클라이언트 없이 돌고, PR2 의 `governance_catalog_adapter` 가
 - 카탈로그 접근이 `routes/compliance.py` 의 `_merged_catalog()` 한 곳으로 모여 있어
   전환 지점이 하나였다. 90KB 라우트를 분해하지 않고도 정본을 바꿀 수 있었다.
 - `ctx.state_repo.load_governance("control_definition")` 이 governance 읽기 표면이다.
+
+---
+
+## PR3 — 버전 고정 CheckDefinition
+
+### CORE-4 — 세부점검 콘텐츠는 `standards/` 에 두고 런타임은 JSON 아티팩트로 읽는다
+런타임 이미지에 PyYAML 이 없어도 동작해야 한다(`control_catalog.py` 와 같은 제약).
+그래서 저작은 `standards/isms-p/2023/{checks,playbooks}/*.yaml` 로 하고,
+`scripts/build_checks_catalog.py` 가 `src/mori_soc/data/checks_catalog.json` 으로 굽는다.
+loader 는 `controls/` 와 `standards/` 를 **둘 다** 보므로 194개 파일 이관은 v0.7 로 미룰 수 있다.
+
+### MINOR-5 — playbook 조회는 uid 를 정규화해서 비교한다
+저장 레코드의 `check_uid` 는 slug(소문자, `2.5.1-c01`)이고 콘텐츠 파일은 표시 형태
+(`2.5.1-C01`)를 쓴다. 처음 구현은 원문 비교라 **playbook 이 21건 전부 조용히 안 붙었다**.
+테스트(`test_every_authored_check_has_a_playbook_entry`)가 잡아서 양쪽 정규화로 고쳤다.
+조용히 비는 연결은 화면에서 "안내 없음"으로 보일 뿐 오류가 나지 않아 특히 위험하다.
+
+### MINOR-6 — 아티팩트 간 카운트 교차검증
+`project_status.json`(콘텐츠에서 셈)과 `checks_catalog.json`(별도로 셈)이 세부점검 수를
+다르게 말하면 둘 중 하나가 거짓말이다. 두 값이 같아야 통과하는 테스트를 추가했다.
+
+### 파일럿 저작 결과
+2.5 인증 및 권한관리 6개 통제에 **세부점검 21건 + playbook 21건**(전 점검 1:1).
+`manifest.yaml` 에 `content_origin: mori_summary` · `official_text_included: false` 를 명시해
+**공식 고시 원문이 아님**을 콘텐츠 자체가 선언한다. 테스트가 이 표기를 강제한다.
+playbook 의 `caveats`(이 증적으로는 증명할 수 없는 것)가 비면 테스트가 실패한다.
+
+### 실 DB 확인 (기록용)
+- `schema/024` 가 **기존 볼륨**에 자가치유 경로로 적용됨(제약·인덱스 포함),
+  `schema_migrations` 에 이력 기록 확인 → ADR-0004 에 따라 파일 확정.
+- `check_definition` 저장소 왕복 21건 무손실(컬럼 + JSONB).
+- governance 에 194개 통제를 적재한 상태로 전체 스위트 667건 통과 —
+  PR2 의 정본 전환이 폴백이 아니라 **실제 governance 경로로** 검증됐다.
