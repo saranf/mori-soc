@@ -1,0 +1,50 @@
+# MORI v0.6 — 의사결정 로그
+
+`docs/V06_REFACTOR_PLAN.ko.md` 실행 중 계획서에 명시되지 않은 추가 결정을 기록한다.
+
+- CORE = 스키마 구조 · 정본 경계 · rollup 판정 규칙 · API 계약
+- MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
+
+CORE: 2
+MINOR: 3
+
+---
+
+## PR1 — establish v0.6 control-to-evidence boundaries
+
+### CORE-1 — 적용된 마이그레이션 파일은 불변 (ADR-0004)
+`state_postgres.apply_schema()` 가 적용 이력을 체크섬으로 추적하고, 이미 적용된 파일이
+바뀌면 운영 부팅을 중단한다(C3 게이트). 계획서에는 이 제약이 없었다. v0.6 은 스키마를
+여러 개 추가하므로 규율로 승격했다 — 기존 `*.sql` 수정 금지, 항상 새 번호,
+DDL 은 재적용 가능(`IF NOT EXISTS`), 스키마 파일은 테스트 통과 후 확정.
+
+### CORE-2 — rollup 은 control_definition 을 가리키는 cycle_control 행만 갱신 (ADR-0005)
+`gov_cycle_controls.control_ref` 는 FK 가 아닌 TEXT 이고 `_require_control_ref()` 가
+확인하듯 control_definition 과 organization_control 을 **둘 다** 가리킬 수 있다. 반면
+check 는 `control_definition_id` FK 를 갖는다. 조인이 1:1 이 아니므로 PR4 착수 전에
+범위를 좁혔다 — 기준 통제 행만 갱신, 내부통제 전파는 v0.7. 조용히 틀리는 것보다
+명시적으로 좁히고 그렇다고 말하는 편이 낫다.
+
+### MINOR-1 — 문서 숫자는 인라인 마커로 생성한다
+계획서는 "README 숫자 자동 생성 / CI 정합성 검사"까지만 정했고 방식은 미정이었다.
+처음엔 prose 정규식 스캔을 시도했으나 `draft-07`·`iso27001`·"결함 10~15로 확장" 같은
+무관한 숫자를 잡아 오탐이 심했다. `<!--ps:reviewed-->58<!--/ps-->` 인라인 마커를 두고
+`build_project_status.py` 가 그 안의 값만 덮어쓰는 방식으로 바꿨다. prose 를 자유롭게
+고쳐도 숫자는 항상 정본에서 오고, 오탐이 0 이다.
+
+### MINOR-2 — ADR 은 `docs/adr/NNNN-<slug>.md`
+디렉터리가 없어 신설했다. 4자리 번호 + kebab-case 슬러그 + `docs/adr/README.md` 색인.
+
+### MINOR-3 — characterization test 는 서비스 계층에 건다
+`/controls/*` 라우트가 아니라 `services/control_catalog.py` 의 공개 함수
+(`load_catalog`·`build_tree`·`build_control_detail`·`maturity_summary`)에 걸었다.
+DB·HTTP 클라이언트 없이 돌고, PR2 의 `governance_catalog_adapter` 가 재현해야 하는
+계약과 정확히 같은 표면이다.
+
+### 작업 중 확인된 사실 (결정 아님, 기록용)
+- 문서 드리프트의 방향이 계획서 서술과 반대였다. 실제 `status: reviewed` 는 58건이고
+  메인 README 의 58 이 정확했다. stale 한 쪽은 `controls/README.md` 의 14(+결함 5)였다.
+- ISO 27001 통제 레코드에는 `section` 필드가 없다(ISMS-P 에만 있다). adapter 가 빈
+  `section` 을 채우면 트리 그룹이 하나 더 생겨 화면이 달라진다.
+- `build_tree()['meta']` 가 통제·reviewed·매핑·결함 수를 독립적으로 세고 있어
+  `project_status.json` 과 교차검증하는 테스트를 추가했다.

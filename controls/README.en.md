@@ -4,7 +4,8 @@
 
 The core asset of MORI's **identity pivot (Phase 2)**. It structures — machine-readably — **which certification criterion each of the five sources' operational data serves as evidence for** (Zabbix/Wazuh/Fleet/Trivy/Loki). It's an **independent track** with no code dependency, so it can be filled in parallel with poller work and published to the community as it completes.
 
-> Status: **live** — ISMS-P 2023 **101** + ISO 27001:2022 Annex A **93** = **194 controls** (all with KO/EN titles). 14 of them are `reviewed` (evidence sources wired); the rest are `draft` skeletons (titles need verification against the official standard). 61 mappings, 5 defects. Browsable and **editable in the Compliance tab tree**; control_status persists to `schema/009`. Coverage lite ~24% / full ~30% (honest ceiling). Next: grow to 10~15 defects.
+> Status: **live** — ISMS-P 2023 **101** + ISO 27001:2022 Annex A **93** = **<!--ps:controls-->194<!--/ps--> controls** (all with KO/EN titles). <!--ps:reviewed-->58<!--/ps--> of them are `reviewed` (evidence sources wired); the remaining <!--ps:draft-->136<!--/ps--> are `draft` skeletons (titles need verification against the official standard). <!--ps:mappings-->61<!--/ps--> mappings, <!--ps:defects-->6<!--/ps--> defects. Browsable and **editable in the Compliance tab tree**; control_status persists to `schema/009`. Coverage lite ~24% / full ~30% (honest ceiling). Next: grow to 10~15 defects.
+> These numbers come from `src/mori_soc/data/project_status.json` (single source) — do not hand-edit; re-generate with `python scripts/build_project_status.py`.
 
 ## Layout
 
