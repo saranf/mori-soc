@@ -5,8 +5,8 @@
 - CORE = 스키마 구조 · 정본 경계 · rollup 판정 규칙 · API 계약
 - MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
 
-CORE: 5
-MINOR: 6
+CORE: 6
+MINOR: 7
 
 ---
 
@@ -137,3 +137,32 @@ playbook 의 `caveats`(이 증적으로는 증명할 수 없는 것)가 비면 �
 - as-of 재생: T0 not_assessed · T1 effective · T2 ineffective — 감사시점 재현 성립
 - 판단 근거 스냅샷 2건 보존, 저장소 왕복 4/4
 - schema/025 가 기존 볼륨에 적용됨 → ADR-0004 에 따라 파일 확정
+
+---
+
+## PR5 — check ↔ 증적 링크 + Gap 을 세부점검에 연결
+
+### CORE-6 — 증적은 (kind, ref) 쌍으로 가리키고 FK 를 걸지 않는다
+증적이 이미 여러 테이블에 나뉘어 산다(`control_evidence`·`ui_evidence_events`·
+`ui_evidence_approvals`) + 파일이 아예 없는 증적(NAS 경로·Zabbix 이벤트·커밋 해시)도
+1급 시민이다. 통합 `evidence_records` 를 지금 만들면 정본이 셋이 되므로 v0.7 로 미루고,
+링크 테이블이 `evidence_kind` + `evidence_ref` 로 가리키게 했다.
+`observed_at`(관측 시점)을 `created_at`(링크 생성 시점)과 분리해 신선도는 관측 기준으로 본다.
+
+원칙: **연결은 사실을 만들지 않는다.** `derive_evidence_status()` 는 증적 상태만 움직이고
+`approved`·`reviewed` 같은 사람의 결론은 절대 만들지 않는다. 관측 시점을 모르는 증적을
+'최신'으로 봐주지도 않는다.
+
+### MINOR-7 — 026 결함을 보정 마이그레이션(028)으로 고쳤다
+`gov_check_evidence_links` 에 `updated_at` 을 넣지 않아 저장소의 범용 governance upsert가
+`UndefinedColumn` 으로 실패했다(다른 gov_* 12개 테이블은 전부 보유). **026 이 이미 적용된
+뒤였으므로 파일을 고치면 체크섬 드리프트로 부팅이 중단된다.** ADR-0004 대로 026 을 그대로 두고
+`028_check_evidence_links_updated_at.sql` 로 앞으로 고쳤다. 규율이 실제로 작동한 첫 사례다.
+
+### 확인 (실 Postgres 16)
+- 소스 → 세부점검 매핑이 **콘텐츠에서** 나온다: ldap 15건 · account_recon 8건 · code_review 1건.
+  통제 전체가 아니라 점검 단위라 무엇이 안 덮이는지가 드러난다.
+- 링크 왕복 2/2. 파일 없는 증적(`ldap:export:...`, `\\security-nas\...`)이 그대로 보존됨.
+- Gap 왕복에서 `check_id` 보존 — "2.5.1 이 문제"가 아니라 "2.5.1-C02 가 문제"라고 말할 수 있다.
+- 2.5.1 rollup 은 여전히 ineffective 이면서 evidence 는 approved — 증적을 붙여도 판정은
+  사람 몫이라는 원칙이 실환경에서 유지된다.
