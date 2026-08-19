@@ -196,3 +196,23 @@ playbook 의 `caveats`(이 증적으로는 증명할 수 없는 것)가 비면 �
 근거 `2.5.1-C02 ineffective`, 링크 요약(자동 1 / 수기 1), 심사원 focus·caveats 동반.
 `1.1.1` → `checks_defined=false` 로 정직하게 응답.
 미저작 playbook 은 404 로 "아직 저작되지 않았습니다".
+
+---
+
+## 마무리 — v0.6 전 주기 E2E
+
+`tests/test_v06_full_cycle_e2e.py` — 목표 문장을 그대로 재생하는 시나리오 하나.
+
+    import → 통제 194 → 세부점검 → 2026 주기 → 증적 ingest → 사람 review
+    → 한 점검 Fail → Gap → 조치 → 새 증적 → 재검증 → close
+    → 통제 effective → as-of 재현 → 직렬화 왕복 후 동일 재현
+
+DB 없이 순수 서비스로 돈다 — 어디서든 실행돼야 회귀를 늘 잡는다. 이 파일이 그린이면
+다음 네 가지가 코드로 증명된 것이다.
+
+1. 증적을 붙였다고 통제가 평가된 것이 되지 않는다.
+2. 하나가 실패하면 통제는 실패다. 대부분 통과가 준수로 바뀌지 않는다.
+3. 증적이 approved 여도 판정은 ineffective 일 수 있다.
+4. 나중의 성공이 과거의 실패를 덮지 않는다(as-of 재현).
+
+STOP REASON: ALL_PRS_DONE
