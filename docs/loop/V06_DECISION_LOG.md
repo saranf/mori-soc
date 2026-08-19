@@ -5,7 +5,7 @@
 - CORE = 스키마 구조 · 정본 경계 · rollup 판정 규칙 · API 계약
 - MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
 
-CORE: 4
+CORE: 5
 MINOR: 6
 
 ---
@@ -104,3 +104,36 @@ playbook 의 `caveats`(이 증적으로는 증명할 수 없는 것)가 비면 �
 - `check_definition` 저장소 왕복 21건 무손실(컬럼 + JSONB).
 - governance 에 194개 통제를 적재한 상태로 전체 스위트 667건 통과 —
   PR2 의 정본 전환이 폴백이 아니라 **실제 governance 경로로** 검증됐다.
+
+---
+
+## PR4 — CheckAssessment + roll-up (v0.6 의 심장)
+
+### CORE-5 — rollup 상태 서열을 고정한다
+"가장 약한 미해결 점검"을 고르려면 무엇이 더 약한지에 대한 **명시적 서열**이 있어야 한다.
+계획서에는 규칙만 있고 서열이 없었다.
+
+    판정(약→강): design_deficient · ineffective · remediation_required · not_assessed
+                 · implemented · operating · exception_approved · effective
+    증적(약→강): missing · superseded · stale · partial · available · reviewed · approved
+
+`not_assessed`(모름)를 확인된 실패보다 뒤에 둔 이유: 모름은 나쁜 소식이지만 확인된 실패보다
+더 강한 부정 신호는 아니다. 다만 모름이 가려지지 않도록 **미해결 점검은 대표값이 무엇이든
+전부 `reason` 에 나열**한다. 어휘 밖의 값은 가장 약한 것으로 취급한다 — 모르는 상태를
+좋게 봐주지 않는다. 서열이 바뀌면 과거 판정의 의미가 달라지므로 테스트로 고정했다.
+
+### 설계 노트 (결정 아님)
+- `gov_check_assessments.check_definition_id` 에 **FK 를 걸지 않았다**. 세부점검이 저작되지
+  않은 통제는 런타임에서 암묵 default check(-C00)로 폴백하는데, 그 폴백은 테이블에 없는
+  계산상의 존재다. `cycle_control.control_ref` 와 같은 이유·같은 방식(서비스층 검증).
+- override 는 계산값(`computed`)을 지우지 않고 함께 남긴다. 무엇을 무엇으로 뒤집었는지
+  남지 않으면 override 가 은폐가 된다. rationale 이 비면 예외를 던진다.
+
+### 실 DB 확인 (기록용)
+2026 인증주기 + 2.5.1 통제 + 세부점검 4건으로 전 구간 확인:
+- T1 전부 effective → 통제 effective
+- T2 에서 C02 만 ineffective(퇴직자 계정 잔존) → **통제 ineffective, 증적은 approved 유지**
+  → 증적과 판정의 분리가 실제로 표현된다
+- as-of 재생: T0 not_assessed · T1 effective · T2 ineffective — 감사시점 재현 성립
+- 판단 근거 스냅샷 2건 보존, 저장소 왕복 4/4
+- schema/025 가 기존 볼륨에 적용됨 → ADR-0004 에 따라 파일 확정

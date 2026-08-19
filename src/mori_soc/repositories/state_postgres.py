@@ -946,6 +946,12 @@ class PostgresStateRepository(StateRepository):
                             ("framework_version_id", "control_definition_id", "check_uid",
                              "display_code", "sequence", "title", "question_text",
                              "content_hash")),
+        # v0.6 — 주기별 세부점검 판정(schema/025). 증적 상태와 판정 상태는 서로 독립이다.
+        "check_assessment": ("gov_check_assessments", "check_assessment_id",
+                            ("cycle_id", "cycle_control_id", "check_definition_id",
+                             "applicability", "assessment_status", "evidence_status",
+                             "assignee", "reviewer", "due_date", "assessment_note",
+                             "reviewed_at", "reviewed_by", "revision")),
     }
     # nullable FK 컬럼 — 빈 문자열은 NULL 로 저장(존재하지 않는 ''을 참조하지 않도록).
     _NULLIFY_EMPTY_GOV = {("assurance_cycle", "scope_snapshot_id")}
@@ -954,7 +960,7 @@ class PostgresStateRepository(StateRepository):
                        "check_definition",
                        "organization_control", "scope_snapshot", "evidence_contract",
                        "evidence_mapping", "control_relationship",
-                       "assurance_cycle", "cycle_control")
+                       "assurance_cycle", "cycle_control", "check_assessment")
 
     def load_governance(self, kind: str) -> list[dict[str, Any]]:
         spec = self._NORMALIZED_GOV.get(kind)

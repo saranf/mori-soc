@@ -39,6 +39,11 @@ __all__ = [
     "load_playbook",
     "playbook_for_check",
     "authoring_summary",
+    "CHECK_JUDGMENTS",
+    "UNRESOLVED_ASSESSMENTS",
+    "build_check_assessment",
+    "apply_check_assessment_update",
+    "check_assessment_as_of",
 ]
 
 # 적용 판단의 기준이 되는 범위 어휘. 콘텐츠가 이 밖의 값을 쓰면 검증에서 잡는다.
@@ -322,3 +327,138 @@ def authoring_summary() -> dict[str, Any]:
         "playbook_controls": int(meta.get("playbook_controls") or 0),
         "manifests": list(meta.get("manifests") or []),
     }
+
+
+# ── CheckAssessment — 인증주기별 세부점검 판정 ──────────────────────────────────
+# gov_cycle_controls 와 같은 철학을 세부점검 층에 그대로 적용한다.
+#   - evidence_status(사실)와 assessment_status(사람 판단)를 끝까지 분리
+#   - 제자리 갱신 + append-only history → 특정 감사시점 재현(as-of)
+#   - 판단에 이르면 그 근거를 불변 스냅샷으로 고정 → 이후 증적이 바뀌어도 과거 판단이 남는다
+
+# 판단(사람의 결론)에 이른 상태. 단순 진행 상태와 구분해 근거를 고정한다.
+CHECK_JUDGMENTS = ("design_deficient", "implemented", "operating", "ineffective",
+                   "effective", "exception_approved", "remediation_required")
+
+# 아직 해소되지 않은 판정 — rollup 이 '가장 약한 미해결 점검'을 고를 때의 대상.
+UNRESOLVED_ASSESSMENTS = ("not_assessed", "design_deficient", "implemented",
+                          "ineffective", "remediation_required")
+
+
+def build_check_assessment(
+    *,
+    cycle_id: str,
+    cycle_control_id: str,
+    check_definition_id: str,
+    assignee: str = "",
+    reviewer: str = "",
+    due_date: str = "",
+    applicability: str = "pending_assessment",
+    now: str = "",
+    created_by: str = "",
+) -> dict[str, Any]:
+    """주기별 세부점검 판정 인스턴스.
+
+    초기값을 첫 history 항목에 `changed` 로 박아 둔다 — as-of 재생이 생성 시점 상태를
+    정확히 복원하려면 시작점이 이력에 있어야 한다(`build_cycle_control` 과 동일).
+    """
+    ca_id = f"{_slug(cycle_id)}:{_slug(check_definition_id)}"
+    initial = {
+        "applicability": applicability,
+        "evidence_status": "missing",
+        "assessment_status": "not_assessed",
+        "assignee": assignee,
+        "reviewer": reviewer,
+    }
+    return {
+        "id": ca_id,
+        "check_assessment_id": ca_id,
+        "cycle_id": cycle_id,
+        "cycle_control_id": cycle_control_id,
+        "check_definition_id": check_definition_id,
+        **initial,
+        "due_date": due_date,
+        "assessment_note": "",
+        "reviewed_at": "",
+        "reviewed_by": "",
+        "revision": 0,
+        "created_at": now,
+        "created_by": created_by,
+        "updated_at": now,
+        "history": [{"ts": now, "actor": created_by, "action": "created",
+                     "changed": dict(initial)}],
+    }
+
+
+def apply_check_assessment_update(
+    ca: dict[str, Any],
+    *,
+    actor: str,
+    now: str,
+    evidence_status: str = "",
+    assessment_status: str = "",
+    applicability: str = "",
+    assignee: str = "",
+    reviewer: str = "",
+    note: str = "",
+    rationale: str = "",
+    evidence_set_hash: str = "",
+) -> dict[str, Any]:
+    """판정 갱신(제자리 + append-only history).
+
+    실제로 값이 바뀐 필드만 `changed` 로 남긴다 — 변화 없는 갱신은 이력을 더럽히고
+    as-of 재생을 느리게만 한다.
+
+    `assessment_status` 가 **판단**에 이르면 그 판단이 근거한 증적 집합 해시·평가자·
+    시각·근거를 불변 스냅샷으로 append 한다. 이후 증적이 추가·폐기돼도 "그때 무엇을 보고
+    그렇게 판단했는가"가 남아야 감사시점 재현이 성립한다.
+    """
+    changed: dict[str, Any] = {}
+    for field, val in (("evidence_status", evidence_status),
+                       ("assessment_status", assessment_status),
+                       ("applicability", applicability),
+                       ("assignee", assignee),
+                       ("reviewer", reviewer)):
+        if val and ca.get(field) != val:
+            changed[field] = val
+            ca[field] = val
+    if note and ca.get("assessment_note") != note:
+        changed["assessment_note"] = note
+        ca["assessment_note"] = note
+
+    if not changed:
+        return ca
+
+    if assessment_status in CHECK_JUDGMENTS and "assessment_status" in changed:
+        prior = ca.get("assessments") or []
+        ca.setdefault("assessments", []).append({
+            "assessment_version": len(prior) + 1,
+            "status": assessment_status,
+            "evidence_set_hash": evidence_set_hash,
+            "assessed_by": actor,
+            "assessed_at": now,
+            "rationale": rationale,
+        })
+        ca["reviewed_at"] = now
+        ca["reviewed_by"] = actor
+
+    ca["revision"] = int(ca.get("revision") or 0) + 1
+    ca["updated_at"] = now
+    ca.setdefault("history", []).append(
+        {"ts": now, "actor": actor, "action": "updated", "changed": changed})
+    return ca
+
+
+def check_assessment_as_of(ca: dict[str, Any], as_of_ts: str) -> dict[str, Any]:
+    """history 를 재생해 특정 시점의 판정 상태를 재현한다(감사시점 조회).
+
+    `cycle_control_as_of` 와 같은 규칙 — 이력 순서대로 재생하되 as_of 이후는 보지 않는다.
+    """
+    state = {"evidence_status": "missing", "assessment_status": "not_assessed",
+             "applicability": "pending_assessment", "assignee": "", "reviewer": ""}
+    for h in ca.get("history") or []:
+        if str(h.get("ts") or "") > as_of_ts:
+            break
+        for k, v in (h.get("changed") or {}).items():
+            state[k] = v
+    state["as_of"] = as_of_ts
+    return state
