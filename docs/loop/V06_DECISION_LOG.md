@@ -5,8 +5,8 @@
 - CORE = 스키마 구조 · 정본 경계 · rollup 판정 규칙 · API 계약
 - MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
 
-CORE: 2
-MINOR: 3
+CORE: 3
+MINOR: 4
 
 ---
 
@@ -48,3 +48,26 @@ DB·HTTP 클라이언트 없이 돌고, PR2 의 `governance_catalog_adapter` 가
   `section` 을 채우면 트리 그룹이 하나 더 생겨 화면이 달라진다.
 - `build_tree()['meta']` 가 통제·reviewed·매핑·결함 수를 독립적으로 세고 있어
   `project_status.json` 과 교차검증하는 테스트를 추가했다.
+
+---
+
+## PR2 — governance 를 카탈로그 단일 정본으로
+
+### CORE-3 — ControlDefinition.metadata 에 구 카탈로그 필드를 보존한다
+`plan_catalog_import()` 는 domain·section·title_en·intent·evidence_sources·status 를
+**버리고 있었다**. 이대로 governance 를 정본으로 삼으면 전환 즉시 트리 그룹·영문 제목·
+검토 상태가 사라진다. `build_control_definition(metadata=...)` 를 추가하고 import 가
+이 필드들을 metadata 로 보존하게 했다. 기존 레코드의 `content_hash` 를 흔들지 않도록
+**metadata 는 값이 있을 때만 키를 만든다**. 실제 194개 전수 왕복이 무손실임을
+`tests/test_governance_catalog_adapter.py` 가 순서까지 포함해 증명한다.
+
+### MINOR-4 — 정본 전환은 "데이터가 있을 때만" 일어난다
+`load_catalog_from_repo()` 는 governance 가 비었거나 조회가 실패하면 **None** 을 돌려주고
+호출자가 콘텐츠 패키지로 폴백한다. 신규 설치에서 빈 governance 를 사실로 내보내
+"통제 0개" 화면을 만들지 않기 위해서다. 덕분에 전환이 언제든 되돌릴 수 있고,
+`_merged_catalog()` 한 곳만 바꿔 `/controls/*` 전체가 governance 를 읽는다.
+
+### 작업 중 확인된 사실 (결정 아님, 기록용)
+- 카탈로그 접근이 `routes/compliance.py` 의 `_merged_catalog()` 한 곳으로 모여 있어
+  전환 지점이 하나였다. 90KB 라우트를 분해하지 않고도 정본을 바꿀 수 있었다.
+- `ctx.state_repo.load_governance("control_definition")` 이 governance 읽기 표면이다.
