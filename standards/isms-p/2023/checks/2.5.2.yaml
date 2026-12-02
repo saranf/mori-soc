@@ -1,0 +1,37 @@
+control: "2.5.2"
+control_title_ko: "사용자 식별"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.2-C01"
+    title_ko: "계정이 개인별로 유일하게 부여되는가"
+    title_en: "Is each account uniquely assigned to an individual"
+    question_ko: "한 계정을 여러 사람이 함께 쓰지 않으며, 계정과 실제 사용자가 1:1로 대응되는가?"
+    question_en: "Is each account used by exactly one person, with a 1:1 account-to-user mapping?"
+    intent_ko: "공용 계정은 행위의 책임 주체를 지워 버려 이후의 모든 감사 추적을 무력화한다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["계정 목록과 사용자 대사표"]
+    automated_sources: [ldap, account_recon]
+
+  - check_uid: "2.5.2-C02"
+    title_ko: "불가피한 공용 계정이 통제되는가"
+    title_en: "Are unavoidable shared accounts controlled"
+    question_ko: "기술적으로 불가피한 공용·시스템 계정이 목록화되고, 사용 사유와 책임자가 지정되어 있는가?"
+    question_en: "Are technically unavoidable shared/system accounts inventoried with a documented reason and owner?"
+    intent_ko: "공용 계정을 0으로 만들 수 없다면, 최소한 어디에 몇 개가 왜 있는지는 알아야 한다."
+    applicability_rule: { scope: conditional }
+    evidence_requirements:
+      required_ko: ["공용·시스템 계정 목록", "사용 사유·책임자 지정 기록"]
+    automated_sources: [ldap, account_recon]
+
+  - check_uid: "2.5.2-C03"
+    title_ko: "퇴직자 식별자가 재사용되지 않는가"
+    title_en: "Are identifiers of former users prevented from reuse"
+    question_ko: "퇴직자의 계정 식별자를 신규 입사자에게 재부여하지 않는가?"
+    question_en: "Are former users' identifiers prevented from being reassigned to new joiners?"
+    intent_ko: "식별자를 재사용하면 과거 로그의 행위 주체가 뒤바뀌어 이력이 오염된다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["식별자 재사용 금지 정책", "퇴직자 식별자 목록"]
+    automated_sources: [ldap]

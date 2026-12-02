@@ -1,0 +1,38 @@
+control: "2.5.4"
+control_title_ko: "비밀번호 관리"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.4-C01"
+    title_ko: "비밀번호 생성 규칙이 정의·적용되는가"
+    title_en: "Are password composition rules defined and enforced"
+    question_ko: "비밀번호 길이·복잡도 규칙이 문서화되고 시스템에 실제로 강제되는가?"
+    question_en: "Are password length/complexity rules documented and actually enforced by the system?"
+    intent_ko: "규정만 있고 시스템이 강제하지 않으면 지켜지지 않는다 — 정책 문서와 설정값을 함께 본다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["비밀번호 정책 문서", "시스템 설정값 스크린샷·설정 export"]
+      reconciliation_ko: "문서상 규칙과 실제 설정값의 일치 여부"
+    automated_sources: [ldap]
+
+  - check_uid: "2.5.4-C02"
+    title_ko: "초기·임시 비밀번호가 안전하게 처리되는가"
+    title_en: "Are initial and temporary passwords handled safely"
+    question_ko: "초기 비밀번호가 최초 로그인 시 변경되도록 강제되는가?"
+    question_en: "Are initial passwords forced to be changed at first login?"
+    intent_ko: "발급 시 정한 비밀번호가 계속 쓰이면 발급자가 영구적으로 접근 가능해진다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["최초 로그인 변경 강제 설정", "임시 비밀번호 전달 절차"]
+    automated_sources: [ldap]
+
+  - check_uid: "2.5.4-C03"
+    title_ko: "비밀번호가 안전하게 저장되는가"
+    title_en: "Are passwords stored securely"
+    question_ko: "비밀번호가 평문 또는 복호화 가능한 형태로 저장되지 않는가?"
+    question_en: "Are passwords stored in a non-plaintext, non-reversible form?"
+    intent_ko: "저장 방식이 무너지면 다른 모든 인증 통제가 무의미해진다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["저장 방식 설명", "설정·코드 근거"]
+    automated_sources: [code_review]

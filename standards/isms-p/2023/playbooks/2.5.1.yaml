@@ -1,0 +1,81 @@
+control: "2.5.1"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.1-C01"
+    auditor_focus:
+      ko: "계정 발급이 적절한 승인 후 수행되는지 확인"
+      en: "Confirm accounts are created only after proper approval"
+    good_evidence:
+      - "계정 신청·승인 기록(승인자·승인일 포함)"
+      - "실제 LDAP 계정 목록"
+      - "승인일과 계정 생성일의 대사 결과"
+    automated_sources: [ldap, account_recon]
+    manual_evidence: ["계정관리대장"]
+    common_defects:
+      - "승인일보다 계정 생성일이 빠름"
+      - "승인 기록 없이 생성된 계정이 존재"
+      - "승인자가 신청자 본인"
+    auditor_questions:
+      - "최근 입사자 3명의 계정 발급 기록을 보여주세요."
+      - "승인 없이 생성된 계정이 없다는 것을 어떻게 확인하셨나요?"
+    caveats:
+      - "현재 계정 목록만으로는 과거 승인 적정성을 증명할 수 없다. 승인 기록과의 대사가 필요하다."
+
+  - check_uid: "2.5.1-C02"
+    auditor_focus:
+      ko: "퇴직·직무변경 시 계정이 기한 내 회수·조정되는지 확인"
+      en: "Confirm accounts are revoked or adjusted within the deadline on leave/role change"
+    good_evidence:
+      - "인사 변동 명단(퇴직일·이동일)"
+      - "계정 삭제·권한 변경 이력"
+      - "변동일과 처리일의 간격 산출 결과"
+    automated_sources: [ldap, account_recon]
+    manual_evidence: ["퇴직 처리 체크리스트"]
+    common_defects:
+      - "퇴직자 계정 잔존"
+      - "부서 이동자의 이전 부서 권한이 남아 권한이 누적됨"
+      - "협력업체 인력 계정이 계약 종료 후에도 활성"
+    auditor_questions:
+      - "최근 6개월 퇴직자 전원의 계정 상태를 보여주세요."
+      - "부서 이동 시 이전 권한 회수는 어떤 절차로 이뤄지나요?"
+    caveats:
+      - "계정이 '비활성'인 것과 '삭제'된 것은 다르다. 조직이 정한 처리 기준을 먼저 확인해야 한다."
+
+  - check_uid: "2.5.1-C03"
+    auditor_focus:
+      ko: "계정 변경 이력이 보존되고 임의 수정이 불가능한지 확인"
+      en: "Confirm account change histories are retained and tamper-resistant"
+    good_evidence:
+      - "계정 변경 이력(who/when/what)"
+      - "이력 보존 기간 정책"
+      - "이력 저장소 접근 권한 설정"
+    automated_sources: [ldap, loki]
+    manual_evidence: ["변경관리 대장"]
+    common_defects:
+      - "이력은 있으나 변경 사유가 비어 있음"
+      - "관리자가 이력을 수정·삭제할 수 있음"
+      - "보존 기간이 정책보다 짧게 설정됨"
+    auditor_questions:
+      - "특정 계정의 지난 1년 변경 이력을 보여주세요."
+      - "이력을 지울 수 있는 사람은 누구인가요?"
+    caveats:
+      - "이력의 존재와 무결성은 별개다. 누가 지울 수 있는지까지 봐야 한다."
+
+  - check_uid: "2.5.1-C04"
+    auditor_focus:
+      ko: "미사용·휴면 계정이 주기적으로 식별·처리되는지 확인"
+      en: "Confirm dormant accounts are periodically identified and handled"
+    good_evidence:
+      - "계정별 최종 접속일자 목록"
+      - "휴면 판정 기준(일수)"
+      - "잠금·삭제 처리 기록"
+    automated_sources: [ldap, account_recon, loki]
+    manual_evidence: ["휴면계정 처리 결과 보고"]
+    common_defects:
+      - "휴면 기준은 있으나 실제 처리 기록이 없음"
+      - "최종 접속일자를 수집하지 않아 판정 자체가 불가"
+    auditor_questions:
+      - "90일 이상 미접속 계정 목록과 그 처리 결과를 보여주세요."
+    caveats:
+      - "최종 접속일자가 수집되지 않는 시스템에서는 이 점검을 자동 증적으로 대체할 수 없다."

@@ -1,0 +1,39 @@
+control: "2.5.5"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.5-C01"
+    auditor_focus: { ko: "전 시스템 특수권한 계정의 식별·목록화 확인", en: "Confirm privileged accounts are inventoried across all systems" }
+    good_evidence: ["시스템별 특수권한 계정 목록", "수집 범위(대상 시스템 목록)"]
+    automated_sources: [ldap, account_recon, fleet]
+    manual_evidence: ["관리자 계정 대장"]
+    common_defects: ["목록에 없는 sudo 권한 계정이 서버에서 발견됨", "네트워크 장비·DB 계정이 누락"]
+    auditor_questions: ["인증범위 내 전 시스템의 관리자 계정을 어떻게 취합하셨나요?"]
+    caveats: ["OS 계정만 수집하면 DB·네트워크 장비·SaaS 관리자 권한이 빠진다. 커버리지를 명시해야 한다."]
+
+  - check_uid: "2.5.5-C02"
+    auditor_focus: { ko: "특수권한 부여의 별도 승인과 최소화 확인", en: "Confirm privileged grants have separate approval and stay minimal" }
+    good_evidence: ["특수권한 승인 기록", "부여 사유", "권한별 보유자 수 추이"]
+    automated_sources: [ldap]
+    manual_evidence: ["권한 신청서"]
+    common_defects: ["일반 권한과 동일 절차로 부여", "임시 부여 후 회수되지 않음"]
+    auditor_questions: ["최근 부여된 관리자 권한 3건의 승인 근거를 보여주세요."]
+    caveats: ["'최소한'은 정량 기준이 없으면 판정이 주관적이 된다. 조직이 정한 기준을 먼저 확인한다."]
+
+  - check_uid: "2.5.5-C03"
+    auditor_focus: { ko: "특수권한 사용 이력의 별도 기록·검토 확인", en: "Confirm privileged activity is logged separately and reviewed" }
+    good_evidence: ["특수권한 사용 로그", "정기 검토 기록", "로그 저장소 접근 권한"]
+    automated_sources: [loki, wazuh]
+    manual_evidence: ["보안 점검 결과서"]
+    common_defects: ["로그는 쌓이나 검토 기록이 없음", "관리자가 자기 로그를 삭제 가능"]
+    auditor_questions: ["관리자 작업 로그를 마지막으로 검토한 기록을 보여주세요."]
+    caveats: ["로그 수집과 로그 검토는 다른 통제다. 수집 증적으로 검토를 갈음할 수 없다."]
+
+  - check_uid: "2.5.5-C04"
+    auditor_focus: { ko: "특수권한 행위의 개인 귀속 가능성 확인", en: "Confirm privileged actions are attributable to individuals" }
+    good_evidence: ["관리자 계정-사용자 대사표", "공유 계정 사용 시 개인 인증 경로"]
+    automated_sources: [ldap, account_recon]
+    manual_evidence: ["관리자 계정 대장"]
+    common_defects: ["root 를 여러 명이 직접 사용", "공유 계정 로그인 후 행위자 특정 불가"]
+    auditor_questions: ["root 로 수행된 작업의 실제 수행자를 어떻게 특정하나요?"]
+    caveats: ["개인 계정으로 로그인 후 권한 상승하는 방식이면 상승 로그가 함께 있어야 귀속이 성립한다."]

@@ -4,10 +4,10 @@
   "controls": 194,
   "reviewed_controls": 58,
   "draft_controls": 136,
-  "checks_authored": 0,
-  "controls_with_checks": 0,
-  "controls_without_checks": 194,
-  "playbooks": 0,
+  "checks_authored": 21,
+  "controls_with_checks": 6,
+  "controls_without_checks": 188,
+  "playbooks": 6,
   "mappings": 61,
   "common_defects": 6,
   "by_framework": {
@@ -15,9 +15,9 @@
       "controls": 101,
       "reviewed": 29,
       "draft": 72,
-      "checks_authored": 0,
-      "controls_with_checks": 0,
-      "playbooks": 0
+      "checks_authored": 21,
+      "controls_with_checks": 6,
+      "playbooks": 6
     },
     "iso27001": {
       "controls": 93,

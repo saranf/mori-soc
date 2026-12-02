@@ -42,11 +42,17 @@ def gap_id_for(source: str, control_id: str, key: str) -> str:
 
 
 def build_gap(*, source: str, control_id: str, key: str, title: str, detail: str, now: str,
-              created_by: str = "system") -> dict[str, Any]:
-    """Gap 후보 레코드(candidate)."""
+              created_by: str = "system", check_id: str = "") -> dict[str, Any]:
+    """Gap 후보 레코드(candidate).
+
+    ``check_id`` (v0.6): 이 Gap 이 어느 **세부점검**에서 나왔는지. 통제 단위보다 좁은 출처라
+    "2.5.1 이 문제"가 아니라 "2.5.1-C02 퇴직자 계정 회수가 문제"라고 말할 수 있다.
+    비워 두면 기존과 동일하게 통제 단위 Gap 이다 — 기존 호출부는 바뀌지 않는다.
+    """
     return {
         "gap_id": gap_id_for(source, control_id, key),
         "source": source, "control_id": control_id, "key": key,
+        "check_id": check_id,
         "title": title, "detail": detail,
         "status": "candidate", "assignee": "", "due_date": "",
         "resolution": "", "evidence_ref": "",

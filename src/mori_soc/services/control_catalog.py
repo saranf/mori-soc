@@ -1,5 +1,16 @@
 """통제 카탈로그(Phase 2) 로더 + 트리/커버리지 빌더 + DB 싱크.
 
+.. deprecated:: v0.6
+   **런타임 정본은 governance 모델(`gov_*`)이다**(ADR-0001). 이 모듈과
+   ``mori_soc/data/controls_catalog.json`` 은 두 가지 역할로만 남는다.
+
+   1. governance 에 아직 아무것도 import 되지 않은 환경의 **폴백**
+   2. 콘텐츠 패키지(``controls/*.yaml``)를 governance 로 넣기 전의 **적재 소스**
+
+   조회 경로는 ``services/governance_catalog_adapter`` 를 거친다. 이 모듈은 점차 얇아지고
+   v0.7 에 폐기 예정이므로 **새 기능을 여기에 추가하지 않는다**. 구 테이블
+   (schema 007/009/011)은 v0.7 까지 존치한다(ADR-0002).
+
 정본은 ``controls/*.yaml``, 런타임은 패키지 내부 JSON 아티팩트
 (``mori_soc/data/controls_catalog.json``, ``controls/_build_catalog_json.py`` 생성)를
 stdlib json 으로 읽는다 — 이미지에 PyYAML 이 없어도 동작.
