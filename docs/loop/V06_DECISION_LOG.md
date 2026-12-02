@@ -6,7 +6,7 @@
 - MINOR = 네이밍 · 파일 배치 · 로그 포맷 · UI 디테일
 
 CORE: 6
-MINOR: 7
+MINOR: 9
 
 ---
 
@@ -166,3 +166,33 @@ playbook 의 `caveats`(이 증적으로는 증명할 수 없는 것)가 비면 �
 - Gap 왕복에서 `check_id` 보존 — "2.5.1 이 문제"가 아니라 "2.5.1-C02 가 문제"라고 말할 수 있다.
 - 2.5.1 rollup 은 여전히 ineffective 이면서 evidence 는 approved — 증적을 붙여도 판정은
   사람 몫이라는 원칙이 실환경에서 유지된다.
+
+---
+
+## PR6 — Controls 화면 세부점검 섹션
+
+### MINOR-8 — 신규 엔드포인트는 새 라우트 파일로만 낸다
+`routes/compliance.py` 가 이미 90KB 라 여기에 더 붓지 않았다. `routes/checks.py` 신설:
+`GET /controls/detail/{id}/checks`(목록+판정+rollup+심사원 안내를 한 번에)와
+`GET /checks/{uid}/playbook`. compliance.py 분해 자체는 v0.7 이다.
+판정 **편집** UI 는 v0.6 범위 밖이라 읽기 전용으로 냈다.
+
+### MINOR-9 — 상태 어휘를 UI 라벨로 완전 번역하고 테스트로 강제
+`ASSESSMENT_ORDER`·`EVIDENCE_ORDER` 의 모든 값에 ko/en 라벨이 있어야 통과하는 테스트를
+넣었다. 하나라도 비면 화면에 `design_deficient` 같은 원문 코드가 그대로 노출된다.
+(작업 중 i18n 사전을 `_ADMIN_I18N` 으로 착각했다가 `_DASHBOARD_I18N` 으로 정정.)
+
+### UI 규율
+- 배지 색은 6색만: 초=유효/운영 · 빨=미흡/설계미비 · 노=조치필요/부분 · 파=예외승인 ·
+  회=미평가/해당없음. 팔레트 밖 hex 가 섞이면 테스트가 실패한다.
+- **색만으로 의미를 전달하지 않는다** — 모든 배지에 텍스트 라벨을 병기한다.
+  색각 이상·흑백 출력에서도 의미가 남아야 한다. 장식 이모지 금지도 테스트로 고정.
+- 세부점검 미저작 통제는 빈 화면이 아니라 "세부점검 미정의"를 명시한다.
+- playbook 의 caveats(이 증적으로 증명되지 않는 것)를 화면에 노출한다 —
+  MORI 가 과장하지 않는 자리다.
+
+### 실 DB 확인 (기록용)
+`GET /controls/detail/2.5.1/checks` → 점검 4건, rollup ineffective / 증적 approved,
+근거 `2.5.1-C02 ineffective`, 링크 요약(자동 1 / 수기 1), 심사원 focus·caveats 동반.
+`1.1.1` → `checks_defined=false` 로 정직하게 응답.
+미저작 playbook 은 404 로 "아직 저작되지 않았습니다".
