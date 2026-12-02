@@ -1,0 +1,37 @@
+control: "2.5.3"
+control_title_ko: "사용자 인증"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.3-C01"
+    title_ko: "인증 수단이 정보의 중요도에 맞게 적용되는가"
+    title_en: "Are authentication methods matched to information sensitivity"
+    question_ko: "중요 정보·관리자 화면 접근에 단일 비밀번호를 넘는 인증 수단이 적용되는가?"
+    question_en: "Is authentication stronger than a single password applied to sensitive data and admin consoles?"
+    intent_ko: "무엇을 지키는지에 따라 인증 강도가 달라져야 한다."
+    applicability_rule: { scope: conditional }
+    evidence_requirements:
+      required_ko: ["인증 수단 적용 현황", "대상 시스템 목록"]
+    automated_sources: [ldap]
+
+  - check_uid: "2.5.3-C02"
+    title_ko: "외부 접속에 강화된 인증이 적용되는가"
+    title_en: "Is stronger authentication enforced for external access"
+    question_ko: "외부망에서의 내부 시스템 접근에 추가 인증 또는 통제된 경로가 적용되는가?"
+    question_en: "Does access from outside the internal network require additional authentication or a controlled path?"
+    intent_ko: "경계를 넘는 접속은 같은 계정이라도 위험이 다르다."
+    applicability_rule: { scope: conditional }
+    evidence_requirements:
+      required_ko: ["원격 접속 경로 목록", "인증 설정 근거"]
+    automated_sources: [loki, zabbix]
+
+  - check_uid: "2.5.3-C03"
+    title_ko: "인증 실패가 제한·기록되는가"
+    title_en: "Are authentication failures limited and logged"
+    question_ko: "연속 인증 실패 시 잠금 등 제한이 동작하고, 실패 이력이 기록·검토되는가?"
+    question_en: "Are repeated authentication failures throttled or locked out, with failures logged and reviewed?"
+    intent_ko: "무제한 시도를 허용하면 비밀번호 정책의 의미가 사라진다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["잠금 정책 설정값", "인증 실패 로그"]
+    automated_sources: [loki, wazuh]

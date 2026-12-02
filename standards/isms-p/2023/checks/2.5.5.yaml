@@ -1,0 +1,49 @@
+control: "2.5.5"
+control_title_ko: "특수 계정 및 권한 관리"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.5-C01"
+    title_ko: "특수권한 계정이 식별·목록화되어 있는가"
+    title_en: "Are privileged accounts identified and inventoried"
+    question_ko: "관리자·root 등 특수권한 계정이 전 시스템에 걸쳐 목록으로 관리되는가?"
+    question_en: "Are privileged accounts (admin/root) inventoried across all systems?"
+    intent_ko: "목록이 없으면 검토 대상 자체를 정할 수 없다 — 모든 특수권한 통제의 전제다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["시스템별 특수권한 계정 목록"]
+      coverage_ko: "인증범위 내 전 시스템"
+    automated_sources: [ldap, account_recon, fleet]
+
+  - check_uid: "2.5.5-C02"
+    title_ko: "특수권한 부여가 최소한으로 승인·제한되는가"
+    title_en: "Is privileged access granted minimally and with approval"
+    question_ko: "특수권한 부여에 별도 승인이 있고, 업무상 필요한 범위로 제한되는가?"
+    question_en: "Does privileged access require separate approval and stay limited to business need?"
+    intent_ko: "일반 계정과 같은 절차로 관리자 권한을 주면 최소권한 원칙이 성립하지 않는다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["특수권한 승인 기록", "부여 사유"]
+    automated_sources: [ldap]
+
+  - check_uid: "2.5.5-C03"
+    title_ko: "특수권한 사용 이력이 별도로 기록·검토되는가"
+    title_en: "Are privileged activities logged and reviewed separately"
+    question_ko: "특수권한으로 수행한 작업이 기록되고, 주기적으로 검토되는가?"
+    question_en: "Are actions performed with privileged rights logged and periodically reviewed?"
+    intent_ko: "특수권한은 로그를 지울 수도 있는 권한이라 기록의 분리·보존이 중요하다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["특수권한 사용 로그", "검토 기록"]
+    automated_sources: [loki, wazuh]
+
+  - check_uid: "2.5.5-C04"
+    title_ko: "특수권한 계정이 개인에게 귀속되는가"
+    title_en: "Are privileged accounts attributable to individuals"
+    question_ko: "공용 관리자 계정을 여러 명이 공유하지 않고, 사용자를 특정할 수 있는가?"
+    question_en: "Are shared admin accounts avoided so that each privileged action is attributable?"
+    intent_ko: "공유 관리자 계정은 사고 시 책임 주체를 특정할 수 없게 만든다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["관리자 계정 사용자 대사표"]
+    automated_sources: [ldap, account_recon]

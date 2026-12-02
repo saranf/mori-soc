@@ -1,0 +1,28 @@
+framework: "isms-p"
+version: "2023"
+title_ko: "정보보호 및 개인정보보호 관리체계 인증기준 (ISMS-P) 2023"
+title_en: "ISMS-P Certification Criteria 2023"
+
+# 콘텐츠 출처 표기 — 정직성 가드(ADR 없음, docs/CHECK_MODEL.md 및 README 정책).
+#
+#   official           = 인증기관이 고시한 원문. 라이선스 문제로 이 저장소에 담지 않는다.
+#   mori_summary       = MORI 가 실무 관점에서 정리한 해석. 아래 checks/ 는 전부 이쪽이다.
+#
+# 따라서 이 패키지의 세부점검은 **공식 고시 원문이 아니며**, 실제 심사 대응 시에는
+# 반드시 공식 고시와 대조해야 한다. 원문은 사용자가 직접 import 한다.
+content_origin: "mori_summary"
+official_text_included: false
+
+# 저작 진척 — 저작된 것만 센다. 목표치를 미리 달성한 것처럼 쓰지 않는다.
+# 실제 수치는 src/mori_soc/data/project_status.json 이 콘텐츠에서 직접 센다.
+authoring_status: "pilot"
+authored_sections:
+  - "2.5 인증 및 권한관리"
+
+notes_ko: |
+  v0.6 파일럿. 2.5 절 6개 통제에만 세부점검을 저작했다. 나머지 통제는 세부점검이 없으며,
+  런타임에서 암묵 1:1 default check 로 폴백하고 화면에는 "세부점검 미정의"로 표시된다.
+notes_en: |
+  v0.6 pilot. Detail checks are authored only for the 6 controls in section 2.5.
+  Other controls have none; runtime falls back to an implicit 1:1 default check and the
+  UI labels them "checks not defined".

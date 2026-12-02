@@ -1,0 +1,50 @@
+control: "2.5.6"
+control_title_ko: "접근권한 검토"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.6-C01"
+    title_ko: "접근권한 검토가 정해진 주기로 수행되는가"
+    title_en: "Is access-rights review performed on the defined cycle"
+    question_ko: "접근권한 검토 주기가 정의되어 있고, 실제로 그 주기대로 수행된 기록이 있는가?"
+    question_en: "Is a review cycle defined, and is there evidence the review actually ran on that cycle?"
+    intent_ko: "주기가 정의만 되고 수행되지 않는 것이 가장 흔한 형태다 — 정책과 실적을 함께 본다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["검토 주기 정책", "회차별 검토 수행 기록"]
+      reconciliation_ko: "정책상 주기와 실제 수행 간격의 일치 여부"
+    automated_sources: [mori]
+
+  - check_uid: "2.5.6-C02"
+    title_ko: "검토 범위가 대상 전체를 덮는가"
+    title_en: "Does the review cover the full population"
+    question_ko: "검토 대상이 표본이 아니라 정의된 모집단 전체를 덮는가? 표본이라면 근거가 있는가?"
+    question_en: "Does the review cover the full defined population, or is sampling justified?"
+    intent_ko: "일부만 보고 전체를 검토했다고 말하면 그 결론은 증적이 뒷받침하지 못한다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["검토 대상 목록", "모집단 정의"]
+      coverage_ko: "특수권한 계정 100%"
+    automated_sources: [ldap, account_recon]
+
+  - check_uid: "2.5.6-C03"
+    title_ko: "검토 결과 부적정 권한이 실제로 조치되는가"
+    title_en: "Are inappropriate rights actually remediated after review"
+    question_ko: "검토에서 발견된 부적정 권한이 회수·조정되고, 그 결과가 재확인되는가?"
+    question_en: "Are rights found inappropriate revoked or adjusted, and is the outcome re-verified?"
+    intent_ko: "검토는 발견이 아니라 조치까지 끝나야 통제가 작동한 것이다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["부적정 권한 목록", "조치 결과", "조치 후 재확인 기록"]
+    automated_sources: [mori, ldap]
+
+  - check_uid: "2.5.6-C04"
+    title_ko: "검토자가 피검토자와 분리되는가"
+    title_en: "Is the reviewer independent of the reviewed"
+    question_ko: "권한 검토를 권한 보유자 본인이 수행하지 않고 별도 책임자가 확인하는가?"
+    question_en: "Is the review performed by someone other than the rights holder?"
+    intent_ko: "본인이 본인 권한을 검토하면 검토가 형식이 된다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["검토자 지정 기록", "검토 서명·승인"]
+    automated_sources: [mori]
