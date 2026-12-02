@@ -1,0 +1,37 @@
+/* 오류 쪽 (403 · 404 · 500 · 그 밖의 4xx/5xx) — georu-design "공용 화면 › 오류 쪽 › 새 버전" 기준.
+   화면 전체 배치(로고 + 카드). tokens.css + auth.css 뒤에 불러온다 (.btn · a · body 기본은 auth.css).
+   색은 모두 tokens.css 변수 → 색상 테마를 따라간다. 종류별 색 = 상태색 (주의 · 정보 · 위험). */
+body.err-body { background: var(--gr-bg); }
+.err-full { display: flex; flex-direction: column; min-height: 100vh; }
+.ef-top { display: flex; align-items: center; padding: 20px 24px; }
+/* 로고 마크(.ui-logo-mark.md) + 이름 = 한 링크 (예전엔 마크와 링크가 따로) */
+.ef-brand { display: inline-flex; align-items: center; gap: 10px; border-radius: var(--gr-r-btn); color: var(--gr-heading); text-decoration: none; }
+.ef-name { font-size: 16px; font-weight: 700; letter-spacing: -.3px; }
+.ef-main { flex: 1; display: grid; place-items: center; padding: 24px 16px 48px; }
+.ef-foot { display: flex; gap: 8px; justify-content: center; padding: 16px; font-size: 12.5px; color: var(--gr-muted); }
+
+.err-card { width: min(520px, 100%); padding: 40px 32px 32px; text-align: center; background: var(--gr-card);
+  border: 1px solid var(--gr-line); border-radius: var(--gr-r-card); box-shadow: var(--gr-shadow); }
+.err-card .e-ico { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+  background: var(--gr-warning-soft); color: var(--gr-warning); }
+.err-card .e-ico svg { width: 28px; height: 28px; }
+.err-card.k-find .e-ico { background: var(--gr-primary-soft); color: var(--gr-primary-dark); }
+.err-card.k-fail .e-ico { background: var(--gr-danger-soft); color: var(--gr-danger); }
+.err-card .e-code { margin-top: 16px; font-size: 13px; font-weight: 600; color: var(--gr-muted); letter-spacing: .02em; }
+.err-card { word-break: keep-all; overflow-wrap: anywhere; }   /* 한글이 단어 중간에서 줄바꿈되지 않게 ("확인하/거나") */
+.err-card h1 { margin: 6px 0 0; font-size: 22px; line-height: 1.35; font-weight: 700; letter-spacing: -.02em; color: var(--gr-heading); }
+.err-card .e-text { margin: 10px auto 0; max-width: 400px; font-size: 14.5px; line-height: 1.6; color: var(--gr-body); }
+.err-card .e-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 24px; }
+.err-card .e-acts .btn { width: auto; min-width: 128px; text-decoration: none; }
+.err-card .e-acts .btn:not(.primary) { background: var(--gr-card); color: var(--gr-heading); border-color: var(--gr-field-line); }
+.err-card .e-acts .btn:not(.primary):hover { background: var(--gr-surface); }
+.err-card .e-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin: 24px 0 0; padding: 12px 16px;
+  text-align: left; font-size: 13px; background: var(--gr-surface); border: 1px solid var(--gr-line); border-radius: var(--gr-r-field); }
+.err-card .e-rows dt { color: var(--gr-muted); white-space: nowrap; }
+.err-card .e-rows dd { margin: 0; color: var(--gr-heading); overflow-wrap: anywhere; }
+.err-card .e-rows .mono { font-family: var(--gr-font-mono); font-size: 12.5px; }
+
+@media (max-width: 480px) {
+  .err-card { padding: 32px 20px 24px; }
+  .err-card .e-acts .btn { width: 100%; }
+}

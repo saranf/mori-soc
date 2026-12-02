@@ -425,11 +425,17 @@ def build_session_auth_middleware(sessions: dict[str, dict[str, Any]]):
                         )
                 return await call_next(request)
             # Not authenticated
-            accept = request.headers.get("accept", "")
-            if "text/html" in accept:
+            # 브라우저 화면 이동(GET/HEAD + Accept: text/html, XHR 아님)만 로그인 쪽으로 보낸다.
+            # 돌아갈 주소(next)는 같은 사이트 경로 + 쿼리만 — safe_next_path 가 "//" · "/\\" 등을 걸러 낸다.
+            from mori_soc.api.errors import safe_next_path, wants_html
+            if wants_html(request):
+                target = path + (f"?{request.url.query}" if request.url.query else "")
                 return _StarletteResponse(
                     status_code=302,
-                    headers={"location": f"/login?next={_url_quote(path)}"},
+                    headers={
+                        "location": f"/login?next={_url_quote(safe_next_path(target), safe='')}",
+                        "cache-control": "no-store",
+                    },
                     content="",
                 )
             return _StarletteResponse(

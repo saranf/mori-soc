@@ -18,13 +18,16 @@ from mori_soc.api.payloads import (
     _dashboard_preferences_response,
     _merge_dashboard_preferences,
 )
-from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.routes.context import ADMIN, RouteContext
 
 
 def register_dashboard_prefs(ctx: RouteContext) -> None:
     app = ctx.app
     _get_session_username = ctx.get_session_username
     user_dashboard_prefs = ctx.user_dashboard_prefs
+
+    # #redesign-georu 7단계 S3: 모든 사용자 기본값 · 남의 개인 설정은 admin 전용(auth off 데모는 통과).
+    _admin_only = [ctx.role_dep(ADMIN, "대시보드 기본값 관리는 admin 전용입니다.")]
 
     @app.get("/dashboard/preferences")
     def dashboard_preferences_get(request: Request) -> dict[str, Any]:
@@ -52,12 +55,12 @@ def register_dashboard_prefs(ctx: RouteContext) -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _dashboard_preferences_response(ctx.admin_dashboard_preferences)
 
-    @app.get("/admin/dashboard/preferences", tags=["Admin"])
+    @app.get("/admin/dashboard/preferences", tags=["Admin"], dependencies=_admin_only)
     def admin_dashboard_preferences_get() -> dict[str, Any]:
         """관리자 기본 대시보드 설정 조회 (모든 사용자 기본값)."""
         return _dashboard_preferences_response(ctx.admin_dashboard_preferences)
 
-    @app.post("/admin/dashboard/preferences", tags=["Admin"])
+    @app.post("/admin/dashboard/preferences", tags=["Admin"], dependencies=_admin_only)
     def admin_dashboard_preferences_update(payload: dict[str, Any]) -> dict[str, Any]:
         """관리자 기본 대시보드 설정 변경 (모든 사용자 기본값)."""
         try:
@@ -66,7 +69,7 @@ def register_dashboard_prefs(ctx: RouteContext) -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _dashboard_preferences_response(ctx.admin_dashboard_preferences)
 
-    @app.get("/admin/dashboard/user-preferences", tags=["Admin"])
+    @app.get("/admin/dashboard/user-preferences", tags=["Admin"], dependencies=_admin_only)
     def admin_user_prefs_list() -> dict[str, Any]:
         """모든 사용자의 개인 설정 목록 조회 (관리자용)."""
         return {
@@ -76,7 +79,7 @@ def register_dashboard_prefs(ctx: RouteContext) -> None:
             }
         }
 
-    @app.delete("/admin/dashboard/user-preferences/{username}", tags=["Admin"])
+    @app.delete("/admin/dashboard/user-preferences/{username}", tags=["Admin"], dependencies=_admin_only)
     def admin_user_prefs_reset(username: str) -> dict[str, Any]:
         """특정 사용자의 개인 설정 초기화 (관리자 기본값으로 복원)."""
         removed = user_dashboard_prefs.pop(username, None)

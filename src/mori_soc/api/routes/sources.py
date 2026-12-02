@@ -213,7 +213,9 @@ def register_sources(ctx: RouteContext) -> None:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"trivy vulnerabilities unavailable: {exc}") from exc
         trivy_data = payload.get("trivy", {})
-        rows = trivy_data.get("by_host", [])
+        # build_assets_payload 는 호스트별 행을 "rows" 로 준다 (예전엔 없는 "by_host" 를 읽어 늘 0건 — #redesign-georu 4단계 B1).
+        # 응답 키 이름(by_host)은 API 호환을 위해 그대로 둔다.
+        rows = trivy_data.get("rows") or trivy_data.get("by_host", [])
         valid_severities = {"critical", "high", "medium", "low", "all"}
         if severity not in valid_severities:
             raise HTTPException(status_code=400, detail=f"severity must be one of: {', '.join(sorted(valid_severities))}")

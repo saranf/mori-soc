@@ -1,0 +1,186 @@
+/* 앱 셸 — 왼쪽 메뉴(LNB) + 상단 바(GNB) (#redesign-georu 3.5단계, georu-design 앱 셸 기준 · LNB·GNB 점검 반영).
+   페이지 CSS(dashboard.css · console.css) 뒤에 읽어 옛 상단 탭 배치를 덮는다. 색은 tokens.css 변수만.
+   정렬선 하나: 아이콘 열 왼쪽 x=24(브랜드 마크 28px 중심 x=34 = 아이콘 20px 중심) · 글자 x=56 · 소제목 · 바닥 글자 x=24.
+   높이는 4px 격자 — 메뉴 항목 = --ctl-h(40 · 터치 44), 상단 바 = --shell-top(60 · 터치 64). */
+:root { --shell-w: 240px; --shell-top: 60px; }
+@media (pointer: coarse) { :root { --shell-top: 64px; } }   /* 44px 단추 위아래 10px */
+
+body.has-shell { padding-left: var(--shell-w); transition: padding-left .16s ease; }
+
+/* ── 왼쪽 메뉴 ── */
+.shell-side { position: fixed; z-index: 1100; top: 0; bottom: 0; left: 0; width: var(--shell-w); display: flex; flex-direction: column;
+  background: var(--gr-card); box-shadow: inset -1px 0 0 var(--gr-line); transition: width .16s ease; }   /* 오른쪽 선은 inset — 안쪽 폭 = 64/240 그대로라 접힘 아이콘이 반픽셀에 놓이지 않음 */
+/* 브랜드 줄 — 아래선은 inset 그림자(안쪽 높이 = 상단 바와 같은 --shell-top, 반픽셀 없음) */
+.shell-head { display: flex; align-items: center; height: var(--shell-top); box-shadow: inset 0 -1px 0 var(--gr-line); flex: none; }
+.shell-brand { display: flex; align-items: center; gap: var(--sp-2); flex: 1; min-width: 0; height: 100%; padding: 0 0 0 20px;
+  color: var(--gr-heading); text-decoration: none; }
+.shell-brand:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+.shell-name { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.shell-name b { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.02em; }
+.shell-name span { font-size: var(--fs-xs); color: var(--gr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 서랍 닫기 ✕ — 좁은 화면에서만 (브랜드 줄 오른쪽, 44×44) */
+.shell-close { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; margin-right: var(--sp-2); padding: 0; flex: none;
+  border: 0; border-radius: var(--gr-r-btn); background: transparent; color: var(--gr-body); cursor: pointer; }
+.shell-close:hover { background: var(--nav-hover-bg); color: var(--gr-heading); }
+.shell-close svg { width: 20px; height: 20px; }
+
+.shell-scroll { flex: 1; overflow-y: auto; padding: var(--sp-4) var(--sp-3); }
+/* 묶음 이름 — line-height 고정(KO · EN 높이 같음), 굵기 500(georu) */
+.shell-sec { margin: 0 12px var(--sp-2); font-size: var(--fs-xs); font-weight: 500; line-height: 16px; letter-spacing: .02em; color: var(--gr-muted); }
+.shell-other, .shell-group, .shell-other-top { margin-top: var(--sp-5); }
+.shell-scroll > :first-child { margin-top: 0; }
+
+/* 기존 .tabs-nav(상단 가로 탭) 규칙을 세로 메뉴로 덮는다 — 좁은 화면의 display:none!important 도 포함 */
+.shell-side .tabs-nav, .shell-side .shell-nav { display: flex !important; flex-direction: column; gap: 2px; margin: 0; padding: 0;
+  border: 0; overflow: visible; flex: none; }
+/* 메뉴 항목 — 높이 --ctl-h(40 · 터치 44) · 글자는 제목색, 아이콘만 본문 회색(georu) */
+.shell-side .shell-nav button, .shell-side .shell-nav a { box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-3); width: 100%;
+  height: var(--ctl-h); margin: 0; padding: 0 12px; border: 0; border-radius: var(--gr-r-btn); background: transparent; color: var(--gr-heading);
+  font: inherit; font-size: var(--fs-md); font-weight: 500; line-height: 20px; text-align: left; text-decoration: none; cursor: pointer; position: relative; filter: none; }
+.shell-side .shell-nav .sn-ico { color: var(--gr-body); }
+.shell-side .shell-nav button:hover, .shell-side .shell-nav a:hover { background: var(--nav-hover-bg); color: var(--gr-primary-dark); }
+.shell-side .shell-nav button:hover .sn-ico, .shell-side .shell-nav a:hover .sn-ico { color: var(--gr-primary-dark); }
+.shell-side .shell-nav button:focus-visible, .shell-side .shell-nav a:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+/* 활성 = 면 + 굵기 + 면 안쪽 3px 막대(면에 붙어 있음 — 예전엔 메뉴 맨 왼쪽에 9px 떨어져 있었다) */
+.shell-side .shell-nav button.active { background: var(--nav-active-bg); color: var(--gr-primary-dark); font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--gr-primary); }
+.shell-side .shell-nav button.active .sn-ico { color: var(--gr-primary-dark); }
+.shell-side .sn-ico { display: inline-flex; flex: none; color: currentColor; }
+.shell-side .sn-ico svg { width: 20px; height: 20px; }
+.shell-side .shell-nav .sn-label, .shell-collapse .sn-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 접기 단추 · 바닥 줄 — 펼침 · 접힘에서 같은 높이(바닥 44 · 아래 여백 8)라 접어도 단추가 제자리에 있다 */
+.shell-collapse { box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-3); width: auto; height: var(--ctl-h); margin: 0 var(--sp-3) var(--sp-2);
+  padding: 0 12px; border: 0; border-radius: var(--gr-r-btn); background: transparent; color: var(--gr-muted); font: inherit; font-size: var(--fs-sm); font-weight: 500;
+  line-height: 20px; text-align: left; cursor: pointer; flex: none; filter: none; }
+.shell-collapse:hover { background: var(--nav-hover-bg); color: var(--gr-heading); }
+.shell-collapse:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+.shell-collapse .sn-ico svg { transform: rotate(180deg); transition: transform .16s ease; }
+.shell-foot { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); height: 44px; padding: 0 var(--sp-6);
+  border-top: 1px solid var(--gr-line); font-size: var(--fs-xs); line-height: 16px; color: var(--gr-muted); flex: none; }
+.shell-foot a { display: inline-flex; align-items: center; gap: 4px; color: var(--gr-muted); border-radius: var(--gr-r-badge); }
+.shell-foot .sf-api .sn-ico { display: none; }
+.shell-foot .sf-api .sn-ico svg { width: 18px; height: 18px; }
+
+/* 접힌 메뉴 이름표 — shell.js 가 :hover · :focus-visible 에 띄움 (title 툴팁은 늦고 키보드로는 안 보였다) */
+.shell-tip { position: fixed; z-index: 1250; padding: 4px 8px; border: 1px solid var(--gr-line); border-radius: var(--gr-r-btn); background: var(--gr-card);
+  color: var(--gr-heading); font-size: var(--fs-sm); font-weight: 500; line-height: 20px; white-space: nowrap; box-shadow: var(--gr-shadow-lg); pointer-events: none;
+  transform: translateY(-50%); }
+
+/* ── 상단 바: 지금 화면 이름(+새로고침) + 오른쪽 동작 ── */
+/* 본문은 화면 폭을 다 쓴다 · 위 여백 = 좌우 여백(--sp-6 24 · 좁은 화면 --sp-3 12) */
+body.has-shell .wrap { max-width: none; margin: 0; padding: 0 var(--sp-6) calc(var(--sp-8) + var(--sp-4)); }
+body.has-shell .topbar { position: sticky; top: 0; z-index: 1000; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-3); height: var(--shell-top);
+  margin: 0 calc(-1 * var(--sp-6)) var(--sp-6); padding: 0 var(--sp-6); background: var(--gr-card); border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--gr-line); transition: box-shadow .16s ease; }
+body.has-shell.shell-scrolled .topbar { box-shadow: inset 0 -1px 0 var(--gr-line), var(--gr-shadow); }   /* 스크롤 뒤 띠를 분명하게 */
+body.has-shell .topbar .top-actions { margin-left: auto; flex-wrap: nowrap; padding: 0; flex: 0 0 auto; align-items: center; gap: var(--sp-2); }
+/* 제목 — line-height 고정(언어를 바꿔도 2px 오르내리지 않음) */
+.shell-title { margin: 0; font-size: var(--fs-xl); font-weight: 700; line-height: 28px; letter-spacing: -.02em; color: var(--gr-heading); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.shell-refresh { flex: none; margin-left: calc(-1 * var(--sp-1)); }
+.shell-burger { display: none; width: var(--ctl-h); height: var(--ctl-h); box-sizing: border-box; padding: 0; border: 0; border-radius: var(--gr-r-btn);
+  background: transparent; color: var(--gr-heading); cursor: pointer; flex: none; align-items: center; justify-content: center; }
+.shell-burger:hover { background: var(--nav-hover-bg); }
+.shell-burger svg { width: 20px; height: 20px; }
+.shell-backdrop { position: fixed; inset: 0; z-index: 1090; background: var(--gr-scrim); }
+
+/* ── 상단 바 단계 (georu) — 문서 = 옅은 링크(.ui-btn.subtle) · 새로고침 · 테마 = 아이콘 단추 · 계정만 이름 표시 ── */
+body.has-shell .topbar .top-actions > .ui-btn { height: var(--ctl-h); padding: 0 12px; font-size: var(--fs-sm); font-weight: 600; }
+body.has-shell .topbar .portal-link svg { width: 14px; height: 14px; }
+
+/* 계정 단추 — 두 앱 같은 한 벌: [아바타][이름][▾] */
+.account-wrap { position: relative; display: inline-flex; }
+body.has-shell .topbar .acct-btn { height: var(--ctl-h); max-width: 200px; padding: 0 var(--sp-2) 0 6px; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+.acct-btn .acct-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-btn .acct-caret { width: 16px; height: 16px; flex: none; color: var(--gr-body); transition: transform .12s; }
+.acct-btn[aria-expanded="true"] .acct-caret { transform: rotate(180deg); }
+.acct-avatar { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--gr-primary-soft); color: var(--gr-primary-dark); font-size: var(--fs-xs); font-weight: 700; line-height: 1; text-transform: uppercase; }
+.acct-avatar svg { width: 16px; height: 16px; }
+.acct-avatar.lg { width: 36px; height: 36px; font-size: var(--fs-md); }
+.acct-avatar.lg svg { width: 20px; height: 20px; }
+
+/* 계정 메뉴 — .ui-menu(tokens.css) 한 벌. 머리 = 이름 · 역할 칩 · 부서 */
+.acct-menu .am-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
+.acct-menu .am-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.acct-menu .am-who b { font-size: var(--fs-md); font-weight: 600; line-height: 20px; color: var(--gr-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.acct-menu .am-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--gr-muted); }
+.acct-menu .am-meta:empty, .acct-menu #acct_menu_dept:empty { display: none; }
+.acct-menu .lang-toggle { display: inline-flex; margin: 0 8px; }
+/* 개발자 도구 접이 (콘솔) — 메뉴 항목 모양의 summary + 들여 쓴 작은 항목 */
+.acct-menu .am-fold > summary { color: var(--gr-heading); font-size: var(--fs-sm); font-weight: 500; }
+.acct-menu .am-fold[open] > :not(summary) { margin-top: 0; }
+.acct-menu .ui-menu-item.sub { padding-left: 34px; font-size: var(--fs-xs); color: var(--gr-body); }
+/* 로그아웃 — 다른 항목과 같은 왼쪽 정렬 + 아이콘, 글자만 위험 글자 토큰 */
+.logout-btn.ui-menu-item, .logout-btn.ui-menu-item > svg { color: var(--gr-danger-text); }
+.logout-btn.ui-menu-item:hover { background: var(--gr-danger-10); color: var(--gr-danger-text); }
+/* 문서 링크는 데스크톱에서는 상단 바에 있으므로 메뉴에서는 좁은 화면에서만 */
+@media (min-width: 901px) { .acct-menu .menu-docs-link { display: none; } }
+
+/* 본문 랜드마크 — 레이아웃에는 영향 없음. 첫 구획 위 여백은 상단 바 아래 여백 하나(= 좌우 여백) — 옛 탭 패널 margin-top 16 을 지움 */
+.shell-main { display: block; min-width: 0; }
+body.has-shell .shell-main > :is(.tab-panel, .atab-panel) { margin-top: 0; }
+/* 빈 알림 자리(#overview_notice 등)가 맨 앞에 있으면 다음 구획의 스택 간격이 위로 새어 나와 첫 구획이 4px 내려간다(모바일) */
+body.has-shell .shell-main > :is(.tab-panel, .atab-panel) > :first-child:empty + * { margin-top: 0; }
+.shell-main:focus { outline: none; }
+
+/* ── 좁은 화면(≤900): 메뉴는 서랍 ── */
+@media (max-width: 900px) {
+  body.has-shell { padding-left: 0; }
+  body.has-shell.shell-open { overflow: hidden; }   /* 서랍이 열린 동안 뒤 본문 스크롤 잠금 */
+  /* 닫힌 서랍은 보이지도 · 초점 받지도 않게 (visibility 는 닫히는 애니메이션이 끝난 뒤 바뀜) */
+  .shell-side { transform: translateX(-100%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; box-shadow: inset -1px 0 0 var(--gr-line), var(--gr-shadow-lg); }
+  body.shell-open .shell-side { transform: none; visibility: visible; transition: transform .18s ease, visibility 0s; }
+  .shell-close { display: inline-flex; }
+  .shell-sec { font-size: var(--fs-sm); }
+  .shell-burger { display: inline-flex; }
+  body.has-shell .wrap { padding: 0 var(--sp-3) calc(var(--sp-8) + var(--sp-4)); }
+  body.has-shell .topbar { margin: 0 calc(-1 * var(--sp-3)) var(--sp-3); padding: 0 var(--sp-3); gap: var(--sp-2); }
+  body.has-shell .topbar .top-actions { flex-wrap: nowrap; gap: var(--sp-1); min-width: 0; }
+  body.has-shell .topbar .portal-link { display: none; }   /* 좁은 화면은 계정 메뉴 안 같은 링크 */
+}
+@media (max-width: 600px) {
+  body.has-shell .topbar #refresh_dashboard { display: none; }   /* 좁은 폰: 탭 안의 새로고침 · 당겨서 새로고침으로 */
+  /* 이름은 메뉴 머리에 — 단추는 아바타 + ▾. 이름은 화면에서만 감춰 단추의 접근 가능한 이름으로 남긴다 */
+  body.has-shell .topbar .acct-btn .acct-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* 폰 폭에서 html/body 의 overflow-x:hidden 은 스크롤 상자를 만들어 sticky 상단 바가 안 붙는다 → clip(스크롤 상자 안 만듦) */
+@media (max-width: 768px) {
+  html:has(body.has-shell), body.has-shell, body.has-shell .wrap { overflow-x: clip; }
+  body.has-shell .wrap { padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px) + var(--sp-6)); }
+  /* 하단 탭 바 — georu 탭 막대: 아이콘 24 + 글자 12px · 높이 56 + 홈 표시줄 여백. 순서 · 아이콘은 왼쪽 메뉴와 같음(_shell.bottom_nav_html) */
+  .bottom-nav, .admin-bottom-nav { box-sizing: border-box; height: calc(56px + env(safe-area-inset-bottom, 0px)); padding: 0 0 env(safe-area-inset-bottom, 0px);
+    border-top: 0; background: var(--gr-card); box-shadow: inset 0 1px 0 var(--gr-line), var(--gr-shadow); }
+  .bottom-nav button, .admin-bottom-nav button { box-sizing: border-box; flex: 1 1 0; min-width: 0; width: auto; height: 56px; min-height: 56px; margin: 0; padding: 6px 2px 4px;
+    gap: 2px; justify-content: center; border: 0; border-radius: 0; background: none; color: var(--gr-body); font: inherit; font-size: var(--fs-xs); font-weight: 500;
+    line-height: 16px; filter: none; }
+  .bottom-nav button.active, .admin-bottom-nav button.active { color: var(--gr-primary-dark); font-weight: 600; border-top-color: transparent; }
+  .bottom-nav button:focus-visible, .admin-bottom-nav button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+  .bottom-nav .bn-ico, .admin-bottom-nav .bn-ico { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 14px; border-radius: 999px; }
+  .bottom-nav button.active .bn-ico, .admin-bottom-nav button.active .bn-ico { background: var(--nav-active-bg); }
+  .bottom-nav .bn-ico svg, .admin-bottom-nav .bn-ico svg { width: 24px; height: 24px; }
+  .bottom-nav .bn-label, .admin-bottom-nav .bn-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* ── 메뉴 접기/펼치기 (데스크톱) — 접으면 64px 아이콘 메뉴, 쿠키 mori_nav 로 유지 (없으면 1280px 이하에서 접힘으로 시작) ── */
+@media (min-width: 901px) {
+  html.shell-mini { --shell-w: 64px; }
+  html.shell-mini .shell-side .shell-nav .sn-label, html.shell-mini .shell-collapse .sn-label,
+  html.shell-mini .shell-foot .sn-label, html.shell-mini .shell-foot .sf-ver { display: none; }
+  /* 접은 메뉴: 브랜드 이름은 화면에서만 감추고 낭독기 이름으로 남긴다 (display:none 이면 링크 이름이 비어 axe link-name) */
+  html.shell-mini .shell-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  html.shell-mini .shell-brand { justify-content: center; padding: 0; }
+  html.shell-mini .shell-scroll { padding: var(--sp-4) var(--sp-2); }
+  html.shell-mini .shell-other, html.shell-mini .shell-group, html.shell-mini .shell-other-top { margin-top: 0; }
+  html.shell-mini .shell-sec { height: 1px; margin: var(--sp-2) 4px; padding: 0; overflow: hidden; background: var(--gr-line); color: transparent; font-size: 0; line-height: 0; }
+  html.shell-mini .shell-scroll > :first-child > .shell-sec:first-child, html.shell-mini .shell-scroll > .shell-sec:first-child { display: none; }
+  html.shell-mini .shell-side .shell-nav button, html.shell-mini .shell-side .shell-nav a { justify-content: center; padding: 0; }
+  html.shell-mini .shell-collapse { justify-content: center; margin: 0 var(--sp-2) var(--sp-2); padding: 0; }
+  html.shell-mini .shell-collapse .sn-ico svg { transform: none; }
+  html.shell-mini .shell-foot { justify-content: center; padding: 0; }
+  html.shell-mini .shell-foot .sf-api { display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-h-sm); height: var(--ctl-h-sm); }
+  html.shell-mini .shell-foot .sf-api .sn-ico { display: inline-flex; }
+}
+@media (max-width: 900px) { .shell-collapse { display: none; } }
+@media (prefers-reduced-motion: reduce) { body.has-shell, .shell-side, .shell-collapse .sn-ico svg, body.has-shell .topbar, .acct-btn .acct-caret { transition: none; } }

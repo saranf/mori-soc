@@ -12,9 +12,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from mori_soc.api.auth import parse_account_view_roles
 from mori_soc.api.payloads import _source_coverage
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.api.templates import (
@@ -25,6 +26,7 @@ from mori_soc.api.templates import (
     render_query_console_html,
     render_user_dashboard_html,
 )
+from mori_soc.api.templates._theme import theme_from_request
 from mori_soc.services.query_catalog import PHASE1_QUERY_CATALOG
 
 
@@ -32,6 +34,11 @@ def register_pages(ctx: RouteContext) -> None:
     app = ctx.app
     get_query_service = ctx.get_query_service
     insecure_defaults = ctx.insecure_defaults
+
+    def _can_view_accounts(request: Request) -> bool:
+        """왼쪽 메뉴 '계정' 탭을 처음부터 보일지 — 계정 열람 역할(accounts_gov 와 같은 기준)."""
+        role = ctx.session_role(request)
+        return bool(role) and role in parse_account_view_roles(ctx.settings)
 
     @app.get("/", include_in_schema=False)
     def index() -> Any:
@@ -41,22 +48,38 @@ def register_pages(ctx: RouteContext) -> None:
     _NO_STORE = {"Cache-Control": "no-store, max-age=0"}
 
     @app.get("/ui", include_in_schema=False, response_class=HTMLResponse)
-    def ui() -> Any:
+    def ui(request: Request) -> Any:
         html = render_user_dashboard_html(
             docs_url=ctx.admin_dashboard_preferences["docs_url"],
             fleet_ui_url=FLEET_UI_URL,
             zabbix_ui_url=ZABBIX_UI_URL,
             wazuh_ui_url=WAZUH_UI_URL,
             grafana_ui_url=GRAFANA_UI_URL,
+            theme=theme_from_request(request),
+            show_admin=(ctx.session_role(request) == "admin"),   # 왼쪽 메뉴 '관리 콘솔' 묶음 — 처음부터
+            show_accounts=_can_view_accounts(request),
         )
         return HTMLResponse(content=html, headers=_NO_STORE)
 
     @app.get("/admin", include_in_schema=False, response_class=HTMLResponse)
-    def admin() -> Any:
+    def admin(request: Request) -> Any:
         return HTMLResponse(
-            content=render_query_console_html(ctx.admin_dashboard_preferences["docs_url"]),
+            content=render_query_console_html(
+                ctx.admin_dashboard_preferences["docs_url"], theme=theme_from_request(request),
+                show_accounts=_can_view_accounts(request)),
             headers=_NO_STORE,
         )
+
+    @app.get("/design/components", include_in_schema=False, response_class=HTMLResponse)
+    def design_components(request: Request) -> Any:
+        """공용 UI 부품 미리보기 (데모 모드 전용 — 운영에서는 404)."""
+        if os.getenv("MORI_DEMO_MODE", "").strip().lower() not in ("1", "true", "yes", "on"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        from mori_soc.api.templates.design_preview import render_design_preview_html
+
+        # ?ctx=ui|admin — 실제 쪽 CSS 를 함께 읽어 legacy 누수를 보인다(R10). 허용 목록 밖 값은 무시
+        return HTMLResponse(content=render_design_preview_html(theme=theme_from_request(request),
+                                                               ctx=str(request.query_params.get("ctx", ""))), headers=_NO_STORE)
 
     @app.get("/health")
     def health() -> dict[str, Any]:

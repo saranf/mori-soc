@@ -13,13 +13,13 @@ from typing import Any
 # 재정의(슬레이트 vs 토스)해 시각 드리프트가 있었으므로 여기 단일 소스로 모은다(공통화 C5).
 PALETTE = {
     "white": "#ffffff",
-    "black": "#191f28",    # 잉크(검정 텍스트)
-    "neutral": "#e5e8eb",  # 그리드·라인
-    "bg": "#f7f8fa",       # 옅은 배경(줄무늬)
-    "blue": "#3182f6",
-    "green": "#15c47e",
-    "yellow": "#f5a623",
-    "red": "#f04452",
+    "black": "#1F2328",    # 잉크(검정 텍스트)
+    "neutral": "#D8DEE4",  # 그리드·라인
+    "bg": "#F6F8FA",       # 옅은 배경(줄무늬)
+    "blue": "#0969DA",
+    "green": "#1A7F37",
+    "yellow": "#9A6700",
+    "red": "#D1242F",
 }
 
 

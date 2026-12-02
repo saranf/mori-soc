@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from mori_soc.api.payloads import _isoformat
-from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.routes.context import ADMIN, RouteContext
 
 
 def _resolve_lang(request: Request) -> str:
@@ -52,7 +52,9 @@ def register_guides(ctx: RouteContext) -> None:
             raise HTTPException(status_code=404, detail="guide not found")
         return _localize(guides[guide_id], _resolve_lang(request))
 
-    @app.put("/guides/{guide_id}")
+    # 가이드 본문은 모든 사용자 화면에 그려진다 → 편집은 콘솔 설정 탭 권한(admin)과 같게.
+    # (예전엔 로그인만 하면 누구나 고칠 수 있었다 — #redesign-georu 4단계 검토)
+    @app.put("/guides/{guide_id}", dependencies=[ctx.role_dep(ADMIN, "가이드 편집은 admin 전용입니다.")])
     def guide_upsert(guide_id: str, payload: dict[str, Any]) -> Any:
         existing = guides.get(guide_id, {"id": guide_id})
         entry = {

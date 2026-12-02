@@ -18,16 +18,12 @@ import pathlib
 import sys
 import tempfile
 
+from _headless_common import inline_static_js, is_net_error
+
 sys.path.insert(0, "src")
 from mori_soc.api.templates.console import render_query_console_html  # noqa: E402
 
-html = render_query_console_html()
-# P7-2: JS가 /static/js/console.js 로 외부화됨 → file:// 로드용으로 인라인 주입해 런타임 검증
-_js_path = pathlib.Path(__file__).resolve().parent.parent / "src" / "mori_soc" / "api" / "static" / "js" / "console.js"
-if _js_path.is_file():
-    _js = _js_path.read_text(encoding="utf-8")
-    html = html.replace('<script src="/static/js/console.js"></script>',
-                        "<script>\n" + _js + "\n</script>")
+html = inline_static_js(render_query_console_html())  # file:// 로드용 — /static/js/* 를 인라인 (ui-kit · 페이지 JS · shell …)
 tmp = pathlib.Path(tempfile.gettempdir()) / "mori_console.html"
 tmp.write_text(html, encoding="utf-8")
 
@@ -54,10 +50,19 @@ with sync_playwright() as p:
                 page.evaluate(f"typeof switchAdminTab==='function' && switchAdminTab('{tab}')")
             except Exception as exc:  # noqa: BLE001
                 page_errors.append(f"switchAdminTab({tab},{lang}): {exc}")
-    # 신규 상호작용도 실행(R1) — 온보딩 스텝 이동 헬퍼(스크롤 경로만, 네비게이션 제외).
+    # 신규 상호작용도 실행(R1). #redesign-georu 7단계 H1 — 온보딩 로더 · 설정 하위 탭 · 현황 두 번 전환(_tabLoaded) · 언어 전환
     for expr in (
-        "typeof onbStepGo==='function' && onbStepGo('connectors')",
-        "typeof renderOnboarding==='function'",
+        "typeof loadOnboarding==='function'",
+        "switchAdminTab('settings'); document.querySelector('[data-set-tab=dev]') && document.querySelector('[data-set-tab=dev]').click()",
+        "document.querySelector('[data-set-tab=prefs]') && document.querySelector('[data-set-tab=prefs]').click()",
+        "switchAdminTab('overview'); switchAdminTab('overview')",
+        "typeof window.onLangChange==='function' && window.onLangChange('en')",
+        # Phase B — 슬라이드 패널 · 도움말 서랍 · 온보딩 접기 (열고 닫아도 예외 없음)
+        "MoriUI.panel.open('diag')", "MoriUI.panel.close()",
+        "switchAdminTab('settings'); document.querySelector('[data-set-tab=guides]').click(); MoriUI.panel.open('preview')", "MoriUI.panel.close()",
+        "document.querySelector('[data-set-tab=dev]').click(); MoriUI.panel.open('request')", "MoriUI.panel.close()",
+        "switchAdminTab('overview'); MoriUI.help.open('overview')", "MoriUI.help.close()",
+        "document.getElementById('onb_toggle').click(); document.getElementById('onb_toggle').click()",
     ):
         try:
             page.evaluate(expr)
@@ -77,13 +82,7 @@ with sync_playwright() as p:
     browser.close()
 
 
-# 백엔드 없음 → fetch/네트워크성 console.error 는 예상된 것이라 분리
-def _net(c: str) -> bool:
-    c = c.lower()
-    return any(k in c for k in ("fetch", "failed to load", "net::", "load resource", "http"))
-
-
-non_net_console = [c for c in console_errors if not _net(c)]
+non_net_console = [c for c in console_errors if not is_net_error(c)]
 
 print(f"[headless] uncaught JS 예외(pageerror): {len(page_errors)}")
 for e in page_errors[:15]:

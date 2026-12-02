@@ -5,6 +5,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qs as _parse_qs
 
 from mori_soc.api.auth import (
     DEFAULT_ROLE_PERMISSIONS,
@@ -336,28 +337,28 @@ MORI_OPENAPI_TAGS = [
 # 토스 테마 Swagger UI(#redesign-toss) — 기본 /docs 에 주입할 CSS. 6색만 사용(모리다움).
 # CDN swagger CSS 뒤에 </head> 앞으로 주입 → 레이아웃 유지하며 색·타이포만 토스화.
 _TOSS_SWAGGER_CSS = """<style>
-  body{background:#f2f4f6}
+  body{background:#F6F8FA}
   .swagger-ui .topbar{display:none}
   .swagger-ui,.swagger-ui .info .title,.swagger-ui .opblock-tag,.swagger-ui .opblock .opblock-summary-description{
     font-family:-apple-system,BlinkMacSystemFont,"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif}
-  .swagger-ui .info .title{color:#191f28;font-weight:800;letter-spacing:-.02em}
-  .swagger-ui .info .description,.swagger-ui .opblock-description-wrapper p{color:#4e5968}
-  .swagger-ui .opblock-tag{color:#191f28;font-weight:800;border-bottom:1px solid #e5e8eb}
-  .swagger-ui .opblock-tag small{color:#8b95a1;font-weight:600}
+  .swagger-ui .info .title{color:#1F2328;font-weight:800;letter-spacing:-.02em}
+  .swagger-ui .info .description,.swagger-ui .opblock-description-wrapper p{color:#59636E}
+  .swagger-ui .opblock-tag{color:#1F2328;font-weight:800;border-bottom:1px solid #D8DEE4}
+  .swagger-ui .opblock-tag small{color:#69717C;font-weight:600}
   .swagger-ui .opblock{border-radius:14px;box-shadow:0 1px 3px rgba(15,23,42,.05);margin:0 0 12px}
-  .swagger-ui .opblock.opblock-get{border-color:#3182f6;background:rgba(49,130,246,.04)}
-  .swagger-ui .opblock.opblock-get .opblock-summary-method{background:#3182f6}
-  .swagger-ui .opblock.opblock-post{border-color:#15c47e;background:rgba(21,196,126,.05)}
-  .swagger-ui .opblock.opblock-post .opblock-summary-method{background:#15c47e}
-  .swagger-ui .opblock.opblock-delete{border-color:#f04452;background:rgba(240,68,82,.04)}
-  .swagger-ui .opblock.opblock-delete .opblock-summary-method{background:#f04452}
-  .swagger-ui .opblock.opblock-patch .opblock-summary-method{background:#f5a623}
-  .swagger-ui .btn.execute{background:#3182f6;border-color:#3182f6}
-  .swagger-ui .btn.authorize{color:#3182f6;border-color:#3182f6}
-  .swagger-ui .btn.authorize svg{fill:#3182f6}
-  .swagger-ui .scheme-container{background:#ffffff;box-shadow:none;border-bottom:1px solid #e5e8eb}
-  .swagger-ui select,.swagger-ui input[type=text]{border-radius:8px;border-color:#e5e8eb}
-  .swagger-ui .filter .operation-filter-input{border-radius:10px;border-color:#e5e8eb}
+  .swagger-ui .opblock.opblock-get{border-color:#0969DA;background:rgba(9,105,218,.04)}
+  .swagger-ui .opblock.opblock-get .opblock-summary-method{background:#0969DA}
+  .swagger-ui .opblock.opblock-post{border-color:#1A7F37;background:rgba(26,127,55,.05)}
+  .swagger-ui .opblock.opblock-post .opblock-summary-method{background:#1A7F37}
+  .swagger-ui .opblock.opblock-delete{border-color:#D1242F;background:rgba(209,36,47,.04)}
+  .swagger-ui .opblock.opblock-delete .opblock-summary-method{background:#D1242F}
+  .swagger-ui .opblock.opblock-patch .opblock-summary-method{background:#9A6700}
+  .swagger-ui .btn.execute{background:#0969DA;border-color:#0969DA}
+  .swagger-ui .btn.authorize{color:#0969DA;border-color:#0969DA}
+  .swagger-ui .btn.authorize svg{fill:#0969DA}
+  .swagger-ui .scheme-container{background:#ffffff;box-shadow:none;border-bottom:1px solid #D8DEE4}
+  .swagger-ui select,.swagger-ui input[type=text]{border-radius:8px;border-color:#D8DEE4}
+  .swagger-ui .filter .operation-filter-input{border-radius:10px;border-color:#D8DEE4}
 </style>"""
 
 
@@ -413,23 +414,88 @@ def create_app(
         from pathlib import Path as _Path
 
         from fastapi.staticfiles import StaticFiles
+
+        class _VersionedStaticFiles(StaticFiles):
+            """?v=<내용 해시> 가 붙은 요청(with_asset_versions 가 만든 주소)은 1년 immutable 캐시.
+
+            내용이 바뀌면 해시(주소)가 바뀌므로 오래 캐시해도 옛 파일을 쓰지 않는다. ?v= 없는 요청은 지금처럼.
+            ?v= 가 지금 이 인스턴스의 파일 해시와 다르면(롤링 배포 중 옛/새 인스턴스 섞임 · 파일이 없을 때 만든 v=0 등)
+            immutable 을 붙이지 않는다 — 그 주소에 다른 내용이 1년 동안 묶이지 않게 no-cache 로.
+            """
+
+            async def get_response(self, path: str, scope: Any) -> Any:  # noqa: ANN401
+                resp = await super().get_response(path, scope)
+                if resp.status_code in (200, 304):
+                    versions = _parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v")
+                    if versions:
+                        from mori_soc.api.templates._common import _asset_hash
+
+                        if versions[0] == _asset_hash(path.replace("\\", "/")):
+                            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                        else:
+                            resp.headers["Cache-Control"] = "no-cache"
+                return resp
+
         _static_dir = _Path(__file__).resolve().parent / "static"
         if _static_dir.is_dir():
-            app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+            app.mount("/static", _VersionedStaticFiles(directory=str(_static_dir)), name="static")
     except Exception as exc:  # pragma: no cover - static 마운트 실패해도 앱 기동은 계속
         logger.warning("[static] mount skipped: %s", exc)
 
+    # 응답 압축: /ui ≈ 240KB · i18n 사전 등 큰 HTML/JS/CSS/JSON 을 gzip 으로. 1KB 미만은 그대로.
+    # Starlette 기본 제외 목록이 text/event-stream · zip · 이미지 등을 건너뛴다(스트리밍 CSV 는 청크 단위로 압축).
+    from starlette.middleware.gzip import GZipMiddleware as _GZipMiddleware
+
+    app.add_middleware(_GZipMiddleware, minimum_size=1024)
+
     # 에러 택소노미(#39): 모든 에러 응답에 code·retryable 을 실어 UI 재시도 판단을 돕는다.
+    # 오류 쪽(HTML): 브라우저로 주소를 직접 연 요청(GET/HEAD + Accept: text/html)에만 꾸민 화면을 준다.
+    # fetch/XHR · API 클라이언트는 아래 JSON 본문 그대로 (프런트 · 테스트가 의존).
+    from fastapi.exception_handlers import (
+        request_validation_exception_handler as _default_validation_handler,
+    )
+    from fastapi.exceptions import RequestValidationError as _RequestValidationError
     from starlette.exceptions import HTTPException as _StarletteHTTPException
     from starlette.responses import JSONResponse as _JSONResponse
+    from starlette.responses import PlainTextResponse as _PlainTextResponse
 
-    from mori_soc.api.errors import error_body
+    from mori_soc.api.errors import error_body, wants_html
+    from mori_soc.api.templates._theme import theme_from_request as _theme_from_request
+    from mori_soc.api.templates.error_pages import render_error_html
+
+    def _error_page(request, status_code, detail=None, headers=None):  # noqa: ANN001, ANN202
+        # 쿼리까지 넘긴다 — 401 의 [로그인] next 가 미들웨어 302 와 같게 원래 주소(쿼리 포함)로 돌아오도록
+        query = request.url.query
+        page = render_error_html(
+            status_code, theme=_theme_from_request(request), detail=detail,
+            path=request.url.path + (f"?{query}" if query else ""),
+        )
+        out = dict(headers or {})
+        out.setdefault("Cache-Control", "no-store")
+        return _HTMLResp(page, status_code=status_code, headers=out)
 
     @app.exception_handler(_StarletteHTTPException)
     def _http_exc_handler(request, exc):  # noqa: ANN001
-        body = error_body(exc.status_code, exc.detail)
         headers = getattr(exc, "headers", None)
+        if exc.status_code >= 400 and wants_html(request):
+            return _error_page(request, exc.status_code, exc.detail, headers)
+        body = error_body(exc.status_code, exc.detail)
         return _JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+
+    @app.exception_handler(_RequestValidationError)
+    async def _validation_exc_handler(request, exc):  # noqa: ANN001
+        # 주소창에 잘못된 쿼리값을 넣은 경우 등 — 화면 이동이면 오류 쪽, 아니면 FastAPI 기본 422 JSON.
+        if wants_html(request):
+            return _error_page(request, 422)
+        return await _default_validation_handler(request, exc)
+
+    @app.exception_handler(Exception)
+    def _unhandled_exc_handler(request, exc):  # noqa: ANN001, ARG001
+        # 처리 안 된 예외(500): 예외 내용은 화면에 내보내지 않는다 (로그는 Starlette 가 그대로 남김).
+        # 화면 이동이 아니면 지금까지와 같은 평문 "Internal Server Error".
+        if wants_html(request):
+            return _error_page(request, 500)
+        return _PlainTextResponse("Internal Server Error", status_code=500)
 
     _load_file_secrets()          # Docker secrets(_FILE) → env (경고 검사 전에 로드)
     _install_secret_redaction()   # 로그 시크릿 마스킹 설치(멱등)

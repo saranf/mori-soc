@@ -1,4 +1,4 @@
-"""토스 테마 Swagger /docs 런타임 가드 — 토스 개편(#redesign-toss).
+"""Swagger /docs 런타임 가드 — georu 팔레트(#redesign-georu, 이전 토스 개편).
 
 AST 검증(test_openapi_tags)과 별개로, 실제 앱을 띄워 /docs 가 토스 CSS 주입본으로
 200 서빙되고 /openapi.json 에 기능 그룹 태그가 순서·설명과 함께 실리는지 확인.
@@ -29,12 +29,12 @@ class SwaggerDocsTest(unittest.TestCase):
         with patch.dict(os.environ, {"MORI_DEMO_SEED": "0", "MORI_AUTH_ENABLED": ""}, clear=False):
             return TestClient(create_app(QueryService(InMemoryQueryStore())))
 
-    def test_docs_served_with_toss_theme(self) -> None:
+    def test_docs_served_with_georu_theme(self) -> None:
         r = self._client().get("/docs")
         self.assertEqual(r.status_code, 200)
         self.assertIn("swagger-ui", r.text)                       # swagger UI 로드
         self.assertIn(".swagger-ui .topbar{display:none}", r.text)  # 토스 CSS 주입
-        self.assertIn("#3182f6", r.text)                          # 토스 블루
+        self.assertIn("#0969DA", r.text)                          # Georu 파랑 (문서 · Swagger 는 테마 무관 고정)
 
     def test_openapi_tags_ordered_and_described(self) -> None:
         spec = self._client().get("/openapi.json").json()

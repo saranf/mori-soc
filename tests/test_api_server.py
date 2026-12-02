@@ -84,9 +84,11 @@ class QueryRequestBuilderTests(unittest.TestCase):
         self.assertIn("MORI 관리자 콘솔", html)
         self.assertIn(DOCS_PORTAL_URL, html)
         self.assertIn("사용자 대시보드", html)
-        self.assertIn("Natural Language Query", html)
-        self.assertIn("Structured Query Builder", html)
-        self.assertIn("Query Guide", html)
+        # 개발 도구(설정 › 개발 도구, #redesign-georu 7단계 — 제목 글자가 한국어로 바뀌어 키로 확인)
+        self.assertIn("자연어 질의", html)
+        self.assertIn('data-i18n="admin.h.nlq"', html)
+        self.assertIn('data-i18n="admin.h.query_builder"', html)
+        self.assertIn('id="query_guide"', html)
         self.assertIn("overview_modal", html)
         # JS(외부화) 마커
         self.assertIn("/query", bundle)
@@ -101,8 +103,9 @@ class QueryRequestBuilderTests(unittest.TestCase):
         self.assertIn("queryMode = 'natural'", bundle)
         self.assertIn("Download CSV", bundle)
         self.assertIn("hasQueryResults", bundle)
-        self.assertIn("showNoResultsAlert", bundle)
-        self.assertIn("window.alert", bundle)
+        # B11 (7단계): 0건이면 경고창 대신 결과 칸에 안내 띠
+        self.assertIn("setResultEmpty", bundle)
+        self.assertNotIn("window.alert", bundle)
         self.assertIn("extractFilename", bundle)
         self.assertIn("downloadTextFile", bundle)
 
@@ -115,7 +118,8 @@ class QueryRequestBuilderTests(unittest.TestCase):
         js = (pathlib.Path(_dash_mod.__file__).parent.parent / "static" / "js"
               / "dashboard.js").read_text(encoding="utf-8")
         bundle = html + js
-        self.assertIn("MORI 보안 점검 현황", bundle)
+        self.assertIn('data-i18n="shell.brand_sub.ui">보안 운영 대시보드', html)   # 셸 브랜드 (옛 히어로 제목 대신)
+        self.assertIn('id="main_tabs_nav"', html)
         self.assertIn(DOCS_PORTAL_URL, html)
         self.assertIn("/dashboard/summary", bundle)
         self.assertIn("/dashboard/preferences", bundle)
@@ -130,9 +134,9 @@ class QueryRequestBuilderTests(unittest.TestCase):
         self.assertIn("nlq_run_btn", html)
         self.assertIn("nlq_csv_btn", html)
         self.assertIn("/interpret", bundle)
-        # Grafana link and info modal
+        # Grafana link and info alert (Phase B: 옛 #info_modal 대신 MoriUI.modal 알림 — 함수 이름은 그대로)
         self.assertIn("grafana_url", bundle)
-        self.assertIn("info_modal", html)
+        self.assertNotIn('id="info_modal"', html)
         self.assertIn("showInfoModal", bundle)
 
     def test_interpret_query_text_returns_structured_request(self) -> None:
@@ -296,7 +300,8 @@ class FastAPIAppTests(unittest.TestCase):
     def test_admin_endpoint(self) -> None:
         response = self.client.get("/admin")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("MORI 점검·통제 운영 콘솔", response.text)
+        self.assertIn('data-i18n="shell.brand_sub.admin">관리자 콘솔', response.text)   # 셸 브랜드 (옛 히어로 제목 대신)
+        self.assertIn('id="admin_tabs_nav"', response.text)
         self.assertIn("사용자 대시보드 설정", response.text)
 
     def test_root_redirects_to_ui(self) -> None:
@@ -455,6 +460,18 @@ class FastAPIAppTests(unittest.TestCase):
         self.assertEqual(data["source"], "trivy")
         self.assertIn("by_host", data)
 
+    def test_trivy_vulnerabilities_returns_rows(self) -> None:
+        """B1 회귀: 데모 store 의 Trivy 취약점이 실제로 나와야 한다 (예전엔 없는 키를 읽어 늘 0건)."""
+        payload = self.client.get("/assets").json().get("trivy", {})
+        if not payload.get("total_vulns"):
+            self.skipTest("이 store 에 trivy 취약점 없음")
+        data = self.client.get("/trivy/vulnerabilities").json()
+        self.assertEqual(data["count"], payload.get("affected_hosts"))
+        self.assertGreater(data["count"], 0)
+        self.assertIn("vulns", data["by_host"][0])
+        csv_text = self.client.get("/trivy/vulnerabilities?format=csv").text
+        self.assertGreaterEqual(len([ln for ln in csv_text.splitlines() if ln.strip()]), 2)
+
     def test_trivy_vulnerabilities_rejects_invalid_severity(self) -> None:
         """유효하지 않은 severity 필터는 400을 반환해야 한다."""
         response = self.client.get("/trivy/vulnerabilities?severity=unknown_sev")
@@ -579,7 +596,14 @@ class FastAPIAppTests(unittest.TestCase):
         response = self.client.get("/ui")
         self.assertIn("profile_modal", response.text)
         self.assertIn("assets_mine_section", response.text)
-        self.assertIn("renderMyServers", response.text)
+        self.assertIn('id="mine_group_by"', response.text)
+        # 8단계: 인라인 onchange="renderMyServers()" 대신 dashboard.js 위임 — 함수 이름은 외부 JS 에서 확인
+        import pathlib
+
+        import mori_soc.api.templates.dashboard as _dash_mod
+        js = (pathlib.Path(_dash_mod.__file__).parent.parent / "static" / "js" / "dashboard.js").read_text(encoding="utf-8")
+        self.assertIn("function renderMyServers", js)
+        self.assertIn("id === 'mine_group_by'", js)
 
     def test_admin_has_signup_requests_tab(self) -> None:
         """/admin 어드민 콘솔에 가입 요청 탭이 있어야 한다 (Phase 2: Access Control 탭 통합)."""
@@ -759,6 +783,20 @@ class CompliancePdcaEndpointTests(unittest.TestCase):
     def test_pdca_endpoint_pass_rate(self) -> None:
         data = self.client.get("/compliance/pdca").json()
         self.assertAlmostEqual(data["pass_rate"], 50.0, places=1)
+
+    def test_evidence_gaps_total_is_six_keys(self) -> None:
+        # #redesign-georu 6단계 B1 — 대시보드 홈의 "증적 공백" 숫자는 서버 total 을 쓴다.
+        # total 은 6개 키의 합이고 overdue(미조치의 부분집합 — 두 번 셈) · exceptions_expiring(공백 아님)은 넣지 않는다.
+        response = self.client.get("/dashboard/evidence-gaps")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        gaps = data["gaps"]
+        self.assertEqual(set(gaps), {"vuln_pending", "exceptions_expiring", "untriaged_alerts", "code_review_pending",
+                                     "overdue", "control_pending", "unmapped_assets", "access_uncovered"})
+        six = ("vuln_pending", "untriaged_alerts", "code_review_pending", "control_pending", "unmapped_assets",
+               "access_uncovered")
+        self.assertEqual(data["total"], sum(gaps[k] for k in six))
+        self.assertGreaterEqual(gaps["control_pending"], 1)      # fail 1건 → 합계가 0 이 아닌 경우를 검사한다
 
     def test_ui_contains_compliance_tab(self) -> None:
         response = self.client.get("/ui")

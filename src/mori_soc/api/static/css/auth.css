@@ -1,0 +1,72 @@
+/* 로그인 · 가입 요청 — georu-design "공용 화면 › 로그인 › 새 버전 A 나눔형" (.login-split) 기준.
+   (#redesign-georu Phase 2) 색은 모두 tokens.css 변수 → 색상 테마를 따라간다.
+   공통: 입력칸 44px(--ctl-h-lg) · 글자 15px(--fs-base) (40~50대 기준) · 오류는 앱과 같은 .ui-alert 띠(components.css — R8) ·
+   900px 이하는 폼 위에 로고만. 초점 링은 tokens.css 공용 한 벌(링크 · 체크박스 포함). */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--gr-font); color: var(--gr-heading); background: var(--gr-card); -webkit-font-smoothing: antialiased; }
+
+.login-split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); min-height: 100vh; }
+
+/* ── 왼쪽: 제품 소개 ── */
+/* 가운데 정렬 — 예전엔 그림이 바닥에 붙어(margin-top:auto) 가운데 300px 가 비었다 */
+.ls-brand { display: flex; flex-direction: column; justify-content: center; gap: 28px; padding: 56px 64px; background: var(--gr-primary-soft); border-right: 1px solid var(--gr-line); }
+.ls-logo { display: flex; align-items: center; gap: 12px; }
+.ls-logo-m { display: none; margin: 0 0 28px; }   /* 좁은 화면 폼 위 로고 (브랜드 패널을 숨길 때만) */
+.ls-name { display: flex; flex-direction: column; line-height: 1.15; }
+.ls-name b { font-size: 21px; font-weight: 700; letter-spacing: -.3px; }
+.ls-name span { font-size: 12.5px; color: var(--gr-body); }
+.ls-brand h2 { margin: 0; font-size: 26px; line-height: 1.35; font-weight: 700; letter-spacing: -.02em; }
+.ls-lead { margin: -14px 0 0; color: var(--gr-body); font-size: 14.5px; line-height: 1.6; max-width: 520px; }
+.ls-points { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ls-points li { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.ls-points svg { width: 20px; height: 20px; flex: none; color: var(--gr-primary); }
+.ls-art { width: 100%; max-width: 520px; max-height: 38vh; height: auto; }
+
+/* ── 오른쪽: 폼 ── */
+.ls-form { display: flex; flex-direction: column; justify-content: center; width: min(400px, 100%); margin: 0 auto; padding: 48px 24px; }
+.ls-form h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+.ls-form .sub { margin: 6px 0 24px; color: var(--gr-body); font-size: 14px; line-height: 1.5; }
+.field { margin-bottom: 16px; }
+.field label { display: block; margin-bottom: 6px; font-size: 13.5px; font-weight: 600; color: var(--gr-th); }
+.field input, .field textarea { box-sizing: border-box; width: 100%; min-height: var(--ctl-h-lg); padding: 10px 12px; font: inherit; font-size: var(--fs-base); color: var(--gr-heading);
+  background: var(--gr-card); border: 1px solid var(--gr-field-line); border-radius: var(--gr-r-field); outline: none; transition: border-color .12s, box-shadow .12s; }
+.field textarea { min-height: 88px; resize: vertical; }
+.field input:focus, .field textarea:focus { border-color: var(--gr-primary); box-shadow: 0 0 0 3px var(--gr-primary-10); }
+.field input[aria-invalid="true"] { border-color: var(--gr-danger); }
+.field textarea[aria-invalid="true"] { border-color: var(--gr-danger); }
+.field .hint { display: block; margin-top: 6px; font-size: 12.5px; color: var(--gr-warning-text); font-weight: 600; }
+.field label .req { margin-left: 4px; font-weight: 500; color: var(--gr-danger-text); }
+.ls-row { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 20px; font-size: 13px; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--gr-body); cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 0; accent-color: var(--gr-primary); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: var(--ctl-h-lg); padding: 0 16px;
+  font: inherit; font-size: var(--fs-base); font-weight: 600; border-radius: var(--gr-r-btn); border: 1px solid transparent; cursor: pointer; }
+.btn.primary { background: var(--gr-primary); color: var(--gr-on-primary); }
+.btn.primary:hover { background: var(--gr-primary-dark); }
+.btn.primary:active { background: var(--btn-primary-active); }
+.btn:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: 2px; }
+.btn[disabled] { opacity: .6; cursor: progress; }
+
+a { color: var(--gr-primary-dark); border-radius: 3px; }
+.ls-form .ui-alert { margin: 0 0 16px; }
+.env-band { margin: 0 0 20px; padding: 8px 12px; border-radius: var(--gr-r-field); background: var(--gr-info-10); color: var(--gr-info-text);
+  font-size: 12.5px; font-weight: 600; }
+.status-line { min-height: 18px; margin-top: 10px; font-size: 13px; color: var(--gr-body); text-align: center; }
+.ls-alt { margin-top: 20px; font-size: 13.5px; color: var(--gr-body); text-align: center; }
+.ls-alt a { font-weight: 600; }
+.ls-foot { margin-top: 28px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 12.5px; color: var(--gr-muted); }
+.ls-foot .sep { width: 1px; background: var(--gr-line); }
+.done { text-align: center; padding: 24px 0; }
+.done h2 { margin: 0 0 8px; color: var(--gr-success); font-size: 20px; }
+.done p { margin: 0; color: var(--gr-body); line-height: 1.6; }
+
+/* 한영 토글 (i18n.py 의 인라인 위젯) — 오른쪽 위 */
+
+@media (max-width: 900px) {
+  .login-split { grid-template-columns: 1fr; }
+  .ls-brand { display: none; }
+  .ls-logo-m { display: flex; }
+  .ls-form { justify-content: flex-start; padding-top: 72px; }
+}

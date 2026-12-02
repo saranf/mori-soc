@@ -3,155 +3,120 @@
 dashboard_tabs.py 에서 화면 단위로 분리. 순수 문자열 상수 하나만 보유.
 """
 
-_TAB_DASHBOARD_HTML = """    <!-- ── Tab: Dashboard ──────────────────────────────────────────────── -->
+_TAB_DASHBOARD_HTML = """    <!-- ── Tab: Dashboard ── #redesign-georu 6단계: 공용 부품(.ui-kpi · .ui-stepper · .ui-seg · 공용 표). 이동은 data-goto, 처리기는 dashboard.js 위임 -->
     <div class=\"tab-panel active\" id=\"tab_dashboard\">
-      <!-- 토스식: 최상단 크롬 최소화 — '패널 편집'만. 드래그 안내·크기 초기화는 편집 박스 안으로. -->
-      <div style=\"display:flex;justify-content:flex-end;margin-bottom:10px;\">
-        <button id=\"panel_edit_toggle\" class=\"secondary\" onclick=\"togglePanelEdit()\" style=\"width:auto;padding:6px 12px;font-size:13px\" data-i18n=\"dash.panel.edit\">패널 편집</button>
-      </div>
-      <div id=\"panel_edit_box\" class=\"card hidden\" style=\"margin-bottom:12px;\">
-        <div style=\"font-weight:600;color:#3182f6;margin-bottom:4px\" data-i18n=\"dash.panel.edit_title\">표시할 패널 선택</div>
-        <div class=\"subtext\" data-i18n=\"dash.panel.edit_sub\">보고 싶은 것만 켜세요. 자동 저장돼서 다음에도 그대로예요.</div>
-        <div style=\"margin-top:10px;font-size:12px;color:#191f28\" data-i18n=\"dash.panel.group.cards\">요약 카드</div>
-        <div id=\"panel_edit_cards\" style=\"display:flex;flex-wrap:wrap;gap:12px;margin:6px 0 12px\"></div>
-        <div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.panel.group.sections\">패널</div>
-        <div id=\"panel_edit_sections\" style=\"display:flex;flex-wrap:wrap;gap:12px;margin-top:6px\"></div>
-        <div style=\"display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid #e5e8eb\">
-          <span style=\"font-size:11px;color:#8b95a1;margin-right:auto\" data-i18n=\"dash.panel.resize_hint\">패널 오른쪽-아래 모서리를 드래그해 크기를 조절할 수 있어요 (브라우저에 저장)</span>
-          <button id=\"panel_layout_reset\" class=\"secondary\" onclick=\"resetPanelLayout()\" style=\"width:auto;padding:6px 12px;font-size:13px\" data-i18n=\"dash.panel.reset_layout\">크기 초기화</button>
-        </div>
-      </div>
-      <!-- 상태 헤더: 호스트/증적 공백/심사 준비 한 줄 요약 + CTA (dashboard.js renderMoriHeader, 전부 실데이터) -->
-      <section class=\"card\" id=\"mori_state_strip\" style=\"display:none;padding:20px 22px\">
-        <div class=\"mori-strip\" id=\"mori_state_strip_body\"></div>
+      <!-- 첫 줄 = 카드 (LNB · GNB 점검 '첫 줄 구조'): 업데이트 시각은 상단 바 제목 옆 보조 글자(#dashboard_status), [패널 편집]은 상단 바 화면 동작
+           (data-tab-scope="dashboard"), 고르는 상자는 슬라이드 패널 `layout`(templates/dashboard.py) -->
+      <div id=\"dash_notice\"></div>
+      <!-- 상태 요약: admin · security (renderMoriHeader). 전부 실데이터 -->
+      <section id=\"mori_state_strip\" class=\"dash-strip hidden\" aria-labelledby=\"mori_state_lbl\">
+        <h2 id=\"mori_state_lbl\" class=\"ui-sr-only\" data-i18n=\"dash.home.state_aria\">현재 상태 요약</h2>
+        <div class=\"ui-kpis\" id=\"mori_state_strip_body\"></div>
+        <div class=\"dash-strip-cta\" id=\"mori_state_cta\"></div>
       </section>
-      <!-- 셋업 진행 레일: 5단계 완료/현재 상태를 실데이터로 판정 -->
-      <section class=\"card\" id=\"mori_setup_rail\" style=\"display:none;padding:20px 22px\">
+      <!-- 셋업 진행: 5단계 완료 · 지금을 실데이터로 판정 -->
+      <section class=\"card hidden\" id=\"mori_setup_rail\">
         <div class=\"mori-setup-head\">
-          <h2 style=\"margin:0;font-size:15px\" data-i18n=\"dash.setup.title\">셋업 진행</h2>
-          <span id=\"mori_setup_note\" style=\"font-size:12.5px;color:#191f28\"></span>
+          <h2 id=\"mori_setup_title\" data-i18n=\"dash.setup.title\">셋업 진행</h2>
+          <span class=\"note\" id=\"mori_setup_note\"></span>
           <span class=\"pct\" id=\"mori_setup_pct\"></span>
         </div>
-        <div class=\"mori-rail\" id=\"mori_setup_rail_body\"></div>
+        <div id=\"mori_setup_rail_body\"></div>
       </section>
-      <!-- 첫 방문 안내: 데이터 소스 미연결 시에만 표시 (dashboard.js renderFirstRunGuide). 실데이터 판정, 가짜 상태 아님. -->
-      <section class=\"card hidden\" id=\"mori_first_run\" style=\"border:1px dashed #e5e8eb\">
-        <div style=\"font-size:11px;font-weight:800;letter-spacing:.06em;color:#3182f6;margin-bottom:6px\" data-i18n=\"dash.firstrun.step\">지금 할 일 · 1단계</div>
-        <h2 style=\"margin:0 0 4px\" data-i18n=\"dash.firstrun.title\">아직 연결된 데이터 소스가 없어요</h2>
+      <!-- 첫 방문 안내: 연결된 소스가 없을 때만 (renderFirstRunGuide) -->
+      <section class=\"card dash-firstrun hidden\" id=\"mori_first_run\">
+        <div class=\"eyebrow\" data-i18n=\"dash.firstrun.step\">지금 할 일 · 1단계</div>
+        <h2 data-i18n=\"dash.firstrun.title\">아직 연결된 데이터 소스가 없어요</h2>
         <div class=\"subtext\" data-i18n=\"dash.firstrun.body\">MORI는 Zabbix·Fleet 같은 도구가 모은 정보로 증적을 만듭니다. 가이드를 따라 하나만 연결해도 이 화면이 채워지기 시작해요.</div>
-        <div style=\"display:flex;gap:8px;flex-wrap:wrap;margin-top:10px\">
-          <button onclick=\"switchTab('guides')\" style=\"width:auto\" data-i18n=\"dash.firstrun.zabbix\">Zabbix 연결 가이드 →</button>
-          <button class=\"secondary\" onclick=\"switchTab('guides')\" style=\"width:auto\" data-i18n=\"dash.firstrun.fleet\">Fleet 연결 가이드 →</button>
+        <div class=\"acts\">
+          <button type=\"button\" class=\"ui-btn primary\" data-goto=\"guides:zabbix_setup\" data-i18n=\"dash.firstrun.zabbix\">Zabbix 연결 가이드 →</button>
+          <button type=\"button\" class=\"ui-btn\" data-goto=\"guides:fleet_install\" data-i18n=\"dash.firstrun.fleet\">Fleet 연결 가이드 →</button>
         </div>
       </section>
-      <!-- 토스식: 큰 숫자(요약 KPI)가 먼저, 그다음 '지금 봐야 할' 위험 랭킹 -->
-      <section class=\"metrics\" id=\"overview_cards\"><div class=\"empty\" style=\"padding:16px;color:#191f28\" data-i18n=\"dash.status.overview_loading\">요약 카드를 불러오는 중…</div></section>
-      <!-- 보안 요약 히어로 (Toss형: 위험 TOP 랭킹) -->
-      <section class=\"card\" id=\"security_hero_section\" style=\"background:#ffffff;border:1px solid #e5e8eb\">
+      <!-- 요약 카드 (패널 편집으로 켬, 기본 꺼짐) -->
+      <section class=\"ui-kpis dash-overview hidden\" id=\"overview_cards\" aria-labelledby=\"panel_edit_cards_lbl\"></section>
+      <!-- 보안 히어로: 역할별 (renderSecurityHero) -->
+      <section class=\"card\" id=\"security_hero_section\">
         <div class=\"row-between\">
-          <h2 style=\"margin:0\" data-i18n=\"dash.hero.section\">지금 봐야 할 보안 현황</h2>
-          <button onclick=\"switchTab('assets');switchAssetTab('trivy')\" class=\"secondary\" style=\"width:auto;padding:5px 12px;font-size:12px\" data-i18n=\"dash.hero.goto_risk\">위험 매트릭스 →</button>
+          <h2 data-i18n=\"dash.hero.section\">지금 봐야 할 보안 현황</h2>
+          <button type=\"button\" id=\"hero_goto_risk\" class=\"ui-btn sm ghost hidden\" data-goto=\"assets:trivy\" data-i18n=\"dash.hero.goto_risk\">위험 매트릭스 →</button>
         </div>
-        <div id=\"security_hero_body\" style=\"margin-top:12px\"><span class=\"empty\" data-i18n=\"dash.dyn.loading\">로딩 중…</span></div>
+        <div id=\"security_hero_body\" class=\"dash-body\"><span class=\"empty\" data-i18n=\"dash.dyn.loading\">로딩 중…</span></div>
       </section>
-      <!-- P1: #dash_grid 레이아웃 CSS는 static/css/dashboard.css 로 이관됨 -->
       <div id=\"dash_grid\">
-          <!-- 토스식: 액션 큐(오늘의 작업 큐 · 증적 공백)를 맨 앞으로 (admin·security 전용) -->
-          <section class=\"card\" id=\"evidence_gap_card\">
+          <!-- 오늘의 작업 큐 (admin · security — _applyEvidenceGating 가 켠다) -->
+          <section class=\"card hidden\" id=\"evidence_gap_card\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.gap.title\">오늘의 작업 큐 (증적 공백)</h2>
-              <span id=\"evidence_gap_ts\" style=\"font-size:12px;color:#191f28\"></span>
+              <h2 data-i18n=\"dash.gap.title\">오늘의 작업 큐 (증적 공백)</h2>
+              <span id=\"evidence_gap_ts\" class=\"dash-meta\"></span>
             </div>
             <div class=\"subtext\" data-i18n=\"dash.gap.sub\">아직 증적이 안 남은 미조치 항목이에요. 카드를 누르면 해당 탭으로 가요.</div>
-            <div id=\"evidence_gap_box\" style=\"margin-top:10px\"><span class=\"empty\" data-i18n=\"dash.dyn.loading\">로딩 중…</span></div>
+            <div id=\"evidence_gap_box\"></div>
           </section>
-          <!-- 인프라 현황 (24h/12h 전환 + Zabbix/Wazuh 딥링크) -->
           <section class=\"card\" id=\"infra_status_section\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.infra.title\">인프라 현황</h2>
-              <div style=\"display:flex;gap:4px;background:#ffffff;border:1px solid #e5e8eb;border-radius:8px;padding:2px\">
-                <button id=\"infra_win_24\" onclick=\"setInfraWindow('24h')\" style=\"padding:3px 10px;border:none;border-radius:6px;font-size:12px;cursor:pointer;background:#e5e8eb;color:#191f28\">24h</button>
-                <button id=\"infra_win_12\" onclick=\"setInfraWindow('12h')\" style=\"padding:3px 10px;border:none;border-radius:6px;font-size:12px;cursor:pointer;background:transparent;color:#191f28\">12h</button>
+              <h2 id=\"infra_title\" data-i18n=\"dash.infra.title\">인프라 현황</h2>
+              <div class=\"ui-seg\" role=\"group\" aria-labelledby=\"infra_title\">
+                <button type=\"button\" id=\"infra_win_24\" data-infra-win=\"24h\" aria-pressed=\"true\">24h</button>
+                <button type=\"button\" id=\"infra_win_12\" data-infra-win=\"12h\" aria-pressed=\"false\">12h</button>
               </div>
             </div>
-            <div id=\"infra_status_body\" style=\"margin-top:10px\"><span class=\"empty\" data-i18n=\"dash.status.loading\">로딩 중…</span></div>
+            <div id=\"infra_status_body\" class=\"dash-body\"></div>
           </section>
-          <!-- 계정 거버넌스 요약 (admin·security 전용) — 계정 탭에서 이동 -->
-          <section class=\"card\" id=\"acc_gov_dash_section\" style=\"display:none\">
+          <!-- 계정 거버넌스 요약 (계정 열람 역할 — _applyAccountGating 가 켠다). 타일은 5단계 _renderAccKpis 가 그린다 -->
+          <section class=\"card hidden\" id=\"acc_gov_dash_section\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.acc.title\">계정 거버넌스 (접근권한 검토)</h2>
-              <div style=\"display:flex;gap:8px;align-items:center;flex-wrap:wrap\">
-                <span id=\"acc_summary\" style=\"font-size:12px;color:#191f28\"></span>
-                <button class=\"secondary\" style=\"width:auto;padding:5px 12px;font-size:12px\" onclick=\"openCsvPreview({title:tt('dash.acc.csv_preview_title','계정 거버넌스 CSV 미리보기'),filename:'mori-accounts-overview.csv',url:'/accounts/overview.csv'})\" data-i18n=\"dash.acc.csv\">CSV</button>
-                <button onclick=\"switchTab('accounts')\" class=\"detail-link\" data-i18n=\"dash.acc.detail\">계정 탭에서 상세 →</button>
+              <h2 data-i18n=\"dash.acc.title\">계정 거버넌스 (접근권한 검토)</h2>
+              <div class=\"dash-acts\">
+                <span id=\"acc_summary\" class=\"dash-meta\"></span>
+                <button type=\"button\" id=\"acc_dash_csv_btn\" class=\"ui-btn sm\" data-i18n=\"dash.acc.csv\">CSV</button>
+                <button type=\"button\" class=\"ui-btn sm ghost\" data-goto=\"accounts\" data-i18n=\"dash.acc.detail\">계정 탭에서 상세 →</button>
               </div>
             </div>
             <div class=\"subtext\" data-i18n=\"dash.acc.sub\">서버·PC의 로컬 계정을 LDAP·승인 대장과 대조해 이상 계정을 찾아요. ISMS-P 2.5.1·2.5.5·2.5.6 접근권한 검토 증적이에요.</div>
-            <div class=\"metrics\" id=\"acc_finding_cards\" style=\"margin-top:12px\"></div>
+            <div class=\"ui-kpis sm\" id=\"acc_finding_cards\"></div>
           </section>
           <section class=\"card\" id=\"fleet_status_section\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.fleet.title\">PC 자산 현황</h2>
-              <button onclick=\"switchTab('assets')\" class=\"detail-link\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
+              <h2 data-i18n=\"dash.fleet.title\">PC 자산 현황</h2>
+              <button type=\"button\" class=\"ui-btn sm ghost\" data-goto=\"assets\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
             </div>
-            <div style=\"display:flex;gap:10px;flex-wrap:wrap;margin-top:10px\">
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.fleet_total\">전체 PC</div><div style=\"font-size:24px;font-weight:800;margin-top:2px\" id=\"fleet_total\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.online\">온라인</div><div style=\"font-size:24px;font-weight:800;color:#15c47e;margin-top:2px\" id=\"fleet_online\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.offline\">오프라인</div><div style=\"font-size:24px;font-weight:800;color:#f04452;margin-top:2px\" id=\"fleet_offline\">-</div></div>
-            </div>
+            <div id=\"fleet_status_body\" class=\"dash-body\"></div>
           </section>
-          <!-- 서버 자산 현황 (Zabbix) — 자산 탭에서 이동 -->
           <section class=\"card\" id=\"zabbix_status_section\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.zabbix.title\">서버 자산 현황</h2>
-              <button onclick=\"switchTab('assets');switchAssetTab('zabbix')\" class=\"detail-link\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
+              <h2 data-i18n=\"dash.zabbix.title\">서버 자산 현황</h2>
+              <button type=\"button\" class=\"ui-btn sm ghost\" data-goto=\"assets:zabbix\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
             </div>
-            <div style=\"display:flex;gap:10px;flex-wrap:wrap;margin-top:10px\">
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.zabbix_total\">전체 서버</div><div style=\"font-size:24px;font-weight:800;margin-top:2px\" id=\"zabbix_total\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.online\">온라인</div><div style=\"font-size:24px;font-weight:800;color:#15c47e;margin-top:2px\" id=\"zabbix_online\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.offline\">오프라인</div><div style=\"font-size:24px;font-weight:800;color:#f04452;margin-top:2px\" id=\"zabbix_offline\">-</div></div>
-            </div>
+            <div id=\"zabbix_status_body\" class=\"dash-body\"></div>
           </section>
-          <!-- 취약점 현황 (Trivy) — 자산 탭에서 이동 -->
           <section class=\"card\" id=\"trivy_status_section\">
             <div class=\"row-between\">
-              <h2 style=\"margin:0\" data-i18n=\"dash.vuln.title\">취약점 현황</h2>
-              <button onclick=\"switchTab('assets');switchAssetTab('trivy')\" class=\"detail-link\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
+              <h2 data-i18n=\"dash.vuln.title\">취약점 현황</h2>
+              <button type=\"button\" class=\"ui-btn sm ghost\" data-goto=\"assets:trivy\" data-i18n=\"dash.fleet.detail\">자산 현황에서 상세 →</button>
             </div>
-            <div style=\"display:flex;gap:10px;flex-wrap:wrap;margin-top:10px\">
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.trivy_affected\">영향받는 호스트</div><div style=\"font-size:24px;font-weight:800;margin-top:2px\" id=\"trivy_affected_hosts\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\" data-i18n=\"dash.assets.trivy_total\">전체 취약점</div><div style=\"font-size:24px;font-weight:800;margin-top:2px\" id=\"trivy_total_vulns\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\">Critical</div><div style=\"font-size:24px;font-weight:800;color:#f04452;margin-top:2px\" id=\"trivy_critical\">-</div></div>
-              <div class=\"stat-mini\"><div style=\"font-size:12px;color:#191f28\">High</div><div style=\"font-size:24px;font-weight:800;color:#f5a623;margin-top:2px\" id=\"trivy_high\">-</div></div>
-            </div>
+            <div id=\"trivy_status_body\" class=\"dash-body\"></div>
           </section>
           <section class=\"card\" id=\"source_coverage_section\">
-            <h2 data-i18n=\"dash.card.source_coverage\">Source Coverage</h2>
+            <h2 data-i18n=\"dash.card.source_coverage\">수집 소스 현황</h2>
             <div class=\"subtext\" data-i18n=\"dash.card.source_coverage.sub\">운영자가 노출을 허용한 경우에만 source 상태를 표시합니다.</div>
-            <div class=\"coverage\" id=\"source_coverage\"><span class=\"empty\" data-i18n=\"dash.status.loading\">로딩 중…</span></div>
+            <div id=\"source_coverage\"></div>
           </section>
-
           <section class=\"card\" id=\"latest_status_section\">
-            <h2 data-i18n=\"dash.card.latest_status\">Latest Host Status</h2>
+            <h2 data-i18n=\"dash.card.latest_status\">호스트 최신 상태</h2>
             <div class=\"subtext\" data-i18n=\"dash.card.latest_status.sub\">조치가 필요한 offline / unknown 호스트를 우선 확인합니다.</div>
-            <div class=\"table-wrap\" id=\"latest_status\"><span class=\"empty\" data-i18n=\"dash.status.loading\">로딩 중…</span></div>
+            <div id=\"latest_status\"></div>
           </section>
-
           <section class=\"card\" id=\"risk_summary_section\">
-            <h2 data-i18n=\"dash.card.risk_summary\">Risk Summary</h2>
+            <h2 data-i18n=\"dash.card.risk_summary\">호스트별 위험 요약</h2>
             <div class=\"subtext\" data-i18n=\"dash.card.risk_summary.sub\">alert, 취약점, 상태를 기준으로 우선 대응 대상을 확인합니다.</div>
-            <div class=\"table-wrap\" id=\"risk_summary\"><span class=\"empty\" data-i18n=\"dash.status.loading\">로딩 중…</span></div>
+            <div id=\"risk_summary\"></div>
           </section>
-
           <section class=\"card\" id=\"recent_activity_section\">
-            <h2 data-i18n=\"dash.card.recent_activity\">Recent Activity</h2>
+            <h2 data-i18n=\"dash.card.recent_activity\">최근 활동</h2>
             <div class=\"subtext\" data-i18n=\"dash.card.recent_activity.sub\">운영자가 허용한 범위에서 최근 이벤트와 관측값을 보여줍니다.</div>
-            <div class=\"list\" id=\"recent_activity\"><span class=\"empty\" data-i18n=\"dash.status.loading\">로딩 중…</span></div>
+            <div id=\"recent_activity\"></div>
           </section>
-
-          <!-- NLQ section moved to floating button -->
       </div>
-      <div class=\"status-line\" id=\"dashboard_status\" data-i18n=\"dash.status.initializing\">초기화 중…</div>
     </div>
-
 """

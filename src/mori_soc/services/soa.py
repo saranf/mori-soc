@@ -18,7 +18,7 @@ _IMPL_EN = {
 }
 _NOT_APPLICABLE = "해당없음"
 
-_BLACK = "#191f28"
+_BLACK = "#1F2328"
 
 
 def build_soa_rows(catalog: dict[str, Any],

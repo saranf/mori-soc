@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from fastapi import Depends, HTTPException, Request
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mori_soc.api.auth import AuthConfig
 
@@ -147,7 +149,7 @@ class RouteContext:
         sess = self.session(request)
         return (sess.get("username", "") if sess else "") or ""
 
-    def require_role(self, request: Any, allowed: "set[str]", *, detail: str) -> Optional[str]:
+    def require_role(self, request: Any, allowed: "set[str] | frozenset[str]", *, detail: str) -> Optional[str]:
         """RBAC 게이트: auth 켜져 있으면 role∈allowed 아니면 403. role 반환(auth off 면 None).
 
         인가 로직을 한 곳으로 모아 라우터별 발산(‘not in’ vs ‘!=’·가드 누락)을 막는다.
@@ -156,13 +158,29 @@ class RouteContext:
             return None
         role = self.session_role(request)
         if role not in allowed:
-            from fastapi import HTTPException
             raise HTTPException(status_code=403, detail=detail)
         return role
 
     def require_admin_or_security(self, request: Any, *, detail: str) -> Optional[str]:
         """가장 흔한 게이트({admin, security}) 축약 — 증적·개인정보·위험 조회 계열 공용."""
-        return self.require_role(request, {"admin", "security"}, detail=detail)
+        return self.require_role(request, ADMIN_SECURITY, detail=detail)
+
+    def role_dep(self, allowed: "frozenset[str]", detail: str) -> Any:
+        """require_role 을 FastAPI 의존성으로 — ``@app.get(..., dependencies=[ctx.role_dep(ADMIN, "…")])``.
+
+        역할 집합이 고정인 엔드포인트용(본문에 따라 판단이 달라지면 핸들러 안에서 require_role 을 그대로 쓴다).
+        auth off 면 통과, 아니면 같은 detail 의 403. 핸들러 본문보다(본문 필드 검증 422 보다도) 먼저 평가된다.
+        """
+        def _check(request: Request) -> None:
+            self.require_role(request, allowed, detail=detail)
+
+        return Depends(_check)
 
 
-__all__ = ["RouteContext"]
+# 자주 쓰는 역할 묶음 (require_role · role_dep 의 allowed). frozenset 이라 실수로 고쳐도 다른 라우터에 번지지 않는다.
+ADMIN: frozenset[str] = frozenset({"admin"})
+ADMIN_SECURITY: frozenset[str] = frozenset({"admin", "security"})
+LOG_VIEW: frozenset[str] = frozenset({"admin", "security", "auditor"})  # 감사 · 통합 로그 열람
+
+
+__all__ = ["ADMIN", "ADMIN_SECURITY", "LOG_VIEW", "RouteContext"]

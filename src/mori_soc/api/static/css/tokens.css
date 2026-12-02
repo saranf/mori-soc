@@ -1,0 +1,163 @@
+/* MORI 디자인 토큰 — 단일 소스 (docs/redesign-georu-plan.md Phase 1 · 1B).
+   기준: georu-design (theme-georu.css 의 --gr-* · tokens.json 의 ui 팔레트).
+   규율: 색 = 상태 · 라이트 고정 · 상태색(완료/위험/주의)은 테마와 무관하게 고정.
+   테마: <html data-theme="blue|teal|purple|ink"> — 기본 blue (Georu 파랑). 값은 georu brand.js deriveTokens() 계산값.
+   쿠키 mori_theme 로 저장되고, 서버가 첫 HTML 에 data-theme 를 넣는다 (static/js/theme.js · templates/_theme.py). */
+
+:root {
+  color-scheme: light only;
+
+  /* ── 포인트 (테마에 따라 바뀜) — 기본 Georu 파랑 ── */
+  --gr-primary: #0969DA;
+  --gr-primary-dark: #0754AE;          /* 마우스 올림 · 진한 글자 */
+  --gr-primary-soft: #DFECFA;          /* 표 머리 · 고른 줄 · 연한 바탕 */
+  --gr-primary-rgb: 9,105,218;         /* rgba(var(--gr-primary-rgb), .1) */
+  --gr-primary-10: rgba(var(--gr-primary-rgb), .1);
+  --gr-on-primary: #FFFFFF;
+  --btn-primary-active: #064187;       /* 누름 */
+
+  /* ── 안내(info) — 포인트와 항상 다른 색 (파랑 테마면 청록) ── */
+  --gr-info: #3192AA; --gr-info-text: #186E74; --gr-info-10: rgba(49,146,170,.12);
+
+  /* ── 상태 (고정, georu ui 팔레트 — 글자로 써도 4.5:1) ── */
+  --gr-success: #1A7F37; --gr-success-10: rgba(26,127,55,.12);
+  --gr-danger:  #D1242F; --gr-danger-10:  rgba(209,36,47,.10);
+  --gr-warning: #9A6700; --gr-warning-10: rgba(154,103,0,.14);
+  --gr-success-soft: #DAFBE1; --gr-danger-soft: #FFEBE9; --gr-warning-soft: #FFF8C5;
+
+  /* ── 중성 (고정) ── */
+  --gr-heading: #1F2328; --gr-body: #59636E; --gr-th: #424A53; --gr-muted: #69717C;
+  --gr-line: #D8DEE4; --gr-line-strong: #D1D9E0; --gr-field-line: #C4CDD5;
+  --gr-bg: #F6F8FA; --gr-card: #FFFFFF; --gr-surface: #F6F8FA; --gr-gray-10: #EFF2F5;
+
+  /* ── 모양 (georu: 카드 8 · 버튼 6 · 입력칸 7 · 배지 4) ── */
+  --gr-r-card: 8px; --gr-r-btn: 6px; --gr-r-field: 7px; --gr-r-badge: 4px;
+  --gr-shadow: 0 1px 2px rgba(31,35,40,.04), 0 3px 12px rgba(31,35,40,.04);
+  --gr-shadow-lg: 0 8px 24px rgba(31,35,40,.12);
+  --gr-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif;
+  --gr-font-mono: ui-monospace, SFMono-Regular, "D2Coding", Consolas, Menlo, monospace;
+
+  /* ── 상태 글자 (연한 상태 바탕 위 전용) — 상태색 80% + 제목색 20%. 10~14% 바탕 · soft 바탕 · 회색 면 위에서도 4.5:1 이상
+     (계산: success 5.46/5.75/5.12 · danger 5.84/5.97/5.51 · warning 5.21/5.79/4.92 — 흰 바탕 위 10% · soft · #F6F8FA 위 10%).
+     새 hex 없이 기존 토큰으로만 만든다. info 는 --gr-info-text(테마별)가 이미 5.2:1 이상 ── */
+  --gr-success-text: color-mix(in srgb, var(--gr-success) 80%, var(--gr-heading));
+  --gr-danger-text:  color-mix(in srgb, var(--gr-danger) 80%, var(--gr-heading));
+  --gr-warning-text: color-mix(in srgb, var(--gr-warning) 80%, var(--gr-heading));
+  /* 초점 링 — 포인트와 분리해 두면 ink 테마 등에서 따로 조정할 수 있다 (ink 는 아래에서 안내 파랑으로) */
+  --gr-focus: var(--gr-primary);
+  --gr-focus-ring: 0 0 0 3px var(--gr-primary-10);
+  /* 메뉴(LNB) · 팝오버 항목 면 — 테마마다 활성 · hover 가 늘 구분되게 (ink 는 아래에서 진하게) */
+  --nav-hover-bg: var(--gr-gray-10);
+  --nav-active-bg: var(--gr-primary-10);
+  --gr-scrim: rgba(31,35,40,.45);
+
+  /* ── 글자 척도 (R5) — 새 CSS 는 숫자 대신 이 값을 쓴다 ── */
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-base: 15px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 24px;
+  --fw-strong: 700;
+  /* ── 간격 척도 (4배수) ── */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
+  --stack-gap: var(--sp-4);           /* 카드 · 구획 사이 세로 간격 하나 */
+  /* ── 컨트롤 높이 (R4) — 버튼 · 입력 · select · 페이저 · 세그먼트가 같은 줄에서 높이가 맞게.
+     인증 화면은 georu 로그인 기준 44px(--ctl-h-lg), 터치 기기는 아래 미디어 쿼리에서 44px ── */
+  --ctl-h: 40px; --ctl-h-sm: 32px; --ctl-h-lg: 44px;
+  --field-font: var(--fs-md);
+  /* ── 배지 · 칩 높이 (R9) ── */
+  --tag-h: 22px; --tag-h-sm: 20px;
+
+  /* ── 옛 토큰(--c-*) 별칭 — 기존 CSS 를 깨지 않고 새 값으로 (Phase 4 에서 점진 제거) ── */
+  --c-blue: var(--gr-primary); --c-blue-ink: var(--gr-primary-dark); --c-blue-soft: var(--gr-primary-10);
+  --c-green: var(--gr-success); --c-red: var(--gr-danger); --c-amber: var(--gr-warning);
+  --c-ink: var(--gr-heading); --c-ink-2: var(--gr-body); --c-ink-3: var(--gr-muted);
+  --c-paper: var(--gr-card); --c-bg: var(--gr-bg);
+  --c-line: var(--gr-line); --c-surface: var(--gr-surface); --c-surface-2: var(--gr-gray-10);
+  --c-shadow: var(--gr-shadow); --c-shadow-lg: var(--gr-shadow-lg);
+  --c-r: var(--gr-r-card);
+  --c-font: var(--gr-font);
+}
+
+/* 터치 기기: 누르는 면적 44px (WCAG 2.5.5 · georu 모바일) */
+@media (pointer: coarse) {
+  :root { --ctl-h: 44px; --ctl-h-sm: 36px; }
+}
+
+/* ── 공용 초점 링 (모든 쪽 — 앱 · 로그인 · 오류 · 미리보기) — 브라우저 기본 검정 링 대신 한 벌.
+   :where() 라 무게 0 → 부품이 따로 정한 초점 모양(.ui-btn · .ui-tabs …)이 있으면 그쪽이 이긴다. ── */
+:where(a, button, summary, select, input[type="checkbox"], input[type="radio"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--gr-focus); outline-offset: 2px;
+}
+/* 큰 상자에는 링을 그리지 않는다 (폴리시 ⑥) — 탭 패널(tabindex=0, 탭 단추에서 Tab · 안쪽을 누른 뒤 키를 치면 :focus-visible 이 됨)과
+   코드가 초점을 옮겨 놓는 tabindex=-1 구획(제목 · 본문 · 표 묶음)은 화면 절반 크기의 링이 생겼다. 링은 탭 단추 · 행 · 입력칸 같은 실제 조작 대상에만. */
+:where([role="tabpanel"], [tabindex="-1"]:not(a, button, input, select, textarea, summary, tr, [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="option"])):focus {
+  outline: none;
+}
+
+/* ── 테마 (blue 는 :root 기본값 그대로) ── */
+:root[data-theme="teal"] {
+  --gr-primary: #1B7C83; --gr-primary-dark: #166369; --gr-primary-soft: #E1EEEF;
+  --gr-primary-rgb: 27,124,131; --btn-primary-active: #114D51;
+  --gr-info: #0969DA; --gr-info-text: #0550AE; --gr-info-10: rgba(9,105,218,.10);
+}
+:root[data-theme="purple"] {
+  --gr-primary: #8250DF; --gr-primary-dark: #6840B2; --gr-primary-soft: #EFE8FB;
+  --gr-primary-rgb: 130,80,223; --btn-primary-active: #51328A;
+  --gr-info: #0969DA; --gr-info-text: #0550AE; --gr-info-10: rgba(9,105,218,.10);
+}
+:root[data-theme="ink"] {
+  --gr-primary: #24292F; --gr-primary-dark: #1D2126; --gr-primary-soft: #E3E3E4;
+  --gr-primary-rgb: 36,41,47; --btn-primary-active: #16191D;
+  --gr-info: #0969DA; --gr-info-text: #0550AE; --gr-info-10: rgba(9,105,218,.10);
+  /* ink 는 포인트가 본문 글자색과 거의 같아 10% 면 · 초점 링이 묻힌다 → 활성 면은 진하게, hover 는 낮게, 초점은 안내 파랑 */
+  --gr-primary-10: rgba(var(--gr-primary-rgb), .14);
+  --nav-active-bg: rgba(var(--gr-primary-rgb), .14);
+  --nav-hover-bg: var(--gr-surface);
+  --gr-focus: var(--gr-info); --gr-focus-ring: 0 0 0 3px var(--gr-info-10);
+}
+
+/* ── 전역: hidden 속성은 언제나 숨김 — .ui-btn · flex 상자처럼 display 를 정한 클래스도 (모든 페이지가 이 파일을 읽음) ── */
+[hidden] { display: none !important; }
+
+/* ── 본문으로 건너뛰기 (앱 · 미리보기 공용) — 키보드 첫 Tab 에서만 보임 ── */
+.ui-skip { position: fixed; z-index: 1300; top: 8px; left: 8px; padding: 8px 12px; border-radius: var(--gr-r-btn); background: var(--gr-card);
+  color: var(--gr-primary-dark); font-weight: 600; box-shadow: var(--gr-shadow-lg); transform: translateY(-200%); }
+.ui-skip:focus { transform: none; outline: 2px solid var(--gr-focus); outline-offset: 2px; }
+
+/* ── KO/EN 토글 (i18n.py _i18n_toggle_html) — 로그인 · 오류 페이지도 읽도록 여기에.
+   세그먼트(.ui-seg)와 같은 모양: 높이 --ctl-h-sm(32 · 터치 36) · 테두리 --gr-line · 회색 면 위 고른 쪽만 포인트 ── */
+.lang-toggle { box-sizing: border-box; display: inline-flex; align-items: stretch; gap: 2px; height: var(--ctl-h-sm); padding: 2px;
+  background: var(--gr-surface); border: 1px solid var(--gr-line); border-radius: var(--gr-r-btn); }
+.lang-toggle.is-fixed { position: fixed; top: 16px; right: 16px; z-index: 9999; }
+/* [data-lang] — 페이지 CSS 의 .top-actions button(같은 무게 · 뒤에 읽음)보다 앞서게 */
+.lang-toggle > button[data-lang] { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: auto; min-width: 40px;
+  height: auto; margin: 0; padding: 0 10px; border: none; border-radius: var(--gr-r-badge); background: transparent; color: var(--gr-body);
+  font: inherit; font-size: var(--fs-xs); font-weight: 700; line-height: 1; cursor: pointer; filter: none; }
+.lang-toggle > button[data-lang]:hover { border: none; background: var(--gr-card); color: var(--gr-heading); }
+.lang-toggle > button[data-lang].active { background: var(--gr-primary); color: var(--gr-on-primary); }
+.lang-toggle > button[data-lang]:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: 1px; }
+
+/* ── 테마 고르기 (상단 바 색 점 아이콘 버튼 + 팝오버) ── */
+.theme-picker { position: relative; display: inline-flex; }
+/* 색 점 아이콘 버튼 = 상단 바 아이콘 버튼과 같은 크기(--ctl-h 정사각) · 이름은 낭독 글자(.ui-sr-only)와 툴팁 */
+.theme-picker > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: var(--ctl-h); height: var(--ctl-h); padding: 0;
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; line-height: 1;
+  border-radius: var(--gr-r-btn); border: 1px solid transparent; background: transparent; color: var(--gr-heading); cursor: pointer; filter: none; }
+.theme-picker > button:hover { background: var(--nav-hover-bg); color: var(--gr-heading); }
+.theme-picker > button[aria-expanded="true"] { background: var(--nav-hover-bg); }
+.theme-picker > button:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: 2px; }
+.theme-picker > button .tp-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--gr-primary); box-shadow: 0 0 0 3px var(--gr-primary-10); }
+.theme-picker .tp-pop { right: 0; }
+.theme-picker .tp-opt .tp-dot { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+
+/* ── 팝오버 메뉴 한 벌 (.ui-menu) — 테마 고르기 · 계정 메뉴가 같은 폭 · 항목 · 체크. 동작은 MoriUI.menu (ui-kit.js) ── */
+.ui-menu { position: absolute; top: calc(100% + 10px); right: 0; z-index: 1200; box-sizing: border-box; min-width: 232px; padding: var(--sp-2);
+  background: var(--gr-card); border: 1px solid var(--gr-line); border-radius: var(--gr-r-card); box-shadow: var(--gr-shadow-lg); text-align: left; }
+.ui-menu-title { margin: 2px 8px 6px; font-size: var(--fs-xs); font-weight: 600; line-height: 16px; color: var(--gr-muted); white-space: nowrap; }
+.ui-menu-item { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--ctl-h-sm); margin: 0; padding: 0 8px;
+  border: 0; border-radius: var(--gr-r-btn); background: transparent; color: var(--gr-heading); font: inherit; font-size: var(--fs-sm); font-weight: 500;
+  line-height: 20px; text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; filter: none; }
+.ui-menu-item:hover { background: var(--nav-hover-bg); color: var(--gr-heading); }
+.ui-menu-item:focus-visible { outline: 2px solid var(--gr-focus); outline-offset: -2px; }
+.ui-menu-item > svg { width: 16px; height: 16px; flex: none; color: var(--gr-body); }
+.ui-menu-item .check { margin-left: auto; visibility: hidden; color: var(--gr-primary-dark); }
+.ui-menu-item[aria-checked="true"] .check { visibility: visible; }
+.ui-menu-item[aria-checked="true"] { font-weight: 600; }
+.ui-menu-sep { margin: var(--sp-2) 0; border-top: 1px solid var(--gr-line); }

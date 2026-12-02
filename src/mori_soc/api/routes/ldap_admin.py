@@ -41,6 +41,18 @@ def register_ldap_admin(ctx: RouteContext) -> None:
             raise HTTPException(status_code=409, detail="LDAP이 비활성 상태입니다(MORI_LDAP_ENABLED=true).")
         return cfg
 
+    def _protect(uid: str, actor: str) -> None:
+        """#redesign-georu 7단계 잠김 방지(L3·L4) — 추가·역할 변경·삭제 전에 부른다.
+
+        L3: 본인 계정의 역할을 낮추거나 지우면 지금 쓰는 admin 이 콘솔을 잃는다 → 400.
+        L4: 내장 로컬 계정(비밀번호가 있는 local_users 항목, default_local_users)과 같은 uid 는
+            ``local_users[uid]`` 를 덮어쓰거나 지워 LDAP 장애 때의 비상 로그인이 사라진다 → 409.
+        """
+        if actor and uid == actor:
+            raise HTTPException(status_code=400, detail="내 계정의 역할·삭제는 여기서 바꿀 수 없습니다.")
+        if (local_users.get(uid) or {}).get("password"):
+            raise HTTPException(status_code=409, detail="내장 계정과 같은 이름이라 바꿀 수 없습니다.")
+
     def _role_of(uid: str) -> str:
         return (local_users.get(uid) or {}).get("role", "user")
 
@@ -75,12 +87,13 @@ def register_ldap_admin(ctx: RouteContext) -> None:
     def ldap_user_add(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """LDAP 사용자 추가 {uid, cn?, mail?, password, role?}. admin 전용."""
         actor = _require_admin(request)
-        cfg = _cfg()
         uid = str(payload.get("uid", "")).strip()
         password = str(payload.get("password", "")).strip()
         role = str(payload.get("role", "user")).strip() or "user"
         if not uid or not password:
             raise HTTPException(status_code=400, detail="uid 와 password 는 필수입니다.")
+        _protect(uid, actor)  # 잠김 방지는 LDAP 연결 확인보다 먼저(같은 이름이면 켜져 있어도 막힌다)
+        cfg = _cfg()
         if role not in _LDAP_ROLES:
             raise HTTPException(status_code=400, detail=f"role must be one of: {', '.join(sorted(_LDAP_ROLES))}")
         ok, err = ldap_add_user(
@@ -118,6 +131,7 @@ def register_ldap_admin(ctx: RouteContext) -> None:
     def ldap_user_set_role(uid: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """LDAP 사용자 MORI 역할 변경 {role}. admin 전용."""
         actor = _require_admin(request)
+        _protect(uid, actor)
         _cfg()
         role = str(payload.get("role", "")).strip()
         if role not in _LDAP_ROLES:
@@ -134,6 +148,7 @@ def register_ldap_admin(ctx: RouteContext) -> None:
     def ldap_user_delete(uid: str, request: Request) -> dict[str, Any]:
         """LDAP 사용자 삭제. admin 전용."""
         actor = _require_admin(request)
+        _protect(uid, actor)
         cfg = _cfg()
         ok, err = ldap_delete_user(cfg, uid)
         if not ok:

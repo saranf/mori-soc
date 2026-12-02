@@ -14,23 +14,28 @@ from typing import Any
 from fastapi import HTTPException
 
 from mori_soc.api.payloads import _isoformat, _send_slack_message
-from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.routes.context import ADMIN, RouteContext
 
 
 def register_webhooks(ctx: RouteContext) -> None:
     app = ctx.app
     webhooks = ctx.webhooks
 
-    @app.get("/webhooks")
+    # #redesign-georu 7단계 S3: 알림 연동은 설정 탭(admin) 전용. auth off 데모는 통과.
+    _admin_only = [ctx.role_dep(ADMIN, "알림 연동 관리는 admin 전용입니다.")]
+
+    @app.get("/webhooks", dependencies=_admin_only)
     def webhooks_list() -> dict[str, Any]:
         return {"webhooks": webhooks}
 
-    @app.post("/webhooks")
+    @app.post("/webhooks", dependencies=_admin_only)
     def webhooks_add(payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name", "")).strip()
         url = str(payload.get("url", "")).strip()
-        if not url.startswith("https://hooks.slack.com/") and not url.startswith("http"):
-            raise HTTPException(status_code=400, detail="url must be a valid webhook URL")
+        # 예전 검사(slack 이거나 "http" 로 시작)는 사실상 아무 http 주소나 통과였다 → https 만.
+        # (Slack 고정은 하지 않는다 — 사내 Mattermost 등 호환 웹훅)
+        if not url.lower().startswith("https://") or len(url) <= len("https://"):   # 스킴은 대소문자 구분 없음(RFC 3986)
+            raise HTTPException(status_code=400, detail="url must be a valid https webhook URL")
         entry: dict[str, Any] = {
             "id": str(uuid.uuid4()),
             "name": name or "Slack Webhook",
@@ -40,7 +45,7 @@ def register_webhooks(ctx: RouteContext) -> None:
         webhooks.append(entry)
         return entry
 
-    @app.delete("/webhooks/{webhook_id}")
+    @app.delete("/webhooks/{webhook_id}", dependencies=_admin_only)
     def webhooks_delete(webhook_id: str) -> dict[str, Any]:
         idx = next((i for i, w in enumerate(webhooks) if w["id"] == webhook_id), None)
         if idx is None:
@@ -48,7 +53,7 @@ def register_webhooks(ctx: RouteContext) -> None:
         removed = webhooks.pop(idx)
         return {"deleted": removed["id"]}
 
-    @app.post("/webhooks/{webhook_id}/test")
+    @app.post("/webhooks/{webhook_id}/test", dependencies=_admin_only)
     def webhooks_test(webhook_id: str) -> dict[str, Any]:
         wh = next((w for w in webhooks if w["id"] == webhook_id), None)
         if wh is None:

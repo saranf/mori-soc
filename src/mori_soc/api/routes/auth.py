@@ -23,8 +23,9 @@ from mori_soc.api.auth import (
     parse_account_view_roles,
 )
 from mori_soc.api.payloads import _isoformat
-from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.routes.context import ADMIN, ADMIN_SECURITY, RouteContext
 from mori_soc.api.templates import render_login_html, render_signup_request_html
+from mori_soc.api.templates._theme import theme_from_request
 
 
 def _cookie_secure() -> bool:
@@ -107,8 +108,10 @@ def register_auth(ctx: RouteContext) -> None:
     _DEFAULT_ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS
 
     @app.get("/login", include_in_schema=False, response_class=HTMLResponse)
-    def login_page(next: str = "/ui") -> str:
-        return render_login_html(next_url=next)
+    def login_page(request: Request, next: str = "/ui") -> str:
+        # next 는 같은 사이트 경로만 (오픈 리다이렉트 차단) — 그 밖의 값은 /ui 로.
+        from mori_soc.api.errors import safe_next_path
+        return render_login_html(next_url=safe_next_path(next), theme=theme_from_request(request))
 
     @app.post("/auth/login", tags=["Auth"])
     def auth_login(payload: dict[str, Any], request: Request = None) -> dict[str, Any]:
@@ -164,8 +167,8 @@ def register_auth(ctx: RouteContext) -> None:
         return resp
 
     @app.get("/signup-request", include_in_schema=False, response_class=HTMLResponse)
-    def signup_request_page() -> str:
-        return render_signup_request_html()
+    def signup_request_page(request: Request) -> str:
+        return render_signup_request_html(theme=theme_from_request(request))
 
     @app.post("/auth/signup-request", tags=["Auth"])
     def submit_signup_request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -195,12 +198,15 @@ def register_auth(ctx: RouteContext) -> None:
         signup_requests.append(req)
         return {"ok": True, "message": "가입 요청이 접수되었습니다. 운영자 승인 후 안내드리겠습니다."}
 
-    @app.get("/auth/signup-requests", tags=["Auth"])
+    # #redesign-georu 7단계 S3: 가입 요청 조회 · 승인 · 거절은 admin·security 만(auth off 데모는 통과).
+    _signup_admin = [ctx.role_dep(ADMIN_SECURITY, "가입 요청 관리는 admin·security 전용입니다.")]
+
+    @app.get("/auth/signup-requests", tags=["Auth"], dependencies=_signup_admin)
     def list_signup_requests() -> dict[str, Any]:
-        """가입 요청 목록 조회 (어드민용)."""
+        """가입 요청 목록 조회 (어드민용). admin·security 만."""
         return {"requests": signup_requests, "total": len(signup_requests)}
 
-    @app.patch("/auth/signup-requests/{req_id}", tags=["Auth"])
+    @app.patch("/auth/signup-requests/{req_id}", tags=["Auth"], dependencies=_signup_admin)
     def update_signup_request(req_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """가입 요청 승인/거절 (어드민용). status: approved | rejected.
 
@@ -220,18 +226,20 @@ def register_auth(ctx: RouteContext) -> None:
         req = next((r for r in signup_requests if r["id"] == req_id), None)
         if req is None:
             raise HTTPException(status_code=404, detail="가입 요청을 찾을 수 없습니다.")
+        if new_status == "pending" and req.get("status") == "approved":
+            # 계정은 이미 만들어졌는데 요청만 대기로 돌아가면 화면과 실제가 어긋난다.
+            raise HTTPException(status_code=400, detail="이미 승인된 요청은 대기로 되돌릴 수 없습니다.")
 
-        actor = ""
-        token = request.cookies.get("mori_session", "")
-        sess = sessions.get(token) if sessions else None
-        if sess:
-            actor = sess.get("username", "") or ""
+        actor = ctx.session_username(request)
 
         result: dict[str, Any] = {}
         if new_status == "approved" and req.get("status") != "approved":
             role = str(payload.get("role", "user")).strip() or "user"
             if role not in _SIGNUP_ROLES:
                 raise HTTPException(status_code=400, detail=f"role must be one of: {', '.join(sorted(_SIGNUP_ROLES))}")
+            if role == "admin":
+                # D2: admin 역할 부여는 admin 만(security 는 admin 이 아닌 역할로만 승인).
+                ctx.require_role(request, ADMIN, detail="admin 역할은 admin 만 줄 수 있습니다.")
             username = str(req.get("username", "")).strip()
             if not username:
                 raise HTTPException(status_code=400, detail="가입 요청에 아이디가 없습니다.")

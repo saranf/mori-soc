@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
-from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.routes.context import LOG_VIEW, RouteContext
 
 # action_audit_log 액션 중 인증(로그인) 계열 — 통합 로그에서 별도 분류로 표시.
 _LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGOUT"}
@@ -22,8 +22,6 @@ _LOG_CATEGORIES = [
     "incident", "evidence", "account", "control_evidence",
 ]
 
-# 통합 로그 열람 허용 역할.
-_LOG_VIEW_ROLES = {"admin", "security", "auditor"}
 
 
 def register_audit(ctx: RouteContext) -> None:
@@ -32,27 +30,31 @@ def register_audit(ctx: RouteContext) -> None:
     asset_audit_log = ctx.asset_audit_log
     sessions = ctx.sessions
     _log_action = ctx.log_action
+    # 열람은 admin·security·auditor(LOG_VIEW). 예전엔 로그인만 하면 누구나 감사 로그를 읽을 수 있었다 (#redesign-georu 7단계)
+    _audit_view = [ctx.role_dep(LOG_VIEW, "감사 로그는 admin·security·auditor 전용입니다.")]
+    _unified_view = [ctx.role_dep(LOG_VIEW, "통합 로그는 admin·security·auditor 전용입니다.")]
 
-    @app.get("/admin/action-audit-log", tags=["Admin"])
+    @app.get("/admin/action-audit-log", tags=["Admin"], dependencies=_audit_view)
     def get_action_audit_log(limit: int = 500, username: str = "") -> dict[str, Any]:
-        """사용자 행동 감사 로그 조회 (최신순). ?username=xxx 로 필터 가능."""
+        """사용자 행동 감사 로그 조회 (최신순). ?username=xxx 로 필터 가능. admin·security·auditor 전용."""
         logs = list(reversed(action_audit_log))
         if username:
             logs = [e for e in logs if e["username"] == username]
         return {"logs": logs[:limit], "total": len(logs)}
 
     @app.post("/admin/action-audit-log", tags=["Admin"])
-    def record_action_audit(payload: dict[str, Any], request: Any = None) -> dict[str, Any]:
+    def record_action_audit(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """프런트엔드에서 탭 전환·쿼리 실행 등을 기록할 때 호출."""
+        # request 를 Request 로 받아야 FastAPI 가 넣어 준다 — Any 이면 늘 None 이라 행위자가 모두 'anonymous' 로 남았다
         uname = ctx.session_username(request) or "anonymous"
         action = str(payload.get("action", "UNKNOWN"))
         detail = str(payload.get("detail", ""))
         _log_action(uname, action, detail)
         return {"ok": True}
 
-    @app.get("/admin/audit-log", tags=["Assets"])
+    @app.get("/admin/audit-log", tags=["Assets"], dependencies=_audit_view)
     def audit_log_list(hostname: str = "", field: str = "") -> Any:
-        """자산 담당자/카테고리 변경 이력 조회 (어드민 전용)."""
+        """자산 담당자/카테고리 변경 이력 조회. admin·security·auditor 전용."""
         result = list(reversed(asset_audit_log))  # 최신 순
         if hostname:
             result = [r for r in result if r["hostname"] == hostname]
@@ -61,18 +63,12 @@ def register_audit(ctx: RouteContext) -> None:
         return {"audit_log": result, "total": len(result)}
 
     # ── 통합 이력 로그 (검색 가능) ────────────────────────────────────────────
-    def _require_log_view(request: Request) -> None:
-        # 공용 ctx 게이트로 위임(공통화 C3).
-        ctx.require_role(request, set(_LOG_VIEW_ROLES),
-                         detail="통합 로그는 admin·security·auditor 전용입니다.")
-
-    @app.get("/admin/audit-log/verify", tags=["Assets"])
-    def audit_log_verify(request: Request) -> dict[str, Any]:
+    @app.get("/admin/audit-log/verify", tags=["Assets"], dependencies=_unified_view)
+    def audit_log_verify() -> dict[str, Any]:
         """행동 감사로그 hash chain 무결성 검증(#20 변조 감지). admin·security·auditor 전용.
 
         DB 영속 로그가 있으면 그 전체 체인을, 없으면 인메모리 최근 창을 검증한다.
         """
-        _require_log_view(request)
         from mori_soc.api.server import verify_audit_chain
         entries = action_audit_log
         source = "memory"
@@ -154,9 +150,8 @@ def register_audit(ctx: RouteContext) -> None:
 
         return events
 
-    @app.get("/admin/logs", tags=["Admin"])
+    @app.get("/admin/logs", tags=["Admin"], dependencies=_unified_view)
     def unified_logs(
-        request: Request,
         q: str = "",
         category: str = "",
         date_from: str = "",
@@ -171,7 +166,6 @@ def register_audit(ctx: RouteContext) -> None:
         - date_to   : ISO date/datetime 이하 (그날 포함)
         admin·security·auditor 전용.
         """
-        _require_log_view(request)
         events = _collect_events()
         if category:
             events = [e for e in events if e["category"] == category]

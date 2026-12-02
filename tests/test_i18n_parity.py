@@ -62,6 +62,9 @@ class I18nCoverageTests(unittest.TestCase):
     _PAGES = (
         ("dashboard.js", "_DASHBOARD_I18N", _DASHBOARD_I18N),
         ("console.js", "_ADMIN_I18N", _ADMIN_I18N),
+        # 두 페이지가 함께 싣는 현황 블록 — 두 사전 모두에 있어야 한다
+        ("overview.js", "_DASHBOARD_I18N", _DASHBOARD_I18N),
+        ("overview.js", "_ADMIN_I18N", _ADMIN_I18N),
     )
 
     @staticmethod

@@ -50,3 +50,43 @@ def error_body(status_code: int, detail: Any) -> dict[str, Any]:
         return {"detail": detail.get("detail"), "code": code, "retryable": retryable}
     code, retryable = error_meta(status_code)
     return {"detail": detail, "code": code, "retryable": retryable}
+
+
+# ── 브라우저 주소창 이동(HTML) 판별 · 로그인 뒤 돌아갈 주소 검증 ─────────────────────────
+# 오류를 HTML 쪽으로 돌려주는 것은 "사람이 주소창/링크로 연 요청"뿐이다. fetch/XHR · API 클라이언트는
+# 지금까지와 똑같은 JSON 본문을 받아야 한다 (프런트 · 테스트가 그 본문에 의존).
+
+NEXT_DEFAULT = "/ui"
+_NEXT_MAX_LEN = 2000
+
+
+def wants_html(request: Any) -> bool:
+    """브라우저의 화면 이동 요청인가 (GET/HEAD + Accept 에 text/html + XHR/fetch 아님)."""
+    try:
+        if str(getattr(request, "method", "")).upper() not in ("GET", "HEAD"):
+            return False
+        headers = request.headers
+        if "text/html" not in (headers.get("accept") or "").lower():
+            return False
+        if (headers.get("x-requested-with") or "").lower() == "xmlhttprequest":
+            return False
+        # 최신 브라우저는 Sec-Fetch-Mode 를 붙인다 — 있으면 navigate 일 때만 화면 이동이다.
+        mode = (headers.get("sec-fetch-mode") or "").lower()
+        return not mode or mode == "navigate"
+    except Exception:  # noqa: BLE001 — 판별 실패는 기존 JSON 응답으로
+        return False
+
+
+def safe_next_path(value: Any, default: str = NEXT_DEFAULT) -> str:
+    """로그인 뒤 돌아갈 주소 — **같은 사이트 안의 상대 경로만** 허용 (오픈 리다이렉트 차단).
+
+    "/" 한 개로 시작해야 하고 "//" · "/\\" (브라우저가 다른 호스트로 해석) 는 거부한다.
+    역슬래시 · 제어문자(탭 · 줄바꿈은 브라우저가 지워서 "//" 가 될 수 있음)가 섞여도 거부.
+    """
+    if not isinstance(value, str) or not value or len(value) > _NEXT_MAX_LEN:
+        return default
+    if not value.startswith("/") or value.startswith("//"):
+        return default
+    if "\\" in value or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return default
+    return value
