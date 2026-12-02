@@ -2180,6 +2180,10 @@ The 3×3 methodology (Impact × Likelihood) is the general risk assessment appro
     from mori_soc.api.routes.control_governance import register_control_governance
     register_control_governance(ctx)
 
+    # ── 세부점검 조회 (v0.6) — compliance.py 가 이미 90KB 라 신규는 새 파일로만 낸다 ──
+    from mori_soc.api.routes.checks import register_checks
+    register_checks(ctx)
+
     def _get_session_username(request: Request) -> str | None:
         """현재 세션의 사용자명을 반환 (미인증 시 None)."""
         token = request.cookies.get("mori_session", "")

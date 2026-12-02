@@ -203,11 +203,20 @@ def plan_check_import(
 
     통제를 못 찾으면 **버리지 않고 `unmatched` 로 보고**한다. 조용히 사라지면 저작한
     콘텐츠가 왜 안 보이는지 알 수 없기 때문이다.
+
+    중복 식별자도 마찬가지로 조용히 넘기지 않는다. DB 에는 제약이 걸려 있지만
+    (`UNIQUE(framework_version_id, check_uid)` · `UNIQUE(control_definition_id, display_code)`),
+    거기까지 가면 psycopg 예외가 나거나 **PK 인 check_id 가 겹쳐 upsert 로 앞 레코드를
+    덮어쓴다**. 저작 중 점검 블록을 복사하고 번호를 안 고치면 바로 생기는 상황이라,
+    적재 전에 잡아 **첫 건만 남기고 중복은 오류로 보고**한다.
     """
     by_display = {str(c.get("display_code")): c for c in control_definitions}
     checks: list[dict[str, Any]] = []
     errors: list[str] = []
     unmatched: list[str] = []
+    # 중복 감시 — display_code 는 통제 안에서, check_uid 는 버전 안에서 유일해야 한다.
+    seen_display: set[tuple[str, str]] = set()
+    seen_uid: set[tuple[str, str]] = set()
 
     for doc in documents:
         control_code = str(doc.get("control") or "").strip()
@@ -251,6 +260,22 @@ def plan_check_import(
                 created_by=created_by,
             )
             errors.extend(validate_check_definition(rec))
+
+            display_key = (rec["control_definition_id"], rec["display_code"])
+            uid_key = (rec["framework_version_id"], rec["check_uid"])
+            if display_key in seen_display:
+                errors.append(
+                    f"{control_code}: 표시번호 '{rec['display_code']}' 가 중복입니다 "
+                    f"(같은 sequence 를 두 번 썼거나 display_code 를 복사했는지 확인하세요). "
+                    f"이 점검은 적재하지 않습니다.")
+                continue
+            if uid_key in seen_uid:
+                errors.append(
+                    f"{control_code}: check_uid '{rec['check_uid']}' 가 이 버전에서 중복입니다. "
+                    f"이 점검은 적재하지 않습니다.")
+                continue
+            seen_display.add(display_key)
+            seen_uid.add(uid_key)
             checks.append(rec)
 
     return {"check_definitions": checks, "errors": errors, "unmatched": unmatched}
