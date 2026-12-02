@@ -134,6 +134,51 @@ class ImportPilotTest(unittest.TestCase):
         for r in self.result["check_definitions"]:
             self.assertIn(r["control_definition_id"], control_ids)
 
+    def test_duplicate_display_code_is_rejected_not_silently_overwritten(self) -> None:
+        """check_id 가 PK 라 중복이 적재되면 두 번째가 첫 번째를 upsert 로 덮어쓴다.
+
+        저작 중 점검 블록을 복사하고 sequence 를 안 고치면 바로 생기는 상황이고,
+        DB 까지 가면 조용한 데이터 손실이거나 psycopg 예외다. 적재 전에 잡는다.
+        """
+        doc = {"control": "2.5.1", "checks": [{"title_ko": "A", "sequence": 1},
+                                              {"title_ko": "B", "sequence": 1}]}
+        res = checks.plan_check_import([doc], _control_definitions(), now=_NOW)
+        self.assertEqual(len(res["check_definitions"]), 1, "중복은 적재되면 안 된다.")
+        self.assertTrue(any("표시번호" in e for e in res["errors"]))
+        # 살아남은 것은 첫 건이다 — 나중 것이 앞 것을 덮지 않는다.
+        self.assertEqual(res["check_definitions"][0]["title"], "A")
+
+    def test_explicit_duplicate_display_code_is_rejected(self) -> None:
+        doc = {"control": "2.5.1", "checks": [
+            {"title_ko": "A", "display_code": "2.5.1-C01"},
+            {"title_ko": "B", "display_code": "2.5.1-C01"}]}
+        res = checks.plan_check_import([doc], _control_definitions(), now=_NOW)
+        self.assertEqual(len(res["check_definitions"]), 1)
+
+    def test_duplicate_check_uid_within_version_is_rejected(self) -> None:
+        """UNIQUE(framework_version_id, check_uid) 를 DB 대신 여기서 먼저 잡는다."""
+        doc = {"control": "2.5.1", "checks": [
+            {"title_ko": "A", "check_uid": "same", "sequence": 1},
+            {"title_ko": "B", "check_uid": "same", "sequence": 2}]}
+        res = checks.plan_check_import([doc], _control_definitions(), now=_NOW)
+        self.assertEqual(len(res["check_definitions"]), 1)
+        self.assertTrue(any("check_uid" in e for e in res["errors"]))
+
+    def test_duplicate_uid_across_documents_is_caught(self) -> None:
+        """중복은 파일 하나 안이 아니라 **버전 전체**에서 유일해야 한다."""
+        docs = [{"control": "2.5.1", "checks": [{"title_ko": "A", "check_uid": "dup", "sequence": 1}]},
+                {"control": "2.5.2", "checks": [{"title_ko": "B", "check_uid": "dup", "sequence": 1}]}]
+        res = checks.plan_check_import(docs, _control_definitions(), now=_NOW)
+        self.assertEqual(len(res["check_definitions"]), 1)
+        self.assertTrue(any("check_uid" in e for e in res["errors"]))
+
+    def test_pilot_content_has_no_duplicates(self) -> None:
+        """실제 저작 콘텐츠가 이 규칙을 이미 지키고 있는지."""
+        res = checks.plan_check_import(checks.load_check_documents(),
+                                       _control_definitions(), now=_NOW)
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(len(res["check_definitions"]), 21)
+
     def test_unmatched_control_is_reported_not_silently_dropped(self) -> None:
         """저작한 콘텐츠가 조용히 사라지면 왜 안 보이는지 알 수 없다."""
         res = checks.plan_check_import([{"control": "9.9.9", "checks": [{"title_ko": "x"}]}],

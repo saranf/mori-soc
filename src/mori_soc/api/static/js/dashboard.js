@@ -4029,6 +4029,7 @@
         const d = await _ctlFetchDetail(id);
         if (box.hidden) return;
         box.innerHTML = _ctlDetailHtml(id, d);
+        _ctlRenderChecks(id, box.querySelector('[data-chk-sec]'));
       } catch (e) {
         U.errorInto(box, tt('dash.ctl.err', '통제 카탈로그를 불러오지 못했습니다.') + ' — ' + String((e && e.message) || e), () => _ctlRenderDetail(id, box));
       }
@@ -4057,12 +4058,69 @@
         h += part(tt('dash.ctl.def', '관련 결함'), '<ul>' + d.defects.map((x) => `<li>${escapeHtml((lang === 'en' ? x.title_en : x.title_ko) || '')}`
           + (typeof x.gap_count === 'number' ? ` · ${escapeHtml(tt('dash.ctl.gap', '현재 공백'))} <b>${x.gap_count}</b>` : '') + '</li>').join('') + '</ul>');
       }
+      // v0.6 세부점검 — 통제 아래의 실제 평가 단위. 통제 판정은 여기서 rollup 된다(_ctlRenderChecks 가 따로 받아 채운다)
+      h += `<section class="cmp-ctl-part cmp-chk" data-chk-sec><h5>${escapeHtml(tt('dash.chk.title', '세부점검'))}</h5>${MoriUI.loading(2)}</section>`;
       const evN = (d.evidence_records || []).length;            // 수기 증적은 모달에서 (데이터는 서버가 가진다)
       h += part(tt('dash.ctl.ev_title', '수기 증적'), `<button type="button" class="ui-btn sm" data-cmp="ev-open" data-ctl="${escapeHtml(id)}">${escapeHtml(tt('dash.ctl.ev_open', '증적 누적 보기·기록'))} (${evN})</button>`);
       h += _ctlStatusForm(id, d.runtime_status || {});
       h += part(tt('dash.ctl.download', '증적 팩 다운로드'), `<span class="cmp-ctl-dl"><a class="ui-btn sm" href="/controls/detail/${k}/evidence.csv">CSV</a>`
         + `<a class="ui-btn sm" href="/controls/detail/${k}/evidence.pdf?lang=${lang}" target="_blank" rel="noopener">PDF</a></span>`);
       return h;
+    }
+
+    /* v0.6 세부점검 — 읽기 전용. 배지는 MoriUI.statusBadge(톤 + 아이콘 + 글자) 하나로만 낸다:
+       색만으로 의미를 전달하지 않고, 색은 테마 토큰(_ui_kit.STATUS 의 check_assessment · check_evidence)에서 온다. */
+    async function _ctlRenderChecks(id, sec) {
+      const U = MoriUI;
+      if (!sec) return;
+      const lang = window.lang === 'en' ? 'en' : 'ko';
+      const head = `<h5>${escapeHtml(tt('dash.chk.title', '세부점검'))}</h5>`;
+      try {
+        const res = await fetch('/controls/detail/' + _ctlKey(id) + '/checks');
+        if (!res.ok) throw await U.httpError(res);
+        const d = await res.json();
+        if (!d.checks_defined) {
+          // 저작하지 않은 것을 평가 완료처럼 보이게 하지 않는다.
+          sec.innerHTML = head + `<p class="cmp-chk-note"><b>${escapeHtml(tt('dash.chk.undefined', '세부점검 미정의'))}</b> — ${escapeHtml(tt('dash.chk.undefined_hint', ''))}</p>`;
+          return;
+        }
+        const ru = d.rollup || {};
+        let s = head + `<p class="cmp-chk-note">${escapeHtml(tt('dash.chk.sub', ''))}</p>`;
+        s += `<div class="cmp-chk-sum">${escapeHtml(tt('dash.chk.rollup', '통제 판정'))} `
+          + U.statusBadge('check_assessment', ru.assessment_status || 'not_assessed', { small: true })
+          + ` ${escapeHtml(tt('dash.chk.evidence', '연결된 증적'))} `
+          + U.statusBadge('check_evidence', ru.evidence_status || 'missing', { small: true }) + '</div>';
+        s += `<p class="cmp-chk-note">${escapeHtml(tt('dash.chk.rollup_hint', ''))}</p>`;
+        if ((ru.reason || []).length) {
+          s += `<div class="cmp-chk-note"><b>${escapeHtml(tt('dash.chk.reason', '판정 근거'))}</b><ul class="cmp-list">`
+            + ru.reason.map((r) => `<li>${escapeHtml(r)}</li>`).join('') + '</ul></div>';
+        }
+        s += '<ul class="cmp-chk-list">' + (d.checks || []).map((c) => {
+          const ev = c.evidence || {}, pb = c.playbook || {};
+          const focus = (pb.auditor_focus || {})[lang] || (pb.auditor_focus || {}).ko || '';
+          let row = `<li><div><span class="mono">${escapeHtml(c.display_code || '')}</span> ${escapeHtml(c.title || '')}</div><div class="cmp-chk-meta">`
+            + U.statusBadge('check_assessment', c.assessment_status || 'not_assessed', { small: true })
+            + U.statusBadge('check_evidence', c.evidence_status || 'missing', { small: true });
+          if (c.applicability === 'not_applicable') row += `<span>${escapeHtml(tt('dash.chk.ap.not_applicable', '해당없음'))}</span>`;
+          if (ev.total) {
+            row += `<span>${escapeHtml(tt('dash.chk.evidence', '연결된 증적'))} ${Number(ev.total) || 0}`
+              + ` (${escapeHtml(tt('dash.chk.evidence_auto', '자동'))} ${Number(ev.automated) || 0} / `
+              + `${escapeHtml(tt('dash.chk.evidence_manual', '수기'))} ${Number(ev.manual) || 0})</span>`;
+          }
+          if (c.reviewer) row += `<span>${escapeHtml(tt('dash.chk.reviewer', '검토자'))} ${escapeHtml(c.reviewer)}</span>`;
+          row += '</div>';
+          if (focus) row += `<p class="cmp-chk-note">${escapeHtml(tt('dash.chk.auditor_focus', '심사원 확인 포인트'))}: ${escapeHtml(focus)}</p>`;
+          // caveats — 이 증적으로 증명되지 않는 것. MORI 가 과장하지 않는 자리다.
+          if ((pb.caveats || []).length) {
+            row += `<div class="cmp-chk-caveat"><b>${escapeHtml(tt('dash.chk.caveats', '이 증적으로 증명되지 않는 것'))}</b><ul class="cmp-list">`
+              + pb.caveats.map((x) => `<li>${escapeHtml(x)}</li>`).join('') + '</ul></div>';
+          }
+          return row + '</li>';
+        }).join('') + '</ul>';
+        sec.innerHTML = s;
+      } catch (e) {
+        U.errorInto(sec, tt('dash.chk.err', '세부점검을 불러오지 못했습니다.') + ' — ' + String((e && e.message) || e), () => _ctlRenderChecks(id, sec));
+      }
     }
 
     /* M2-7: 통제 이행 상태 편집 폼 (admin·security — _canViewEvidence, 지금과 같음). 그 밖은 읽기 전용 배지.

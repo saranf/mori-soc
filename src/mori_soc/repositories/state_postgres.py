@@ -556,7 +556,7 @@ class PostgresStateRepository(StateRepository):
     # ── gaps: 기술 Gap 워크플로(#5) ───────────────────────────────────────────
     _GAP_COLS = ("gap_id", "source", "control_id", "key", "title", "detail", "status",
                  "assignee", "due_date", "resolution", "evidence_ref", "created_by",
-                 "created_at", "updated_at", "history", "resolution_detail")
+                 "created_at", "updated_at", "history", "resolution_detail", "check_id")
     # resolution_detail JSONB 로 보관하는 해결 근거 필드(#19).
     _GAP_RESOLUTION_FIELDS = ("resolution_type", "verifier", "verified_at", "verifying_scan")
 
@@ -566,23 +566,23 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 "INSERT INTO ui_gaps (gap_id, source, control_id, key, title, detail, status, "
                 "assignee, due_date, resolution, evidence_ref, created_by, updated_at, history, "
-                "resolution_detail) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s, %s) "
+                "resolution_detail, check_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s, %s, %s) "
                 "ON CONFLICT (gap_id) DO UPDATE SET status = EXCLUDED.status, assignee = EXCLUDED.assignee, "
                 "due_date = EXCLUDED.due_date, resolution = EXCLUDED.resolution, "
                 "evidence_ref = EXCLUDED.evidence_ref, updated_at = now(), history = EXCLUDED.history, "
-                "resolution_detail = EXCLUDED.resolution_detail",
+                "resolution_detail = EXCLUDED.resolution_detail, check_id = EXCLUDED.check_id",
                 (gap_id, record.get("source"), record.get("control_id"), record.get("key"),
                  record.get("title"), record.get("detail"), record.get("status", "candidate"),
                  record.get("assignee"), record.get("due_date"), record.get("resolution"),
                  record.get("evidence_ref"), record.get("created_by"), _jsonb(record.get("history", [])),
-                 _jsonb(rdetail)))
+                 _jsonb(rdetail), record.get("check_id") or None))
 
     def load_gaps(self, status: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as conn, conn.cursor() as cur:
             base = ("SELECT gap_id, source, control_id, key, title, detail, status, assignee, "
                     "due_date, resolution, evidence_ref, created_by, created_at, updated_at, history, "
-                    "resolution_detail FROM ui_gaps ")
+                    "resolution_detail, check_id FROM ui_gaps ")
             if status:
                 cur.execute(base + "WHERE status = %s ORDER BY updated_at DESC", (status,))
             else:
@@ -946,6 +946,16 @@ class PostgresStateRepository(StateRepository):
                             ("framework_version_id", "control_definition_id", "check_uid",
                              "display_code", "sequence", "title", "question_text",
                              "content_hash")),
+        # v0.6 — 주기별 세부점검 판정(schema/025). 증적 상태와 판정 상태는 서로 독립이다.
+        "check_assessment": ("gov_check_assessments", "check_assessment_id",
+                            ("cycle_id", "cycle_control_id", "check_definition_id",
+                             "applicability", "assessment_status", "evidence_status",
+                             "assignee", "reviewer", "due_date", "assessment_note",
+                             "reviewed_at", "reviewed_by", "revision")),
+        # v0.6 — 세부점검 판정 ↔ 증적 링크(schema/026).
+        "check_evidence_link": ("gov_check_evidence_links", "link_id",
+                               ("check_assessment_id", "evidence_kind", "evidence_ref",
+                                "role", "observed_at", "content_hash", "note")),
     }
     # nullable FK 컬럼 — 빈 문자열은 NULL 로 저장(존재하지 않는 ''을 참조하지 않도록).
     _NULLIFY_EMPTY_GOV = {("assurance_cycle", "scope_snapshot_id")}
@@ -954,7 +964,8 @@ class PostgresStateRepository(StateRepository):
                        "check_definition",
                        "organization_control", "scope_snapshot", "evidence_contract",
                        "evidence_mapping", "control_relationship",
-                       "assurance_cycle", "cycle_control")
+                       "assurance_cycle", "cycle_control", "check_assessment",
+                       "check_evidence_link")
 
     def load_governance(self, kind: str) -> list[dict[str, Any]]:
         spec = self._NORMALIZED_GOV.get(kind)
