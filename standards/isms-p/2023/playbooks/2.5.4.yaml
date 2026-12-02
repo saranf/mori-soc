@@ -1,0 +1,30 @@
+control: "2.5.4"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.4-C01"
+    auditor_focus: { ko: "비밀번호 규칙의 문서화와 실제 강제 여부 확인", en: "Confirm password rules are documented and actually enforced" }
+    good_evidence: ["비밀번호 정책 문서", "시스템 설정값 export", "정책과 설정값 대사 결과"]
+    automated_sources: [ldap]
+    manual_evidence: ["정보보호 정책서"]
+    common_defects: ["정책 문서와 실제 설정값이 다름", "일부 시스템만 적용", "예외 승인 없이 완화된 설정"]
+    auditor_questions: ["정책상 최소 길이와 실제 시스템 설정값을 나란히 보여주세요."]
+    caveats: ["설정값 확인은 시스템별로 해야 한다. 대표 시스템 하나만으로는 전체를 증명하지 못한다."]
+
+  - check_uid: "2.5.4-C02"
+    auditor_focus: { ko: "초기·임시 비밀번호의 최초 로그인 변경 강제 확인", en: "Confirm forced change of initial passwords at first login" }
+    good_evidence: ["최초 로그인 변경 강제 설정값", "임시 비밀번호 전달 절차", "미변경 계정 목록"]
+    automated_sources: [ldap]
+    manual_evidence: ["계정 발급 절차서"]
+    common_defects: ["초기 비밀번호가 공통값이고 변경 강제가 없음", "발급 후 장기간 미변경 계정 존재"]
+    auditor_questions: ["최근 발급 계정 중 초기 비밀번호를 아직 쓰는 계정이 있나요?"]
+    caveats: ["전달 경로(메일·메신저)의 안전성은 별도 문제다. 이 점검만으로 덮이지 않는다."]
+
+  - check_uid: "2.5.4-C03"
+    auditor_focus: { ko: "비밀번호 저장 방식의 비가역성 확인", en: "Confirm passwords are stored irreversibly" }
+    good_evidence: ["저장 방식 설명", "설정·코드 근거", "코드 리뷰 결과"]
+    automated_sources: [code_review]
+    manual_evidence: ["설계 문서"]
+    common_defects: ["평문 저장", "복호화 가능한 암호화 사용", "자체 구현 해시 사용"]
+    auditor_questions: ["비밀번호가 저장되는 컬럼의 실제 값을 보여주세요."]
+    caveats: ["자체 개발 시스템에만 해당한다. 상용 솔루션은 제품 문서로 갈음해야 할 수 있다."]

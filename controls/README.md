@@ -4,7 +4,8 @@
 
 MORI의 **정체성 전환(Phase 2)** 핵심 자산. 다섯 소스(Zabbix/Wazuh/Fleet/Trivy/Loki)의 운영 데이터를 **어떤 인증기준의 증적으로 쓰는지** 기계가 읽을 수 있게 구조화한다. 코드 의존성이 없는 **독립 트랙**이라 폴러 개발과 병렬로 채우고, 완성되는 대로 커뮤니티에 공개 가능하다.
 
-> 상태: **라이브** — ISMS-P 2023 **101** + ISO 27001:2022 Annex A **93** = **194 통제**(모두 한/영 제목). 이 중 14건은 증적 소스가 연결된 `reviewed`, 나머지는 `draft` 골격(공식 고시 대비 검증 필요). 매핑 61·결함 5. **Compliance 탭 트리**에서 조회·편집 가능하며 통제 상태(control_status)는 `schema/009`에 영속화된다. 커버리지 lite ~24% / full ~30%(정직한 상한). 다음: 결함 10~15로 확장.
+> 상태: **라이브** — ISMS-P 2023 **101** + ISO 27001:2022 Annex A **93** = **<!--ps:controls-->194<!--/ps--> 통제**(모두 한/영 제목). 이 중 <!--ps:reviewed-->58<!--/ps-->건은 증적 소스가 연결된 `reviewed`, 나머지 <!--ps:draft-->136<!--/ps-->건은 `draft` 골격(공식 고시 대비 검증 필요). 매핑 <!--ps:mappings-->61<!--/ps-->·결함 <!--ps:defects-->6<!--/ps-->. **Compliance 탭 트리**에서 조회·편집 가능하며 통제 상태(control_status)는 `schema/009`에 영속화된다. 커버리지 lite ~24% / full ~30%(정직한 상한). 다음: 결함 10~15로 확장.
+> 위 숫자는 `src/mori_soc/data/project_status.json`(정본)에서 옵니다 — 손으로 고치지 말고 `python scripts/build_project_status.py` 로 다시 구우세요.
 
 ## 디렉터리 구조
 

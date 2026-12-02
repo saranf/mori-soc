@@ -1,0 +1,1167 @@
+{
+  "_comment": "AUTO-GENERATED — 직접 편집하지 마세요. `python scripts/build_checks_catalog.py` 로 다시 굽습니다. 정본은 standards/ 의 YAML 콘텐츠입니다.",
+  "meta": {
+    "manifests": [
+      {
+        "framework": "isms-p",
+        "version": "2023",
+        "content_origin": "mori_summary",
+        "official_text_included": false,
+        "authoring_status": "pilot"
+      }
+    ],
+    "controls_with_checks": 6,
+    "checks": 21,
+    "playbook_controls": 6
+  },
+  "documents": [
+    {
+      "control": "2.5.1",
+      "control_title_ko": "사용자 계정 관리",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.1-C01",
+          "title_ko": "계정 발급이 승인 절차를 거치는가",
+          "title_en": "Are accounts issued only after approval",
+          "question_ko": "사용자 계정이 책임자 승인 후에 생성되고, 신청·승인 기록이 남는가?",
+          "question_en": "Are user accounts created only after an owner's approval, with request/approval records retained?",
+          "intent_ko": "권한 없는 계정이 임의로 생성되는 것을 막고, 발급 근거를 사후에 확인할 수 있게 한다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "계정 신청·승인 기록",
+              "실제 생성된 계정 목록"
+            ],
+            "reconciliation_ko": "승인 시각과 계정 생성 시각의 선후 대사"
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C02",
+          "title_ko": "퇴직·직무변경 시 계정이 회수·조정되는가",
+          "title_en": "Are accounts revoked or adjusted on leave or role change",
+          "question_ko": "퇴직자·부서이동자의 계정이 정해진 기한 내에 삭제 또는 권한 조정되는가?",
+          "question_en": "Are leavers'/movers' accounts removed or adjusted within the defined deadline?",
+          "intent_ko": "잔존 계정은 심사 단골 지적이자 실제 침해 경로다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "인사 변동 명단",
+              "계정 삭제·변경 이력"
+            ],
+            "reconciliation_ko": "인사 변동일과 계정 처리일의 간격"
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C03",
+          "title_ko": "계정 생성·변경·삭제 이력이 보존되는가",
+          "title_en": "Are account create/change/delete histories retained",
+          "question_ko": "계정 변경 이력이 누가·언제·무엇을 기준으로 남고, 임의 수정이 불가능한가?",
+          "question_en": "Are account change histories retained with who/when/what, and protected from tampering?",
+          "intent_ko": "이력이 없으면 어떤 판단도 사후 검증이 불가능하다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "계정 변경 이력",
+              "이력 보존 기간 정책"
+            ]
+          },
+          "automated_sources": [
+            "ldap",
+            "loki"
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C04",
+          "title_ko": "미사용·휴면 계정이 식별·처리되는가",
+          "title_en": "Are dormant accounts identified and handled",
+          "question_ko": "일정 기간 미사용 계정을 주기적으로 식별하고 잠금·삭제 조치하는가?",
+          "question_en": "Are unused accounts periodically identified and locked or removed?",
+          "intent_ko": "휴면 계정은 소유자가 없어 탈취돼도 알아채기 어렵다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "최종 접속일자 목록",
+              "휴면 처리 기록"
+            ]
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon",
+            "loki"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.2",
+      "control_title_ko": "사용자 식별",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.2-C01",
+          "title_ko": "계정이 개인별로 유일하게 부여되는가",
+          "title_en": "Is each account uniquely assigned to an individual",
+          "question_ko": "한 계정을 여러 사람이 함께 쓰지 않으며, 계정과 실제 사용자가 1:1로 대응되는가?",
+          "question_en": "Is each account used by exactly one person, with a 1:1 account-to-user mapping?",
+          "intent_ko": "공용 계정은 행위의 책임 주체를 지워 버려 이후의 모든 감사 추적을 무력화한다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "계정 목록과 사용자 대사표"
+            ]
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        },
+        {
+          "check_uid": "2.5.2-C02",
+          "title_ko": "불가피한 공용 계정이 통제되는가",
+          "title_en": "Are unavoidable shared accounts controlled",
+          "question_ko": "기술적으로 불가피한 공용·시스템 계정이 목록화되고, 사용 사유와 책임자가 지정되어 있는가?",
+          "question_en": "Are technically unavoidable shared/system accounts inventoried with a documented reason and owner?",
+          "intent_ko": "공용 계정을 0으로 만들 수 없다면, 최소한 어디에 몇 개가 왜 있는지는 알아야 한다.",
+          "applicability_rule": {
+            "scope": "conditional"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "공용·시스템 계정 목록",
+              "사용 사유·책임자 지정 기록"
+            ]
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        },
+        {
+          "check_uid": "2.5.2-C03",
+          "title_ko": "퇴직자 식별자가 재사용되지 않는가",
+          "title_en": "Are identifiers of former users prevented from reuse",
+          "question_ko": "퇴직자의 계정 식별자를 신규 입사자에게 재부여하지 않는가?",
+          "question_en": "Are former users' identifiers prevented from being reassigned to new joiners?",
+          "intent_ko": "식별자를 재사용하면 과거 로그의 행위 주체가 뒤바뀌어 이력이 오염된다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "식별자 재사용 금지 정책",
+              "퇴직자 식별자 목록"
+            ]
+          },
+          "automated_sources": [
+            "ldap"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.3",
+      "control_title_ko": "사용자 인증",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.3-C01",
+          "title_ko": "인증 수단이 정보의 중요도에 맞게 적용되는가",
+          "title_en": "Are authentication methods matched to information sensitivity",
+          "question_ko": "중요 정보·관리자 화면 접근에 단일 비밀번호를 넘는 인증 수단이 적용되는가?",
+          "question_en": "Is authentication stronger than a single password applied to sensitive data and admin consoles?",
+          "intent_ko": "무엇을 지키는지에 따라 인증 강도가 달라져야 한다.",
+          "applicability_rule": {
+            "scope": "conditional"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "인증 수단 적용 현황",
+              "대상 시스템 목록"
+            ]
+          },
+          "automated_sources": [
+            "ldap"
+          ]
+        },
+        {
+          "check_uid": "2.5.3-C02",
+          "title_ko": "외부 접속에 강화된 인증이 적용되는가",
+          "title_en": "Is stronger authentication enforced for external access",
+          "question_ko": "외부망에서의 내부 시스템 접근에 추가 인증 또는 통제된 경로가 적용되는가?",
+          "question_en": "Does access from outside the internal network require additional authentication or a controlled path?",
+          "intent_ko": "경계를 넘는 접속은 같은 계정이라도 위험이 다르다.",
+          "applicability_rule": {
+            "scope": "conditional"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "원격 접속 경로 목록",
+              "인증 설정 근거"
+            ]
+          },
+          "automated_sources": [
+            "loki",
+            "zabbix"
+          ]
+        },
+        {
+          "check_uid": "2.5.3-C03",
+          "title_ko": "인증 실패가 제한·기록되는가",
+          "title_en": "Are authentication failures limited and logged",
+          "question_ko": "연속 인증 실패 시 잠금 등 제한이 동작하고, 실패 이력이 기록·검토되는가?",
+          "question_en": "Are repeated authentication failures throttled or locked out, with failures logged and reviewed?",
+          "intent_ko": "무제한 시도를 허용하면 비밀번호 정책의 의미가 사라진다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "잠금 정책 설정값",
+              "인증 실패 로그"
+            ]
+          },
+          "automated_sources": [
+            "loki",
+            "wazuh"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.4",
+      "control_title_ko": "비밀번호 관리",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.4-C01",
+          "title_ko": "비밀번호 생성 규칙이 정의·적용되는가",
+          "title_en": "Are password composition rules defined and enforced",
+          "question_ko": "비밀번호 길이·복잡도 규칙이 문서화되고 시스템에 실제로 강제되는가?",
+          "question_en": "Are password length/complexity rules documented and actually enforced by the system?",
+          "intent_ko": "규정만 있고 시스템이 강제하지 않으면 지켜지지 않는다 — 정책 문서와 설정값을 함께 본다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "비밀번호 정책 문서",
+              "시스템 설정값 스크린샷·설정 export"
+            ],
+            "reconciliation_ko": "문서상 규칙과 실제 설정값의 일치 여부"
+          },
+          "automated_sources": [
+            "ldap"
+          ]
+        },
+        {
+          "check_uid": "2.5.4-C02",
+          "title_ko": "초기·임시 비밀번호가 안전하게 처리되는가",
+          "title_en": "Are initial and temporary passwords handled safely",
+          "question_ko": "초기 비밀번호가 최초 로그인 시 변경되도록 강제되는가?",
+          "question_en": "Are initial passwords forced to be changed at first login?",
+          "intent_ko": "발급 시 정한 비밀번호가 계속 쓰이면 발급자가 영구적으로 접근 가능해진다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "최초 로그인 변경 강제 설정",
+              "임시 비밀번호 전달 절차"
+            ]
+          },
+          "automated_sources": [
+            "ldap"
+          ]
+        },
+        {
+          "check_uid": "2.5.4-C03",
+          "title_ko": "비밀번호가 안전하게 저장되는가",
+          "title_en": "Are passwords stored securely",
+          "question_ko": "비밀번호가 평문 또는 복호화 가능한 형태로 저장되지 않는가?",
+          "question_en": "Are passwords stored in a non-plaintext, non-reversible form?",
+          "intent_ko": "저장 방식이 무너지면 다른 모든 인증 통제가 무의미해진다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "저장 방식 설명",
+              "설정·코드 근거"
+            ]
+          },
+          "automated_sources": [
+            "code_review"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.5",
+      "control_title_ko": "특수 계정 및 권한 관리",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.5-C01",
+          "title_ko": "특수권한 계정이 식별·목록화되어 있는가",
+          "title_en": "Are privileged accounts identified and inventoried",
+          "question_ko": "관리자·root 등 특수권한 계정이 전 시스템에 걸쳐 목록으로 관리되는가?",
+          "question_en": "Are privileged accounts (admin/root) inventoried across all systems?",
+          "intent_ko": "목록이 없으면 검토 대상 자체를 정할 수 없다 — 모든 특수권한 통제의 전제다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "시스템별 특수권한 계정 목록"
+            ],
+            "coverage_ko": "인증범위 내 전 시스템"
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon",
+            "fleet"
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C02",
+          "title_ko": "특수권한 부여가 최소한으로 승인·제한되는가",
+          "title_en": "Is privileged access granted minimally and with approval",
+          "question_ko": "특수권한 부여에 별도 승인이 있고, 업무상 필요한 범위로 제한되는가?",
+          "question_en": "Does privileged access require separate approval and stay limited to business need?",
+          "intent_ko": "일반 계정과 같은 절차로 관리자 권한을 주면 최소권한 원칙이 성립하지 않는다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "특수권한 승인 기록",
+              "부여 사유"
+            ]
+          },
+          "automated_sources": [
+            "ldap"
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C03",
+          "title_ko": "특수권한 사용 이력이 별도로 기록·검토되는가",
+          "title_en": "Are privileged activities logged and reviewed separately",
+          "question_ko": "특수권한으로 수행한 작업이 기록되고, 주기적으로 검토되는가?",
+          "question_en": "Are actions performed with privileged rights logged and periodically reviewed?",
+          "intent_ko": "특수권한은 로그를 지울 수도 있는 권한이라 기록의 분리·보존이 중요하다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "특수권한 사용 로그",
+              "검토 기록"
+            ]
+          },
+          "automated_sources": [
+            "loki",
+            "wazuh"
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C04",
+          "title_ko": "특수권한 계정이 개인에게 귀속되는가",
+          "title_en": "Are privileged accounts attributable to individuals",
+          "question_ko": "공용 관리자 계정을 여러 명이 공유하지 않고, 사용자를 특정할 수 있는가?",
+          "question_en": "Are shared admin accounts avoided so that each privileged action is attributable?",
+          "intent_ko": "공유 관리자 계정은 사고 시 책임 주체를 특정할 수 없게 만든다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "관리자 계정 사용자 대사표"
+            ]
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.6",
+      "control_title_ko": "접근권한 검토",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.6-C01",
+          "title_ko": "접근권한 검토가 정해진 주기로 수행되는가",
+          "title_en": "Is access-rights review performed on the defined cycle",
+          "question_ko": "접근권한 검토 주기가 정의되어 있고, 실제로 그 주기대로 수행된 기록이 있는가?",
+          "question_en": "Is a review cycle defined, and is there evidence the review actually ran on that cycle?",
+          "intent_ko": "주기가 정의만 되고 수행되지 않는 것이 가장 흔한 형태다 — 정책과 실적을 함께 본다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "검토 주기 정책",
+              "회차별 검토 수행 기록"
+            ],
+            "reconciliation_ko": "정책상 주기와 실제 수행 간격의 일치 여부"
+          },
+          "automated_sources": [
+            "mori"
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C02",
+          "title_ko": "검토 범위가 대상 전체를 덮는가",
+          "title_en": "Does the review cover the full population",
+          "question_ko": "검토 대상이 표본이 아니라 정의된 모집단 전체를 덮는가? 표본이라면 근거가 있는가?",
+          "question_en": "Does the review cover the full defined population, or is sampling justified?",
+          "intent_ko": "일부만 보고 전체를 검토했다고 말하면 그 결론은 증적이 뒷받침하지 못한다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "검토 대상 목록",
+              "모집단 정의"
+            ],
+            "coverage_ko": "특수권한 계정 100%"
+          },
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C03",
+          "title_ko": "검토 결과 부적정 권한이 실제로 조치되는가",
+          "title_en": "Are inappropriate rights actually remediated after review",
+          "question_ko": "검토에서 발견된 부적정 권한이 회수·조정되고, 그 결과가 재확인되는가?",
+          "question_en": "Are rights found inappropriate revoked or adjusted, and is the outcome re-verified?",
+          "intent_ko": "검토는 발견이 아니라 조치까지 끝나야 통제가 작동한 것이다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "부적정 권한 목록",
+              "조치 결과",
+              "조치 후 재확인 기록"
+            ]
+          },
+          "automated_sources": [
+            "mori",
+            "ldap"
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C04",
+          "title_ko": "검토자가 피검토자와 분리되는가",
+          "title_en": "Is the reviewer independent of the reviewed",
+          "question_ko": "권한 검토를 권한 보유자 본인이 수행하지 않고 별도 책임자가 확인하는가?",
+          "question_en": "Is the review performed by someone other than the rights holder?",
+          "intent_ko": "본인이 본인 권한을 검토하면 검토가 형식이 된다.",
+          "applicability_rule": {
+            "scope": "always"
+          },
+          "evidence_requirements": {
+            "required_ko": [
+              "검토자 지정 기록",
+              "검토 서명·승인"
+            ]
+          },
+          "automated_sources": [
+            "mori"
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    }
+  ],
+  "playbooks": [
+    {
+      "control": "2.5.1",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.1-C01",
+          "auditor_focus": {
+            "ko": "계정 발급이 적절한 승인 후 수행되는지 확인",
+            "en": "Confirm accounts are created only after proper approval"
+          },
+          "good_evidence": [
+            "계정 신청·승인 기록(승인자·승인일 포함)",
+            "실제 LDAP 계정 목록",
+            "승인일과 계정 생성일의 대사 결과"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "계정관리대장"
+          ],
+          "common_defects": [
+            "승인일보다 계정 생성일이 빠름",
+            "승인 기록 없이 생성된 계정이 존재",
+            "승인자가 신청자 본인"
+          ],
+          "auditor_questions": [
+            "최근 입사자 3명의 계정 발급 기록을 보여주세요.",
+            "승인 없이 생성된 계정이 없다는 것을 어떻게 확인하셨나요?"
+          ],
+          "caveats": [
+            "현재 계정 목록만으로는 과거 승인 적정성을 증명할 수 없다. 승인 기록과의 대사가 필요하다."
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C02",
+          "auditor_focus": {
+            "ko": "퇴직·직무변경 시 계정이 기한 내 회수·조정되는지 확인",
+            "en": "Confirm accounts are revoked or adjusted within the deadline on leave/role change"
+          },
+          "good_evidence": [
+            "인사 변동 명단(퇴직일·이동일)",
+            "계정 삭제·권한 변경 이력",
+            "변동일과 처리일의 간격 산출 결과"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "퇴직 처리 체크리스트"
+          ],
+          "common_defects": [
+            "퇴직자 계정 잔존",
+            "부서 이동자의 이전 부서 권한이 남아 권한이 누적됨",
+            "협력업체 인력 계정이 계약 종료 후에도 활성"
+          ],
+          "auditor_questions": [
+            "최근 6개월 퇴직자 전원의 계정 상태를 보여주세요.",
+            "부서 이동 시 이전 권한 회수는 어떤 절차로 이뤄지나요?"
+          ],
+          "caveats": [
+            "계정이 '비활성'인 것과 '삭제'된 것은 다르다. 조직이 정한 처리 기준을 먼저 확인해야 한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C03",
+          "auditor_focus": {
+            "ko": "계정 변경 이력이 보존되고 임의 수정이 불가능한지 확인",
+            "en": "Confirm account change histories are retained and tamper-resistant"
+          },
+          "good_evidence": [
+            "계정 변경 이력(who/when/what)",
+            "이력 보존 기간 정책",
+            "이력 저장소 접근 권한 설정"
+          ],
+          "automated_sources": [
+            "ldap",
+            "loki"
+          ],
+          "manual_evidence": [
+            "변경관리 대장"
+          ],
+          "common_defects": [
+            "이력은 있으나 변경 사유가 비어 있음",
+            "관리자가 이력을 수정·삭제할 수 있음",
+            "보존 기간이 정책보다 짧게 설정됨"
+          ],
+          "auditor_questions": [
+            "특정 계정의 지난 1년 변경 이력을 보여주세요.",
+            "이력을 지울 수 있는 사람은 누구인가요?"
+          ],
+          "caveats": [
+            "이력의 존재와 무결성은 별개다. 누가 지울 수 있는지까지 봐야 한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.1-C04",
+          "auditor_focus": {
+            "ko": "미사용·휴면 계정이 주기적으로 식별·처리되는지 확인",
+            "en": "Confirm dormant accounts are periodically identified and handled"
+          },
+          "good_evidence": [
+            "계정별 최종 접속일자 목록",
+            "휴면 판정 기준(일수)",
+            "잠금·삭제 처리 기록"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon",
+            "loki"
+          ],
+          "manual_evidence": [
+            "휴면계정 처리 결과 보고"
+          ],
+          "common_defects": [
+            "휴면 기준은 있으나 실제 처리 기록이 없음",
+            "최종 접속일자를 수집하지 않아 판정 자체가 불가"
+          ],
+          "auditor_questions": [
+            "90일 이상 미접속 계정 목록과 그 처리 결과를 보여주세요."
+          ],
+          "caveats": [
+            "최종 접속일자가 수집되지 않는 시스템에서는 이 점검을 자동 증적으로 대체할 수 없다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.2",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.2-C01",
+          "auditor_focus": {
+            "ko": "계정과 실제 사용자가 1:1로 대응되는지 확인",
+            "en": "Confirm 1:1 account-to-user mapping"
+          },
+          "good_evidence": [
+            "계정 목록과 인사 명부의 대사표",
+            "1인 다계정 사유 기록"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "계정관리대장"
+          ],
+          "common_defects": [
+            "팀 단위 공용 계정이 상시 사용됨",
+            "계정 소유자 정보가 비어 있어 대사 자체가 불가"
+          ],
+          "auditor_questions": [
+            "계정 목록에서 소유자를 특정할 수 없는 계정이 몇 건인가요?"
+          ],
+          "caveats": [
+            "1인 다계정이 곧 위반은 아니다. 사유와 승인이 있는지가 판단 기준이다."
+          ]
+        },
+        {
+          "check_uid": "2.5.2-C02",
+          "auditor_focus": {
+            "ko": "불가피한 공용·시스템 계정의 목록화와 책임자 지정 확인",
+            "en": "Confirm shared/system accounts are inventoried with owners"
+          },
+          "good_evidence": [
+            "공용·시스템 계정 목록",
+            "각 계정의 사용 사유와 책임자"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "공용계정 관리대장"
+          ],
+          "common_defects": [
+            "목록에 없는 시스템 계정이 서버에서 발견됨",
+            "책임자가 퇴직자로 지정되어 있음"
+          ],
+          "auditor_questions": [
+            "공용 계정 목록과 실제 서버 계정을 대사한 결과를 보여주세요."
+          ],
+          "caveats": [
+            "애플리케이션이 만든 서비스 계정은 인사 기반 대사로 잡히지 않는다. 별도 수집이 필요하다."
+          ]
+        },
+        {
+          "check_uid": "2.5.2-C03",
+          "auditor_focus": {
+            "ko": "퇴직자 식별자의 재사용 금지 확인",
+            "en": "Confirm former users' identifiers are not reused"
+          },
+          "good_evidence": [
+            "식별자 재사용 금지 정책",
+            "퇴직자 식별자 보존 목록"
+          ],
+          "automated_sources": [
+            "ldap"
+          ],
+          "manual_evidence": [
+            "계정 발급 절차서"
+          ],
+          "common_defects": [
+            "동명이인에게 과거 식별자를 재부여",
+            "삭제 후 동일 식별자 재생성"
+          ],
+          "auditor_questions": [
+            "최근 1년간 재사용된 식별자가 있는지 확인한 결과를 보여주세요."
+          ],
+          "caveats": [
+            "계정을 삭제하면 재사용 여부를 사후에 확인하기 어렵다. 보존 목록이 있어야 증명된다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.3",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.3-C01",
+          "auditor_focus": {
+            "ko": "정보 중요도에 따른 인증 강도 차등 적용 확인",
+            "en": "Confirm authentication strength matches information sensitivity"
+          },
+          "good_evidence": [
+            "대상 시스템 목록과 적용 인증 수단",
+            "중요도 분류 기준"
+          ],
+          "automated_sources": [
+            "ldap"
+          ],
+          "manual_evidence": [
+            "인증 정책서"
+          ],
+          "common_defects": [
+            "관리자 콘솔이 단일 비밀번호로만 보호됨",
+            "중요도 분류가 없어 차등 근거가 없음"
+          ],
+          "auditor_questions": [
+            "개인정보 처리 시스템의 인증 수단을 보여주세요."
+          ],
+          "caveats": [
+            "인증 수단이 설정되어 있는 것과 전 사용자에게 적용된 것은 다르다. 적용률을 봐야 한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.3-C02",
+          "auditor_focus": {
+            "ko": "외부 접속 경로의 강화 인증·통제 확인",
+            "en": "Confirm stronger controls on external access paths"
+          },
+          "good_evidence": [
+            "원격 접속 경로 목록",
+            "인증 설정값",
+            "접속 로그"
+          ],
+          "automated_sources": [
+            "loki",
+            "zabbix"
+          ],
+          "manual_evidence": [
+            "원격근무 보안 지침"
+          ],
+          "common_defects": [
+            "목록에 없는 원격 접속 경로가 존재",
+            "임시 개방 후 원복되지 않음"
+          ],
+          "auditor_questions": [
+            "외부에서 내부로 들어오는 경로를 전부 나열해 주세요."
+          ],
+          "caveats": [
+            "경로 목록은 자기신고에 의존하기 쉽다. 네트워크·로그 관점의 교차 확인이 필요하다."
+          ]
+        },
+        {
+          "check_uid": "2.5.3-C03",
+          "auditor_focus": {
+            "ko": "인증 실패 제한 동작과 이력 검토 확인",
+            "en": "Confirm failure throttling works and failures are reviewed"
+          },
+          "good_evidence": [
+            "잠금 정책 설정값",
+            "인증 실패 로그",
+            "이상 시도 검토 기록"
+          ],
+          "automated_sources": [
+            "loki",
+            "wazuh"
+          ],
+          "manual_evidence": [
+            "보안 점검 결과서"
+          ],
+          "common_defects": [
+            "정책은 있으나 시스템에 미적용",
+            "실패 로그를 수집만 하고 검토하지 않음"
+          ],
+          "auditor_questions": [
+            "최근 대량 인증 실패가 발생했을 때 어떻게 인지하고 조치했나요?"
+          ],
+          "caveats": [
+            "잠금 설정값의 존재만으로는 실제 동작을 증명하지 못한다. 실패 로그가 함께 있어야 한다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.4",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.4-C01",
+          "auditor_focus": {
+            "ko": "비밀번호 규칙의 문서화와 실제 강제 여부 확인",
+            "en": "Confirm password rules are documented and actually enforced"
+          },
+          "good_evidence": [
+            "비밀번호 정책 문서",
+            "시스템 설정값 export",
+            "정책과 설정값 대사 결과"
+          ],
+          "automated_sources": [
+            "ldap"
+          ],
+          "manual_evidence": [
+            "정보보호 정책서"
+          ],
+          "common_defects": [
+            "정책 문서와 실제 설정값이 다름",
+            "일부 시스템만 적용",
+            "예외 승인 없이 완화된 설정"
+          ],
+          "auditor_questions": [
+            "정책상 최소 길이와 실제 시스템 설정값을 나란히 보여주세요."
+          ],
+          "caveats": [
+            "설정값 확인은 시스템별로 해야 한다. 대표 시스템 하나만으로는 전체를 증명하지 못한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.4-C02",
+          "auditor_focus": {
+            "ko": "초기·임시 비밀번호의 최초 로그인 변경 강제 확인",
+            "en": "Confirm forced change of initial passwords at first login"
+          },
+          "good_evidence": [
+            "최초 로그인 변경 강제 설정값",
+            "임시 비밀번호 전달 절차",
+            "미변경 계정 목록"
+          ],
+          "automated_sources": [
+            "ldap"
+          ],
+          "manual_evidence": [
+            "계정 발급 절차서"
+          ],
+          "common_defects": [
+            "초기 비밀번호가 공통값이고 변경 강제가 없음",
+            "발급 후 장기간 미변경 계정 존재"
+          ],
+          "auditor_questions": [
+            "최근 발급 계정 중 초기 비밀번호를 아직 쓰는 계정이 있나요?"
+          ],
+          "caveats": [
+            "전달 경로(메일·메신저)의 안전성은 별도 문제다. 이 점검만으로 덮이지 않는다."
+          ]
+        },
+        {
+          "check_uid": "2.5.4-C03",
+          "auditor_focus": {
+            "ko": "비밀번호 저장 방식의 비가역성 확인",
+            "en": "Confirm passwords are stored irreversibly"
+          },
+          "good_evidence": [
+            "저장 방식 설명",
+            "설정·코드 근거",
+            "코드 리뷰 결과"
+          ],
+          "automated_sources": [
+            "code_review"
+          ],
+          "manual_evidence": [
+            "설계 문서"
+          ],
+          "common_defects": [
+            "평문 저장",
+            "복호화 가능한 암호화 사용",
+            "자체 구현 해시 사용"
+          ],
+          "auditor_questions": [
+            "비밀번호가 저장되는 컬럼의 실제 값을 보여주세요."
+          ],
+          "caveats": [
+            "자체 개발 시스템에만 해당한다. 상용 솔루션은 제품 문서로 갈음해야 할 수 있다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.5",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.5-C01",
+          "auditor_focus": {
+            "ko": "전 시스템 특수권한 계정의 식별·목록화 확인",
+            "en": "Confirm privileged accounts are inventoried across all systems"
+          },
+          "good_evidence": [
+            "시스템별 특수권한 계정 목록",
+            "수집 범위(대상 시스템 목록)"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon",
+            "fleet"
+          ],
+          "manual_evidence": [
+            "관리자 계정 대장"
+          ],
+          "common_defects": [
+            "목록에 없는 sudo 권한 계정이 서버에서 발견됨",
+            "네트워크 장비·DB 계정이 누락"
+          ],
+          "auditor_questions": [
+            "인증범위 내 전 시스템의 관리자 계정을 어떻게 취합하셨나요?"
+          ],
+          "caveats": [
+            "OS 계정만 수집하면 DB·네트워크 장비·SaaS 관리자 권한이 빠진다. 커버리지를 명시해야 한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C02",
+          "auditor_focus": {
+            "ko": "특수권한 부여의 별도 승인과 최소화 확인",
+            "en": "Confirm privileged grants have separate approval and stay minimal"
+          },
+          "good_evidence": [
+            "특수권한 승인 기록",
+            "부여 사유",
+            "권한별 보유자 수 추이"
+          ],
+          "automated_sources": [
+            "ldap"
+          ],
+          "manual_evidence": [
+            "권한 신청서"
+          ],
+          "common_defects": [
+            "일반 권한과 동일 절차로 부여",
+            "임시 부여 후 회수되지 않음"
+          ],
+          "auditor_questions": [
+            "최근 부여된 관리자 권한 3건의 승인 근거를 보여주세요."
+          ],
+          "caveats": [
+            "'최소한'은 정량 기준이 없으면 판정이 주관적이 된다. 조직이 정한 기준을 먼저 확인한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C03",
+          "auditor_focus": {
+            "ko": "특수권한 사용 이력의 별도 기록·검토 확인",
+            "en": "Confirm privileged activity is logged separately and reviewed"
+          },
+          "good_evidence": [
+            "특수권한 사용 로그",
+            "정기 검토 기록",
+            "로그 저장소 접근 권한"
+          ],
+          "automated_sources": [
+            "loki",
+            "wazuh"
+          ],
+          "manual_evidence": [
+            "보안 점검 결과서"
+          ],
+          "common_defects": [
+            "로그는 쌓이나 검토 기록이 없음",
+            "관리자가 자기 로그를 삭제 가능"
+          ],
+          "auditor_questions": [
+            "관리자 작업 로그를 마지막으로 검토한 기록을 보여주세요."
+          ],
+          "caveats": [
+            "로그 수집과 로그 검토는 다른 통제다. 수집 증적으로 검토를 갈음할 수 없다."
+          ]
+        },
+        {
+          "check_uid": "2.5.5-C04",
+          "auditor_focus": {
+            "ko": "특수권한 행위의 개인 귀속 가능성 확인",
+            "en": "Confirm privileged actions are attributable to individuals"
+          },
+          "good_evidence": [
+            "관리자 계정-사용자 대사표",
+            "공유 계정 사용 시 개인 인증 경로"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "관리자 계정 대장"
+          ],
+          "common_defects": [
+            "root 를 여러 명이 직접 사용",
+            "공유 계정 로그인 후 행위자 특정 불가"
+          ],
+          "auditor_questions": [
+            "root 로 수행된 작업의 실제 수행자를 어떻게 특정하나요?"
+          ],
+          "caveats": [
+            "개인 계정으로 로그인 후 권한 상승하는 방식이면 상승 로그가 함께 있어야 귀속이 성립한다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    },
+    {
+      "control": "2.5.6",
+      "content_origin": "mori_summary",
+      "checks": [
+        {
+          "check_uid": "2.5.6-C01",
+          "auditor_focus": {
+            "ko": "정의된 주기대로 검토가 실제 수행됐는지 확인",
+            "en": "Confirm the review actually ran on the defined cycle"
+          },
+          "good_evidence": [
+            "검토 주기 정책",
+            "회차별 검토 수행 기록(수행일 포함)",
+            "정책 주기와 실제 간격 대사"
+          ],
+          "automated_sources": [
+            "mori"
+          ],
+          "manual_evidence": [
+            "권한검토 결과보고서"
+          ],
+          "common_defects": [
+            "주기는 분기인데 연 1회만 수행",
+            "직전 회차 이후 기록이 없음"
+          ],
+          "auditor_questions": [
+            "최근 2년간 권한 검토 수행 이력을 회차별로 보여주세요."
+          ],
+          "caveats": [
+            "정책 문서의 존재는 수행을 증명하지 않는다. 회차별 실적이 있어야 한다."
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C02",
+          "auditor_focus": {
+            "ko": "검토 범위가 모집단 전체를 덮는지 확인",
+            "en": "Confirm the review covers the full population"
+          },
+          "good_evidence": [
+            "검토 대상 목록",
+            "모집단 정의",
+            "표본 추출 근거(표본인 경우)"
+          ],
+          "automated_sources": [
+            "ldap",
+            "account_recon"
+          ],
+          "manual_evidence": [
+            "검토 대상 산출 기준"
+          ],
+          "common_defects": [
+            "일부 시스템만 검토하고 전체를 검토했다고 기술",
+            "모집단 정의가 없어 커버리지 산출 불가"
+          ],
+          "auditor_questions": [
+            "검토 대상 계정 수와 전체 계정 수를 보여주세요."
+          ],
+          "caveats": [
+            "표본 검토가 곧 결함은 아니다. 표본 설계의 근거가 있는지가 판단 기준이다."
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C03",
+          "auditor_focus": {
+            "ko": "발견된 부적정 권한의 조치와 재확인 확인",
+            "en": "Confirm remediation and re-verification of inappropriate rights"
+          },
+          "good_evidence": [
+            "부적정 권한 목록",
+            "조치 결과",
+            "조치 후 재확인 기록"
+          ],
+          "automated_sources": [
+            "mori",
+            "ldap"
+          ],
+          "manual_evidence": [
+            "시정조치 결과보고"
+          ],
+          "common_defects": [
+            "발견 목록은 있으나 조치 기록이 없음",
+            "조치했다고만 기술하고 재확인 증적 없음"
+          ],
+          "auditor_questions": [
+            "직전 검토에서 발견된 부적정 권한이 지금은 어떻게 되었나요?"
+          ],
+          "caveats": [
+            "검토는 발견이 아니라 조치까지 끝나야 통제가 작동한 것이다."
+          ]
+        },
+        {
+          "check_uid": "2.5.6-C04",
+          "auditor_focus": {
+            "ko": "검토자와 피검토자의 분리 확인",
+            "en": "Confirm reviewer independence from the reviewed"
+          },
+          "good_evidence": [
+            "검토자 지정 기록",
+            "검토 서명·승인",
+            "검토자와 권한 보유자 대사"
+          ],
+          "automated_sources": [
+            "mori"
+          ],
+          "manual_evidence": [
+            "검토 절차서"
+          ],
+          "common_defects": [
+            "권한 보유자 본인이 자기 권한을 검토",
+            "검토자 서명이 없음"
+          ],
+          "auditor_questions": [
+            "누가 누구의 권한을 검토했는지 매핑을 보여주세요."
+          ],
+          "caveats": [
+            "소규모 조직에서는 완전 분리가 어려울 수 있다. 그 경우 보완 통제를 함께 봐야 한다."
+          ]
+        }
+      ],
+      "framework": "isms-p",
+      "version": "2023"
+    }
+  ]
+}

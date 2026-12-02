@@ -1,0 +1,31 @@
+{
+  "_comment": "AUTO-GENERATED — 직접 편집하지 마세요. `python scripts/build_project_status.py` 로 다시 굽습니다. 정본은 controls/·standards/ 의 YAML 콘텐츠입니다.",
+  "frameworks": 2,
+  "controls": 194,
+  "reviewed_controls": 58,
+  "draft_controls": 136,
+  "checks_authored": 21,
+  "controls_with_checks": 6,
+  "controls_without_checks": 188,
+  "playbooks": 6,
+  "mappings": 61,
+  "common_defects": 6,
+  "by_framework": {
+    "isms_p": {
+      "controls": 101,
+      "reviewed": 29,
+      "draft": 72,
+      "checks_authored": 21,
+      "controls_with_checks": 6,
+      "playbooks": 6
+    },
+    "iso27001": {
+      "controls": 93,
+      "reviewed": 29,
+      "draft": 64,
+      "checks_authored": 0,
+      "controls_with_checks": 0,
+      "playbooks": 0
+    }
+  }
+}

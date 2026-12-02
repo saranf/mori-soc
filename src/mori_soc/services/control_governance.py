@@ -173,8 +173,15 @@ def build_control_definition(*, framework_version_id: str, display_code: str, ti
                              control_uid: str = "", requirement_text: str = "",
                              parent_control_id: str | None = None,
                              interpretations: dict[str, str] | None = None,
+                             metadata: dict[str, Any] | None = None,
                              now: str = "", created_by: str = "") -> dict[str, Any]:
-    """통제 정의. control_uid 는 표시번호가 바뀌어도 이어지는 개념적 계보 식별자."""
+    """통제 정의. control_uid 는 표시번호가 바뀌어도 이어지는 개념적 계보 식별자.
+
+    ``metadata`` 는 기준 원문에는 없지만 카탈로그 표현에 필요한 부수 정보를 담는다
+    (도메인·섹션·영문 제목·증적 소스 힌트·검토 상태). governance 가 카탈로그의 단일 정본이
+    되려면(ADR-0001) 구 카탈로그가 갖던 필드를 잃지 않아야 하므로 여기에 보존한다.
+    값이 없으면 키 자체를 만들지 않는다 — 기존 레코드의 content_hash 를 흔들지 않기 위해서다.
+    """
     uid = _slug(control_uid or display_code)
     cid = f"{framework_version_id}:{_slug(display_code)}"
     # 해석 층 분리 — official/mori_summary/org_interpretation/operation_guide.
@@ -190,6 +197,8 @@ def build_control_definition(*, framework_version_id: str, display_code: str, ti
         "requirement_text": requirement_text, "interpretations": interp,
         "parent_control_id": parent_control_id, "created_at": now, "created_by": created_by,
     }
+    if metadata:
+        rec["metadata"] = dict(metadata)
     _stamp_hash(rec)
     return rec
 
@@ -280,6 +289,12 @@ def is_mutable_version(record: dict[str, Any]) -> bool:
 
 
 # ── 이중 모델 브리지(C6) — 기존 194 카탈로그를 governance 모델로 흡수 ────────────────────
+# 구 카탈로그가 갖고 있으나 기준 원문에는 없는 필드 — governance metadata 로 보존한다.
+_CATALOG_META_FIELDS = ("domain", "section", "title_ko", "title_en",
+                        "intent_ko", "intent_en", "evidence_sources",
+                        "status", "version", "framework")
+
+
 def plan_catalog_import(
     controls: list[dict[str, Any]], *, now: str = "", created_by: str = "",
 ) -> dict[str, Any]:
@@ -313,9 +328,13 @@ def plan_catalog_import(
         title = str(c.get("title_ko") or c.get("title_en") or cid)
         interp = {"mori_summary": str(c.get("intent_ko") or c.get("intent_en") or ""),
                   "operation_guide": str(c.get("evidence_hint_ko") or c.get("evidence_hint_en") or "")}
+        # 카탈로그 고유 표현 필드를 metadata 로 보존한다 — 이게 없으면 governance 를 정본으로
+        # 삼는 순간 도메인·섹션·영문제목·검토상태가 사라져 기존 화면이 깨진다(ADR-0001).
+        meta = {k: c[k] for k in _CATALOG_META_FIELDS if c.get(k) not in (None, "")}
         defs.append(build_control_definition(
             framework_version_id=fv["id"], display_code=cid, title=title, control_uid=cid,
-            requirement_text="", interpretations=interp, now=now, created_by=created_by))
+            requirement_text="", interpretations=interp, metadata=meta,
+            now=now, created_by=created_by))
     return {"frameworks": list(frameworks.values()),
             "framework_versions": list(versions.values()),
             "control_definitions": defs}

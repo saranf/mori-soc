@@ -78,9 +78,20 @@ def register_compliance(ctx: RouteContext) -> None:
         return user or "admin"
 
     def _merged_catalog() -> dict[str, Any]:
-        """base 카탈로그 + admin/NLP 오버레이 병합본."""
+        """통제 카탈로그 병합본 — **정본은 governance**, 없으면 콘텐츠 패키지로 폴백(ADR-0001).
+
+        읽기 순서:
+          1) governance(`gov_control_definitions`) 에 통제가 있으면 그걸 구 카탈로그 모양으로
+             변환해 쓴다. 정본이 하나여야 "어느 쪽이 맞나"가 사라진다.
+          2) 아직 import 되지 않은 환경(신규 설치 등)이면 `controls_catalog.json` 으로 폴백한다.
+             빈 governance 를 사실로 내보내 "통제 0개" 화면을 만들지 않는다.
+        어느 경로든 admin/NLP 오버레이는 그대로 위에 얹는다. 구 DB 에는 쓰지 않는다(ADR-0002).
+        """
         from mori_soc.services.control_catalog import load_catalog, merge_edits
-        return merge_edits(load_catalog(), ctx.catalog_edits or {})
+        from mori_soc.services.governance_catalog_adapter import load_catalog_from_repo
+        base = load_catalog()
+        governed = load_catalog_from_repo(ctx.state_repo, base_catalog=base)
+        return merge_edits(governed or base, ctx.catalog_edits or {})
 
     def _evidence_for(control_id: str) -> list[dict[str, Any]]:
         return [r for r in (ctx.control_evidence or {}).values() if r.get("control_id") == control_id]

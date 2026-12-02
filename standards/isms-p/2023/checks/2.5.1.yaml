@@ -1,0 +1,50 @@
+control: "2.5.1"
+control_title_ko: "사용자 계정 관리"
+content_origin: "mori_summary"
+
+checks:
+  - check_uid: "2.5.1-C01"
+    title_ko: "계정 발급이 승인 절차를 거치는가"
+    title_en: "Are accounts issued only after approval"
+    question_ko: "사용자 계정이 책임자 승인 후에 생성되고, 신청·승인 기록이 남는가?"
+    question_en: "Are user accounts created only after an owner's approval, with request/approval records retained?"
+    intent_ko: "권한 없는 계정이 임의로 생성되는 것을 막고, 발급 근거를 사후에 확인할 수 있게 한다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["계정 신청·승인 기록", "실제 생성된 계정 목록"]
+      reconciliation_ko: "승인 시각과 계정 생성 시각의 선후 대사"
+    automated_sources: [ldap, account_recon]
+
+  - check_uid: "2.5.1-C02"
+    title_ko: "퇴직·직무변경 시 계정이 회수·조정되는가"
+    title_en: "Are accounts revoked or adjusted on leave or role change"
+    question_ko: "퇴직자·부서이동자의 계정이 정해진 기한 내에 삭제 또는 권한 조정되는가?"
+    question_en: "Are leavers'/movers' accounts removed or adjusted within the defined deadline?"
+    intent_ko: "잔존 계정은 심사 단골 지적이자 실제 침해 경로다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["인사 변동 명단", "계정 삭제·변경 이력"]
+      reconciliation_ko: "인사 변동일과 계정 처리일의 간격"
+    automated_sources: [ldap, account_recon]
+
+  - check_uid: "2.5.1-C03"
+    title_ko: "계정 생성·변경·삭제 이력이 보존되는가"
+    title_en: "Are account create/change/delete histories retained"
+    question_ko: "계정 변경 이력이 누가·언제·무엇을 기준으로 남고, 임의 수정이 불가능한가?"
+    question_en: "Are account change histories retained with who/when/what, and protected from tampering?"
+    intent_ko: "이력이 없으면 어떤 판단도 사후 검증이 불가능하다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["계정 변경 이력", "이력 보존 기간 정책"]
+    automated_sources: [ldap, loki]
+
+  - check_uid: "2.5.1-C04"
+    title_ko: "미사용·휴면 계정이 식별·처리되는가"
+    title_en: "Are dormant accounts identified and handled"
+    question_ko: "일정 기간 미사용 계정을 주기적으로 식별하고 잠금·삭제 조치하는가?"
+    question_en: "Are unused accounts periodically identified and locked or removed?"
+    intent_ko: "휴면 계정은 소유자가 없어 탈취돼도 알아채기 어렵다."
+    applicability_rule: { scope: always }
+    evidence_requirements:
+      required_ko: ["최종 접속일자 목록", "휴면 처리 기록"]
+    automated_sources: [ldap, account_recon, loki]

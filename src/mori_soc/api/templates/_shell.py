@@ -13,7 +13,11 @@ from __future__ import annotations
 
 from html import escape
 
-from mori_soc.api._shell_data import ADMIN_TABS, SHELL_I18N, UI_TABS  # noqa: F401 — SHELL_I18N 재노출
+from mori_soc.api._shell_data import (  # noqa: F401 — SHELL_I18N 재노출
+    ADMIN_TABS,
+    SHELL_I18N,
+    UI_TABS,
+)
 from mori_soc.api._ui_kit import icon_svg
 from mori_soc.version import __version__
 

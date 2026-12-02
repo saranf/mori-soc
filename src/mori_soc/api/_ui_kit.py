@@ -119,6 +119,27 @@ STATUS: dict[str, dict[str, tuple[str, str | None, str, str]]] = {
         "not_applicable": ("neutral", None, "해당 없음", "N/A"),
         "not_checked": ("neutral", None, "미점검", "Not checked"),
     },
+    # v0.6 세부점검 판정 · 증적 — 값은 services/check_rollup.ASSESSMENT_ORDER · EVIDENCE_ORDER 그대로(테스트가 정합 강제).
+    # 판정과 증적은 다른 축이다: 증적이 approved 여도 판정은 ineffective 일 수 있다.
+    "check_assessment": {
+        "effective": ("success", None, "유효", "Effective"),
+        "operating": ("success", None, "운영 중", "Operating"),
+        "implemented": ("warning", None, "구현됨", "Implemented"),
+        "remediation_required": ("warning", None, "조치 필요", "Remediation required"),
+        "ineffective": ("danger", None, "미흡", "Ineffective"),
+        "design_deficient": ("danger", None, "설계 미비", "Design deficient"),
+        "exception_approved": ("info", None, "예외 승인", "Exception approved"),
+        "not_assessed": ("neutral", None, "미평가", "Not assessed"),
+    },
+    "check_evidence": {
+        "approved": ("success", None, "승인됨", "Approved"),
+        "reviewed": ("success", None, "검토됨", "Reviewed"),
+        "available": ("info", None, "확보 (검토 전)", "Available"),
+        "partial": ("warning", None, "부분", "Partial"),
+        "stale": ("warning", None, "오래됨", "Stale"),
+        "superseded": ("neutral", None, "대체됨", "Superseded"),
+        "missing": ("neutral", None, "증적 없음", "No evidence"),
+    },
     "host": {
         "online": ("success", None, "온라인", "Online"),
         "offline": ("danger", None, "오프라인", "Offline"),
