@@ -10,6 +10,21 @@ import os
 _TRUTHY = {"1", "true", "yes", "on"}
 
 
+def strict_profile() -> bool:
+    """엄격 운영 프로파일 — ``MORI_PROFILE=production`` (운영 모드 + HTTPS 부팅 게이트)."""
+    return os.getenv("MORI_PROFILE", "").strip().lower() == "production"
+
+
+def production_mode() -> bool:
+    """운영 모드 = MORI_DEMO_MODE 가 명시적으로 거짓, 또는 MORI_PROFILE=production.
+
+    **데모 모드의 단일 정의는 ``not production_mode()``** 다(미설정 = 데모). 데모 계정 생성·로그인 화면
+    '데모 환경' 띠·미리보기 페이지·스키마 fail-fast 가 모두 이 판정을 따른다 — 예전엔 곳마다 달라
+    1234 계정이 살아 있는데 데모 띠가 안 보이는 등 화면과 동작이 어긋났다.
+    """
+    return os.getenv("MORI_DEMO_MODE", "").strip().lower() in ("false", "0", "no", "off") or strict_profile()
+
+
 def env_flag(name: str, default: bool = False) -> bool:
     """환경변수를 bool 로 해석. 미설정 시 default. (1/true/yes/on → True)"""
     value = os.getenv(name)

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from mori_soc.collectors.base import NormalizedEnvelope
 from mori_soc.models import (
@@ -19,6 +21,8 @@ from mori_soc.models import (
     Vulnerability,
 )
 from mori_soc.services.hashing import short_id
+
+_log = logging.getLogger("mori_soc.normalization")
 
 ASSET_BUCKET_BY_SOURCE = {
     "fleet": "pc",
@@ -40,6 +44,25 @@ class EnvelopeEntityMapper:
     def __post_init__(self) -> None:
         for bucket in {"pc", "server", "neutral"}:
             self.bucket_alias_map.setdefault(bucket, {})
+
+    @classmethod
+    def from_repository(cls, repository: Any) -> "EnvelopeEntityMapper":
+        """저장된 host_aliases 로 버킷 맵을 채운 매퍼. 빈 매퍼로 시작하면 Wazuh(neutral) 알림이
+        기존 server/pc 호스트로 연결되지 못하고 'neutral-<이름>' 유령 호스트가 생긴다.
+
+        alias_map(버킷 무관 전역)은 채우지 않는다 — 같은 이름의 PC 와 서버가 합쳐지지 않게.
+        """
+        mapper = cls()
+        try:
+            aliases = repository.host_alias_rows()
+        except Exception:
+            _log.warning("host_aliases 로드 실패 — 빈 매퍼로 시작", exc_info=True)
+            return mapper
+        for host_id, source, alias_value in aliases:
+            bucket = mapper._bucket_for_source(source)
+            if bucket:
+                mapper.bucket_alias_map.setdefault(bucket, {})[alias_value] = host_id
+        return mapper
 
     def register_alias(self, alias: str, host_id: str, *, source: str | None = None, bucket: str | None = None) -> None:
         self.alias_map[alias] = host_id

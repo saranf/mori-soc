@@ -259,7 +259,7 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
           <textarea id=\"vuln_plan_text\" rows=\"4\" placeholder=\"예: 다음 정기 패치 일정에 openssh 9.3p2로 업그레이드\" data-i18n-placeholder=\"dash.ph.vuln_plan_example\"></textarea></div>
         <div class=\"m-cols\">
           <div class=\"field\"><label for=\"vuln_plan_target_date\" data-i18n=\"dash.f.target_date\">목표 완료일</label><input type=\"date\" id=\"vuln_plan_target_date\" /></div>
-          <div class=\"field\"><label for=\"vuln_plan_updated_by\" data-i18n=\"dash.f.author\">작성자</label><input id=\"vuln_plan_updated_by\" placeholder=\"예: security\" data-i18n-placeholder=\"dash.ph.security_example\" /></div>
+          <div class=\"field\"><label for=\"vuln_plan_updated_by\" data-i18n=\"dash.f.author\">작성자</label><input id=\"vuln_plan_updated_by\" readonly /></div>
         </div>
       </div>
       <!-- 조치 예외 영역 -->
@@ -268,7 +268,7 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
           <p class=\"hint\" data-i18n=\"dash.modal.vuln_exception_hint\">이 날짜까지 해당 취약점 점검/알림에서 제외됩니다</p></div>
         <div class=\"field\"><label for=\"vuln_exception_reason\" data-i18n=\"dash.f.exception_reason\">예외 사유</label>
           <textarea id=\"vuln_exception_reason\" rows=\"3\" placeholder=\"예: 종속 라이브러리 호환성 이슈로 차분기 교체 예정\" data-i18n-placeholder=\"dash.ph.vuln_exception_reason_example\"></textarea></div>
-        <div class=\"field\"><label for=\"vuln_exception_updated_by\" data-i18n=\"dash.f.author\">작성자</label><input id=\"vuln_exception_updated_by\" placeholder=\"예: security\" data-i18n-placeholder=\"dash.ph.security_example\" /></div>
+        <div class=\"field\"><label for=\"vuln_exception_updated_by\" data-i18n=\"dash.f.author\">작성자</label><input id=\"vuln_exception_updated_by\" readonly /></div>
       </div>
       <div id=\"vuln_action_modal_status\" aria-live=\"polite\"></div>
     </div>
@@ -311,7 +311,7 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
       <div class=\"field\"><label for=\"risk_accept_reason\" data-i18n=\"dash.risk.f.accept_reason\">수용 사유</label><textarea id=\"risk_accept_reason\" rows=\"2\"></textarea></div>
       <div class=\"m-cols\">
         <div class=\"field\"><label for=\"risk_residual\" data-i18n=\"dash.risk.f.residual\">잔여 위험</label><input id=\"risk_residual\" data-i18n-placeholder=\"dash.risk.f.residual_ph\" placeholder=\"예: 중간 / 낮음\" /></div>
-        <div class=\"field\"><label for=\"risk_assessed_by\" data-i18n=\"dash.risk.f.assessed_by\">평가자</label><input id=\"risk_assessed_by\" /></div>
+        <div class=\"field\"><label for=\"risk_assessed_by\" data-i18n=\"dash.risk.f.assessed_by\">평가자</label><input id=\"risk_assessed_by\" readonly /></div>
       </div>
       <!-- 산정 근거 (관리자 전용 — _currentUserRole === 'admin') -->
       <div id=\"risk_provenance\" class=\"m-section\" hidden></div>

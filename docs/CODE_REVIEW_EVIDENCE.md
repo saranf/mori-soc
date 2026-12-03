@@ -213,6 +213,7 @@ OIDC를 쓰므로 **정적 ingest 토큰 시크릿이 불필요**하다(GitHub �
 ## 4. 증적 진위성 (OIDC provenance)
 
 - 정적 공유 토큰만 쓰면 `repo`는 호출자 자기신고 → 위조 가능. **GitHub OIDC**는 GitHub이 서명한 `repository·sha·run_id`를 MORI가 검증해, 자기신고 값을 이긴다(위조 무력화). 저장 provenance에 `verified: true`.
+- **허용 목록 필수** — `MORI_OIDC_ALLOWED_REPOS`(쉼표 구분 `owner/repo`) 또는 `MORI_OIDC_ALLOWED_OWNER` 중 하나는 설정해야 한다. 둘 다 비어 있으면 OIDC 요청은 401(audience 는 호출자가 고르는 값이라 서명만으로는 '우리 저장소'를 보증하지 못한다).
 - RS256 서명 검증은 **공개키로 공개데이터 검증**이라 새 라이브러리 없이 표준 라이브러리로 구현(무의존성 원칙).
 - **0건 스캔도 증적** — "repo@commit를 언제 스캔했고 findings N건"을 기록해 "통제가 실제 작동했다"를 증명(실패만이 아니라 성공도).
 

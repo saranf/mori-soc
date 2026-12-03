@@ -1911,6 +1911,24 @@
       } catch(e) {
         U.errorInto(ulogListEl, e.message, loadUnifiedLog);
       }
+      _loadAuditChain();
+    }
+    // 감사로그 해시체인 검증 한 줄 — 변조 감지가 실제로 동작함을 목록 위에서 바로 보인다(GET /admin/audit-log/verify)
+    async function _loadAuditChain() {
+      const el = document.getElementById('ulog_chain');
+      if (!el) return;
+      const U = window.MoriUI;
+      try {
+        const res = await fetch('/admin/audit-log/verify');
+        if (!res.ok) { el.innerHTML = ''; return; }
+        const d = await res.json();
+        const src = tt('admin.log.chain_src.' + (d.source === 'db' ? 'db' : 'memory'), d.source === 'db' ? 'DB 전체' : '최근 메모리 창');
+        el.innerHTML = d.ok
+          ? U.alert('success', tt('admin.log.chain_ok', '감사로그 무결성 정상 — {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
+          : U.alert('danger', tt('admin.log.chain_broken', '감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }));
+      } catch (e) {
+        el.innerHTML = '';
+      }
     }
     document.getElementById('ulog_reload')?.addEventListener('click', loadUnifiedLog);
     // [검색] 단추는 없앴다 (review 2-13 — 분류 · 날짜는 바꾸면 바로 다시 조회). 검색어도 잠깐 멈추면 다시 조회, Enter 는 바로

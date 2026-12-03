@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qs as _parse_qs
 
+from mori_soc._env import production_mode, strict_profile
 from mori_soc.api.auth import (
     DEFAULT_ROLE_PERMISSIONS,
     build_session_auth_middleware,
@@ -137,19 +139,9 @@ def create_state_repository_from_env() -> StateRepository:
 # :func:`_i18n_script`.
 
 
-def _strict_profile() -> bool:
-    """엄격 운영 프로파일 — ``MORI_PROFILE=production`` 한 줄로 켠다.
-
-    켜지면 (1) 운영 모드로 간주(데모 관대함 해제) (2) HTTPS 미구성도 부팅 게이트에 포함.
-    기존 ``MORI_DEMO_MODE=false`` 만 쓰던 배포는 영향 없음(HTTPS 하드거부는 이 프로파일 전용).
-    """
-    return os.getenv("MORI_PROFILE", "").strip().lower() == "production"
-
-
-def _production_mode() -> bool:
-    """운영 모드 = MORI_DEMO_MODE 가 명시적으로 거짓, 또는 MORI_PROFILE=production."""
-    return (os.getenv("MORI_DEMO_MODE", "").strip().lower() in ("false", "0", "no", "off")
-            or _strict_profile())
+# 운영/데모 판정은 mori_soc._env 단일 출처 — 기존 이름은 호출부·테스트 호환용 별칭.
+_strict_profile = strict_profile
+_production_mode = production_mode
 
 
 def _https_ok() -> bool:
@@ -522,7 +514,7 @@ def create_app(
 
     # Predefined local accounts: username -> {password, role}
     local_users: dict[str, dict[str, str]] = default_local_users(
-        _auth_config.admin_user, _auth_config.admin_password
+        _auth_config.admin_user, _auth_config.admin_password, include_demo=not _production_mode()
     )
 
     # Sessions: token -> {username, role, created_at}
@@ -534,11 +526,8 @@ def create_app(
     signup_requests: list[dict[str, Any]] = []
     # User action audit log: [{seq, ts, username, action, detail, prev_hash, hash}]
     action_audit_log: list[dict[str, Any]] = []
-    # 재시작 후에도 체인이 이어지도록 DB 의 마지막 감사 항목(seq·hash)을 head 로 시딩(#20).
-    try:
-        _audit_head = state_repo.latest_audit_event()
-    except Exception:  # pragma: no cover - 감사 head 조회 실패는 부팅을 막지 않음
-        _audit_head = None
+
+    _audit_lock = threading.Lock()
 
     def _log_action(username: str, action: str, detail: str = "") -> None:
         """사용자 행동을 감사로그에 기록 (인메모리 최근 2000건 + DB 영속, #20).
@@ -546,29 +535,35 @@ def create_app(
         변조 감지: 각 항목은 이전 항목 해시에 연결된 hash chain 을 갖는다. 재시작 후에도
         DB 에서 이어지며, /admin/audit-log/verify 로 검증한다. DB 는 append-only.
         """
-        nonlocal _audit_head
-        if action_audit_log:
-            prev, seq = action_audit_log[-1]["hash"], action_audit_log[-1]["seq"] + 1
-        elif _audit_head:
-            prev, seq = _audit_head["hash"], int(_audit_head["seq"]) + 1
-        else:
-            prev, seq = "GENESIS", 1
-        entry = {
-            "seq": seq,
-            "ts": _isoformat(datetime.now(tz=timezone.utc)),
-            "username": username,
-            "action": action,
-            "detail": detail,
-            "prev_hash": prev,
-        }
-        entry["hash"] = _audit_entry_hash(prev, entry)
-        action_audit_log.append(entry)
-        if len(action_audit_log) > 2000:
-            del action_audit_log[:-2000]
-        try:
-            state_repo.append_audit_event(entry)   # write-through 영속(실패해도 인메모리엔 남김)
-        except Exception:  # pragma: no cover
-            logger.warning("[audit] persist failed for seq=%s (kept in memory)", seq)
+        def _build(head: dict[str, Any] | None) -> dict[str, Any]:
+            # head = 영속 저장소의 최신 항목(다른 프로세스가 쓴 것 포함). 없으면 인메모리 → GENESIS.
+            if head:
+                prev, seq = head["hash"], int(head["seq"]) + 1
+            elif action_audit_log:
+                prev, seq = action_audit_log[-1]["hash"], action_audit_log[-1]["seq"] + 1
+            else:
+                prev, seq = "GENESIS", 1
+            entry = {
+                "seq": seq,
+                "ts": _isoformat(datetime.now(tz=timezone.utc)),
+                "username": username,
+                "action": action,
+                "detail": detail,
+                "prev_hash": prev,
+            }
+            entry["hash"] = _audit_entry_hash(prev, entry)
+            return entry
+
+        # head 읽기~append 직렬화 — 스레드는 _audit_lock, 프로세스 간은 저장소(advisory lock)가 맡는다.
+        with _audit_lock:
+            try:
+                entry = state_repo.chained_append("audit", _build)
+            except Exception:  # pragma: no cover - 영속 실패해도 인메모리엔 남김
+                entry = _build(None)
+                logger.warning("[audit] persist failed for seq=%s (kept in memory)", entry["seq"])
+            action_audit_log.append(entry)
+            if len(action_audit_log) > 2000:
+                del action_audit_log[:-2000]
 
     # Role permissions: role -> list of allowed tab ids (defaults from auth.py)
     _DEFAULT_ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS

@@ -48,6 +48,24 @@ class BaseRepository(ABC):
     def snapshot(self) -> RepositorySnapshot:
         raise NotImplementedError
 
+    def host_alias_rows(self) -> "list[tuple[str, str, str]]":
+        """(host_id, source, alias_value) 목록 — 매퍼 시딩용. 기본은 snapshot() 폴백."""
+        return [(a.host_id, a.source, a.alias_value) for a in self.snapshot().host_aliases]
+
+    def resolve_missing_alerts(self, source: str, open_event_ids: "set[str]") -> int:
+        """source 의 미해결 알림 중 원천에서 더 이상 열려 있지 않은 것을 resolved 로 닫는다. 기본 no-op."""
+        return 0
+
+    def resolve_missing_vulnerabilities(self, source: str, scopes: "dict[tuple[tuple[str, str | None], ...], set[str]]") -> int:
+        """스캔 범위(raw_payload 키=값 쌍 — 예: Trivy (artifact_name, hostname), Fleet (host_id,))에서
+        이번에 안 보인 미해결 취약점을 resolved 로 닫는다. 기본 no-op."""
+        return 0
+
+    def transaction(self) -> Any:
+        """수집 사이클 묶음 저장 컨텍스트. 기본은 no-op(인메모리). Postgres 가 단일 트랜잭션으로 오버라이드."""
+        from contextlib import nullcontext
+        return nullcontext()
+
     def source_syncs(self) -> "list[Any]":
         """폴 사이클용 경량 접근자(M3) — source_syncs 만 필요할 때 전체 snapshot() 을 피한다.
 

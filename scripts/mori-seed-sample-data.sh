@@ -68,6 +68,10 @@ fi
 if [ -f "$PROJECT_ROOT/schema/011_catalog_edits.sql" ]; then
   run_sql_file "$PROJECT_ROOT/schema/011_catalog_edits.sql" >/dev/null 2>&1 || true
 fi
+# 012+ 는 mori-api 부팅 시 자동 적용된다. LDAP 수집 상태 행(아래 11)에 필요한 029 만 여기서도 보장.
+if [ -f "$PROJECT_ROOT/schema/029_ldap_source_sync.sql" ]; then
+  run_sql_file "$PROJECT_ROOT/schema/029_ldap_source_sync.sql" >/dev/null 2>&1 || true
+fi
 
 # Fix legacy CHECK constraints (older DBs missing 'trivy' in source whitelists)
 run_sql_lenient "
@@ -125,6 +129,13 @@ INSERT INTO alerts (alert_id, source, host_id, severity, message, rule_name, obs
   ('al-08','wazuh','h-vpn-01','medium','Failed VPN auth attempts','vpn_auth_fail',now()-interval '4 hours')
 ON CONFLICT (alert_id) DO NOTHING;
 "
+# 소스 해소 마감 시연 — 워커 공백 동안 Zabbix 에서 해결돼 다음 수집 때 resolved_at 으로 닫힌 알림.
+# 분류 탭에서 '소스 해소' 배지로 보인다(원천 이벤트 id 가 있어야 자동 마감 대상).
+run_sql "
+INSERT INTO alerts (alert_id, source, host_id, severity, message, rule_name, observed_at, source_event_id, resolved_at) VALUES
+  ('al-09','zabbix','h-web-02','high','Service nginx down','service_down',now()-interval '6 hours','30951',now()-interval '2 hours')
+ON CONFLICT (alert_id) DO NOTHING;
+"
 
 # ── 4) Vulnerabilities ───────────────────────────────────────────────────────
 echo "   🛡️ Vulnerabilities..."
@@ -138,6 +149,17 @@ INSERT INTO vulnerabilities (vuln_id, host_id, source, cve, severity, package_na
   ('v-06','h-web-02','trivy','CVE-2023-44487','medium','nginx','1.24.0','1.25.3',now()-interval '14 days'),
   ('v-07','h-pc-03','fleet','CVE-2024-30088','critical','windows-kernel','10.0.19041','10.0.19045',now()-interval '4 days'),
   ('v-08','h-vpn-01','trivy','CVE-2024-3661','medium','openvpn','2.6.6','2.6.9',now()-interval '8 days')
+ON CONFLICT (vuln_id) DO NOTHING;
+"
+# 재스캔 마감 시연 — 다음 스캔에서 사라져(패치됨) resolved_at 으로 닫힌 취약점. 미해결 집계에서 빠지고,
+# 보고서의 '해결' 수에 잡힌다. raw_payload 는 실제 수집기가 남기는 범위 키(Trivy: artifact_name·hostname,
+# Fleet: host_id)와 같다 — 같은 호스트를 실제로 재스캔해도 같은 규칙으로 닫힌다.
+run_sql "
+INSERT INTO vulnerabilities (vuln_id, host_id, source, cve, severity, package_name, installed_version, fixed_version, detected_at, resolved_at, raw_payload) VALUES
+  ('v-09','h-web-01','trivy','CVE-2024-45491','high','libexpat','2.5.0','2.6.3',now()-interval '20 days',now()-interval '1 day',
+    '{\"artifact_name\":\"web-server-01\",\"hostname\":\"web-server-01\",\"PkgName\":\"libexpat\",\"VulnerabilityID\":\"CVE-2024-45491\"}'::jsonb),
+  ('v-10','h-pc-02','fleet','CVE-2024-23222','high','WebKit','617.1.1','617.2.4',now()-interval '12 days',now()-interval '2 days',
+    '{\"host_id\":\"fleet-mac-02\",\"hostname\":\"dev-macbook-02\"}'::jsonb)
 ON CONFLICT (vuln_id) DO NOTHING;
 "
 
@@ -282,8 +304,19 @@ ON CONFLICT (source) DO UPDATE SET
   message=EXCLUDED.message, records_collected=EXCLUDED.records_collected,
   envelopes_normalized=EXCLUDED.envelopes_normalized, entities_saved=EXCLUDED.entities_saved;
 "
+# LDAP 계정 동기화 — 이제 Postgres 에 저장되고 수집 상태에도 뜬다(029 미적용 DB 면 조용히 건너뜀).
+run_sql_lenient "
+INSERT INTO source_syncs
+  (source, status, last_sync_at, last_success_at, last_error_at, message,
+   records_collected, envelopes_normalized, entities_saved) VALUES
+  ('ldap','success', now()-interval '3 minutes', now()-interval '3 minutes', NULL, NULL, 7, 7, 22)
+ON CONFLICT (source) DO UPDATE SET
+  status=EXCLUDED.status, last_sync_at=EXCLUDED.last_sync_at, last_success_at=EXCLUDED.last_success_at,
+  records_collected=EXCLUDED.records_collected, envelopes_normalized=EXCLUDED.envelopes_normalized,
+  entities_saved=EXCLUDED.entities_saved;
+" >/dev/null 2>&1 || true
 
 echo ""
 echo "   ✅ Sample data seeded successfully!"
-echo "   📊 10 hosts, 8 alerts, 8 vulnerabilities, 9 observations, 8 fleet queries, 12 control checks, 7 accounts"
+echo "   📊 10 hosts, 9 alerts (1 source-resolved), 10 vulnerabilities (2 closed by rescan), 9 observations, 8 fleet queries, 12 control checks, 7 accounts, 5 source syncs (+ldap)"
 

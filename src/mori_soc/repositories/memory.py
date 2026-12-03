@@ -80,6 +80,32 @@ class InMemoryRepository(BaseRepository):
             return
         raise TypeError(f"Unsupported entity type: {type(entity)!r}")
 
+    def resolve_missing_alerts(self, source: str, open_event_ids: set) -> int:
+        from datetime import datetime, timezone
+        now = datetime.now(tz=timezone.utc)
+        closed = 0
+        for aid, a in list(self._alerts.items()):
+            if (a.source == source and a.resolved_at is None and a.source_event_id is not None
+                    and a.source_event_id not in open_event_ids):
+                self._alerts[aid] = replace(a, resolved_at=now)
+                closed += 1
+        return closed
+
+    def resolve_missing_vulnerabilities(self, source: str, scopes: dict) -> int:
+        from datetime import datetime, timezone
+        now = datetime.now(tz=timezone.utc)
+        closed = 0
+        for scope, seen in scopes.items():
+            if not scope:
+                continue
+            for vid, v in list(self._vulnerabilities.items()):
+                rp = v.raw_payload or {}
+                if (v.source == source and v.resolved_at is None and vid not in seen
+                        and all(rp.get(k) == val for k, val in scope)):
+                    self._vulnerabilities[vid] = replace(v, resolved_at=now)
+                    closed += 1
+        return closed
+
     def snapshot(self) -> RepositorySnapshot:
         return RepositorySnapshot(
             hosts=list(self._hosts.values()),

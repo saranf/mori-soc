@@ -311,7 +311,7 @@ def build_risk_register_report(
     level_counts: Counter = Counter()
     assessed = 0
     for v in store.vulnerabilities:
-        if getattr(v, "source", "") != "trivy":
+        if getattr(v, "source", "") != "trivy" or v.resolved_at is not None:  # 닫힌 취약점은 위험 대장 밖
             continue
         hostname = hostnames.get(v.host_id, v.host_id)
         stored = _register.get(v.vuln_id)

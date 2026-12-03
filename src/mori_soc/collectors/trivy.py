@@ -23,6 +23,8 @@ class TrivyCollector(BaseCollector):
         self._reports = tuple(report for report in reports)
         self._host_aliases = tuple(alias for alias in host_aliases if alias)
         self._hostname = hostname.strip() if hostname and hostname.strip() else None
+        # 스캔 범위(raw_payload 키=값 쌍) → 이번 스캔에서 본 vuln_id. 스캔에 없는 기존 행을 '해결'로 닫는 근거.
+        self.scanned_scopes: dict[tuple[tuple[str, str | None], ...], set[str]] = {}
 
     @property
     def source_name(self) -> str:
@@ -70,11 +72,13 @@ class TrivyCollector(BaseCollector):
                         source=self.source_name,
                         record_type="vulnerability",
                         observed_at=observed_at,
-                        external_id=self._external_id(payload, result_index, vuln_index),
+                        external_id=self._external_id(payload),
                         host_aliases=list(report_aliases),
                         payload=payload,
                     )
                 )
+        self.scanned_scopes.setdefault((("artifact_name", artifact_name), ("hostname", self._hostname)), set()).update(
+            self._make_id(r) for r in records)
         return records
 
     def normalize(self, record: CollectorRecord) -> Iterable[NormalizedEnvelope]:
@@ -144,22 +148,20 @@ class TrivyCollector(BaseCollector):
         normalized = value.strip().lower()
         return normalized if normalized in {"critical", "high", "medium", "low", "info"} else "info"
 
-    def _external_id(self, payload: dict[str, Any], result_index: int, vuln_index: int) -> str:
+    def _external_id(self, payload: dict[str, Any]) -> str:
+        # 스캔 시각·리포트 내 위치는 넣지 않는다 — 같은 취약점은 매 스캔 같은 id(중복 행 방지).
         parts = (
+            self._string_value(payload.get("hostname")),
             self._string_value(payload.get("artifact_name")),
             self._string_value(payload.get("target")),
             self._string_value(payload.get("PkgName")),
             self._string_value(payload.get("InstalledVersion")),
             self._string_value(payload.get("VulnerabilityID")),
-            str(result_index),
-            str(vuln_index),
         )
-        return "|".join(part for part in parts if part)
+        return "|".join(part or "" for part in parts)
 
     def _make_id(self, record: CollectorRecord) -> str:
-        digest = hashlib.sha1(
-            f"trivy|{record.external_id}|{record.observed_at.isoformat()}|{record.payload}".encode("utf-8")
-        ).hexdigest()
+        digest = hashlib.sha1(f"trivy|{record.external_id}".encode("utf-8")).hexdigest()
         return f"trivy-vuln-{digest[:16]}"
 
     def _string_value(self, value: object) -> str | None:

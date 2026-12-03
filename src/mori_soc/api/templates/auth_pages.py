@@ -14,8 +14,12 @@ from mori_soc.api.templates._login_art import LOGIN_ART_SVG
 
 
 def _is_demo_mode() -> bool:
-    """데모 모드면 로그인 화면에 '데모 환경' 띠를 보인다 (계정 · 비밀번호는 보이지 않음)."""
-    return os.getenv("MORI_DEMO_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+    """데모 모드면 로그인 화면에 '데모 환경' 띠를 보인다 (계정 · 비밀번호는 보이지 않음).
+
+    데모 계정이 실제로 만들어지는 조건과 같다(_env.production_mode 의 반대).
+    """
+    from mori_soc._env import production_mode
+    return not production_mode()
 
 
 _AUTH_CSS = ("tokens.css", "components.css", "auth.css")

@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from typing import Any
 
 from mori_soc.services.hashing import CANONICALIZATION, HASH_ALGORITHM, short_id
 from mori_soc.services.hashing import content_hash as _hash_content
+from mori_soc.services.text_utils import parse_iso
 
 # 저장 네임스페이스(kind).
 KIND_FRAMEWORK = "framework"
@@ -784,17 +786,36 @@ def plan_cycle_migration(
     }
 
 
-def cycle_control_as_of(cc: dict[str, Any], as_of_ts: str) -> dict[str, Any]:
-    """history 를 재생해 특정 시점(as_of_ts)의 통제 상태를 재현한다(감사 시점 조회)."""
-    state = {"evidence_status": "missing", "assessment_status": "not_assessed",
-             "applicability": "pending_assessment", "assignee": ""}
-    for h in cc.get("history") or []:
-        if str(h.get("ts") or "") > as_of_ts:
+def _as_of_cutoff(as_of_ts: str) -> datetime | None:
+    """as_of → 비교용 UTC datetime. 날짜만 오면 그날 끝(UTC)까지 포함한다."""
+    s = str(as_of_ts or "").strip()
+    if len(s) == 10:  # YYYY-MM-DD
+        s += "T23:59:59.999999+00:00"
+    return parse_iso(s, assume_utc=True)
+
+
+def replay_history(history: list[dict[str, Any]] | None, as_of_ts: str, state: dict[str, Any]) -> dict[str, Any]:
+    """history 를 순서대로 재생하되 as_of 이후는 보지 않는다(통제·점검 as-of 공용 규칙).
+
+    문자열 비교 금지 — '2026-06-30T10:..' > '2026-06-30' 이라 당일 변경이 빠지고, 오프셋도 어긋난다.
+    """
+    cutoff = _as_of_cutoff(as_of_ts)
+    for h in history or []:
+        ts = parse_iso(h.get("ts"), assume_utc=True)
+        after = (ts > cutoff) if (ts and cutoff) else str(h.get("ts") or "") > as_of_ts
+        if after:
             break
         for k, v in (h.get("changed") or {}).items():
             state[k] = v
     state["as_of"] = as_of_ts
     return state
+
+
+def cycle_control_as_of(cc: dict[str, Any], as_of_ts: str) -> dict[str, Any]:
+    """history 를 재생해 특정 시점(as_of_ts)의 통제 상태를 재현한다(감사 시점 조회)."""
+    return replay_history(cc.get("history"), as_of_ts, {
+        "evidence_status": "missing", "assessment_status": "not_assessed",
+        "applicability": "pending_assessment", "assignee": ""})
 
 
 __all__ = [

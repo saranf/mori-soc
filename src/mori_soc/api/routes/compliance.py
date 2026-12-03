@@ -965,6 +965,7 @@ def register_compliance(ctx: RouteContext) -> None:
         s = str(s or "").strip()
         for ch in '/\\:*?"<>|\n\r\t':
             s = s.replace(ch, "_")
+        s = s.replace("..", "_").lstrip(".")  # ZIP 경로 탈출(zip-slip)·숨김 이름 방지
         return (s[:n] or "_").strip()
 
     @app.get("/controls/evidence-bundle.zip", tags=["Compliance"])

@@ -136,6 +136,8 @@ def host_risk_summary_view(
 
     vuln_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for vuln in store.vulnerabilities:
+        if vuln.resolved_at is not None:
+            continue
         vuln_counts[vuln.host_id]["total"] += 1
         vuln_counts[vuln.host_id][vuln.severity] += 1
 

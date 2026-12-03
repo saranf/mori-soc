@@ -102,6 +102,18 @@ class StateRepository(ABC):
         """Upsert one evidence event (idempotent on ``event_id``)."""
         raise NotImplementedError
 
+    # ── hash chain 공용: head 읽기 → build → append 를 원자적으로 ─────────────────
+    def chained_append(self, chain: str, build: Any) -> dict[str, Any]:
+        """chain('audit'|'governance')의 head 를 읽어 ``build(head)`` 로 만든 항목을 append 하고 반환.
+
+        기본(단일 프로세스 인메모리)은 잠금 없이 순서대로. Postgres 는 advisory lock 으로 프로세스 간 직렬화.
+        """
+        latest = self.latest_audit_event if chain == "audit" else self.latest_governance_event
+        append = self.append_audit_event if chain == "audit" else self.append_governance_event
+        entry = build(latest())
+        append(entry)
+        return entry
+
     # ── action audit log: append-only, hash-chained (#20). 기본 no-op(인메모리 repo) ──
     def append_audit_event(self, entry: dict[str, Any]) -> None:
         """감사 항목 1건 append(무결성상 update/delete 없음). 기본 no-op."""
@@ -147,7 +159,7 @@ class StateRepository(ABC):
         return None
 
     def load_governance_events(self, kind: str | None = None, entity_id: str | None = None,
-                               limit: int = 2000) -> list[dict[str, Any]]:
+                               limit: int | None = 2000) -> list[dict[str, Any]]:
         """이벤트를 seq 오름차순으로(체인 검증·revision 계산용). 기본 빈 목록."""
         return []
 
@@ -271,6 +283,16 @@ class StateRepository(ABC):
     def delete_session(self, token: str) -> None:
         """세션 1건 삭제(로그아웃/만료). 기본은 인메모리."""
         getattr(self, "_mem_sessions", {}).pop(token, None)
+
+    def load_session(self, token: str) -> "dict[str, Any] | None":
+        """세션 1건(없으면 None) — 다중 인스턴스에서 로그아웃·폐기를 즉시 반영하는 판정 기준."""
+        return getattr(self, "_mem_sessions", {}).get(token)
+
+    def delete_user_sessions(self, username: str) -> None:
+        """사용자의 모든 세션 삭제(역할 변경·계정 삭제·비번 재설정 시 기존 권한 회수)."""
+        mem = getattr(self, "_mem_sessions", {})
+        for t in [t for t, r in mem.items() if r.get("username") == username]:
+            mem.pop(t, None)
 
     def delete_expired_sessions(self, now_iso: str) -> int:
         """만료 세션 정리(삭제 건수 반환). 기본은 no-op(0)."""

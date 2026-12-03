@@ -22,6 +22,7 @@ from mori_soc.api.routes.context import RouteContext
 from mori_soc.services import checks as checks_service
 from mori_soc.services.check_evidence import link_summary
 from mori_soc.services.check_rollup import rollup_control
+from mori_soc.services.control_governance import _slug
 
 logger = logging.getLogger("mori_soc.api.checks")
 
@@ -54,8 +55,10 @@ def register_checks(ctx: RouteContext) -> None:
                                       detail="admin 또는 security 권한이 필요합니다.")
         repo = ctx.state_repo
 
+        # control_definition_id 의 통제 부분은 _slug 로 소문자화돼 저장된다(ISO 'A.5.1' → 'a.5.1').
+        suffixes = (f":{control_id}", f":{_slug(control_id)}")
         definitions = [d for d in _governance(repo, "check_definition")
-                       if str(d.get("control_definition_id", "")).endswith(f":{control_id}")]
+                       if str(d.get("control_definition_id", "")).endswith(suffixes)]
         definitions.sort(key=lambda d: (int(d.get("sequence") or 0), str(d.get("display_code"))))
 
         assessments = {str(a.get("check_definition_id")): a

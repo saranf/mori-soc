@@ -73,7 +73,8 @@ def register_pages(ctx: RouteContext) -> None:
     @app.get("/design/components", include_in_schema=False, response_class=HTMLResponse)
     def design_components(request: Request) -> Any:
         """공용 UI 부품 미리보기 (데모 모드 전용 — 운영에서는 404)."""
-        if os.getenv("MORI_DEMO_MODE", "").strip().lower() not in ("1", "true", "yes", "on"):
+        from mori_soc._env import production_mode
+        if production_mode():
             raise HTTPException(status_code=404, detail="Not Found")
         from mori_soc.api.templates.design_preview import render_design_preview_html
 

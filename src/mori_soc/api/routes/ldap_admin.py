@@ -125,6 +125,7 @@ def register_ldap_admin(ctx: RouteContext) -> None:
             raise HTTPException(status_code=502, detail=f"비밀번호 재설정 실패: {err}")
         if ctx.log_action:
             ctx.log_action(actor or "unknown", "LDAP_USER_RESET_PW", uid)
+        ctx.revoke_user_sessions(uid)
         return {"uid": uid, "ok": True}
 
     @app.post("/admin/ldap/users/{uid}/role", tags=["Admin"])
@@ -142,6 +143,7 @@ def register_ldap_admin(ctx: RouteContext) -> None:
             ctx.persist_setting(_LDAP_ROLE_PREFIX + uid, actor)
         if ctx.log_action:
             ctx.log_action(actor or "unknown", "LDAP_USER_SET_ROLE", f"{uid} → {role}")
+        ctx.revoke_user_sessions(uid)
         return {"uid": uid, "role": role, "ok": True}
 
     @app.delete("/admin/ldap/users/{uid}", tags=["Admin"])
@@ -159,6 +161,7 @@ def register_ldap_admin(ctx: RouteContext) -> None:
             ctx.persist_setting(_LDAP_ROLE_PREFIX + uid, actor)
         if ctx.log_action:
             ctx.log_action(actor or "unknown", "LDAP_USER_DELETE", uid)
+        ctx.revoke_user_sessions(uid)
         return {"uid": uid, "ok": True}
 
 

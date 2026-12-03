@@ -15,6 +15,8 @@ from mori_soc.api.routes.context import LOG_VIEW, RouteContext
 
 # action_audit_log 액션 중 인증(로그인) 계열 — 통합 로그에서 별도 분류로 표시.
 _LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGOUT"}
+# POST /admin/action-audit-log 로 프런트가 남길 수 있는 UI 이벤트(console.js·dashboard.js logUserAction).
+_CLIENT_AUDIT_ACTIONS = frozenset({"TAB_SWITCH", "QUERY", "INTERPRET"})
 
 # 통합 로그가 노출하는 분류(프런트 select 와 동일 토큰).
 _LOG_CATEGORIES = [
@@ -47,8 +49,11 @@ def register_audit(ctx: RouteContext) -> None:
         """프런트엔드에서 탭 전환·쿼리 실행 등을 기록할 때 호출."""
         # request 를 Request 로 받아야 FastAPI 가 넣어 준다 — Any 이면 늘 None 이라 행위자가 모두 'anonymous' 로 남았다
         uname = ctx.session_username(request) or "anonymous"
-        action = str(payload.get("action", "UNKNOWN"))
-        detail = str(payload.get("detail", ""))
+        action = str(payload.get("action", ""))
+        # 클라이언트가 쓸 수 있는 건 UI 이벤트뿐 — 서버 행위(LDAP_USER_ADD 등) 위장 기록을 막는다.
+        if action not in _CLIENT_AUDIT_ACTIONS:
+            raise HTTPException(status_code=400, detail=f"action must be one of {sorted(_CLIENT_AUDIT_ACTIONS)}")
+        detail = str(payload.get("detail", ""))[:500]
         _log_action(uname, action, detail)
         return {"ok": True}
 

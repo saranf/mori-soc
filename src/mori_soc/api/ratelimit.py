@@ -53,9 +53,10 @@ def _limit_for(path: str) -> tuple[str, int] | None:
 
 
 def _client_ip(request: Any) -> str:
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
+    # X-Forwarded-For 는 클라이언트가 위조 가능 → 잠금/제한 우회. 프록시 뒤에선 uvicorn
+    # --forwarded-allow-ips(FORWARDED_ALLOW_IPS) 가 신뢰 프록시의 XFF 를 client.host 로 반영한다.
+    if request is None:
+        return "?"
     client = getattr(request, "client", None)
     return getattr(client, "host", "?") or "?"
 

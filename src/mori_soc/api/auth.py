@@ -11,7 +11,9 @@ sitting alongside as a leaf used by ``server.py`` (no circular imports).
 """
 from __future__ import annotations
 
+import hmac
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote as _url_quote
@@ -185,15 +187,29 @@ def read_auth_config() -> AuthConfig:
     )
 
 
-def default_local_users(admin_user: str, admin_password: str) -> dict[str, dict[str, str]]:
-    """Predefined local accounts: username -> {password, role}."""
+def default_local_users(admin_user: str, admin_password: str, *, include_demo: bool = True) -> dict[str, dict[str, str]]:
+    """Predefined local accounts: username -> {password, role}.
+
+    역할별 데모 계정(비밀번호 1234)은 데모 모드에서만 — 운영 모드에선 admin 만 남긴다.
+    """
+    users = {admin_user: {"password": admin_password, "role": "admin"}}
+    if not include_demo:
+        return users
     return {
-        admin_user: {"password": admin_password, "role": "admin"},
+        **users,
         "security": {"password": "1234", "role": "security"},
         "monitor": {"password": "1234", "role": "monitor"},
         "auditor": {"password": "1234", "role": "auditor"},
         "helpdesk": {"password": "1234", "role": "helpdesk"},
     }
+
+
+# LDAP 필터·DN 에 그대로 들어가는 uid 는 안전 문자만 허용 — `*`·`(`·`,`·`=` 로 필터/DN 인젝션 차단.
+_LDAP_UID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
+
+
+def ldap_uid_ok(uid: str) -> bool:
+    return bool(_LDAP_UID_RE.fullmatch(uid or ""))
 
 
 def ldap_verify(
@@ -206,7 +222,7 @@ def ldap_verify(
     user_attr: str,
 ) -> bool:
     """Synchronous LDAP credential verification. Returns True if authenticated."""
-    if not LDAP3_AVAILABLE or _LdapServer is None:
+    if not LDAP3_AVAILABLE or _LdapServer is None or not ldap_uid_ok(username):
         return False
     try:
         server = _LdapServer(ldap_url, get_info=_LDAP_ALL, connect_timeout=5)
@@ -250,7 +266,8 @@ def verify_credentials(
         except Exception:
             pass
     user = local_users.get(username)
-    return user is not None and user["password"] == password
+    return user is not None and bool(user["password"]) and hmac.compare_digest(
+        str(user["password"]).encode(), str(password).encode())
 
 
 def ldap_add_user(
@@ -269,6 +286,8 @@ def ldap_add_user(
     """
     if not config.ldap_enabled or not LDAP3_AVAILABLE or _LdapServer is None:
         return False, "LDAP is not enabled"
+    if not ldap_uid_ok(uid):
+        return False, "invalid uid"
     if not (config.ldap_bind_dn and config.ldap_base_dn):
         return False, "LDAP bind DN / base DN required for account creation"
     try:
@@ -335,6 +354,8 @@ def ldap_list_users(config: AuthConfig, limit: int = 500) -> tuple[list[dict[str
 
 def ldap_delete_user(config: AuthConfig, uid: str) -> tuple[bool, str]:
     """Delete ``uid=<uid>,<base_dn>``. Returns (ok, error)."""
+    if not ldap_uid_ok(uid):
+        return False, "invalid uid"
     conn, err = _ldap_admin_conn(config)
     if conn is None:
         return False, err
@@ -350,6 +371,8 @@ def ldap_delete_user(config: AuthConfig, uid: str) -> tuple[bool, str]:
 
 def ldap_set_password(config: AuthConfig, uid: str, password: str) -> tuple[bool, str]:
     """Reset ``userPassword`` for ``uid``. Returns (ok, error)."""
+    if not ldap_uid_ok(uid):
+        return False, "invalid uid"
     conn, err = _ldap_admin_conn(config)
     if conn is None:
         return False, err

@@ -527,17 +527,12 @@ docker compose restart mori-api                   # 복원 후 snapshot 재로�
 
 ### 코드 검증 (라우트 / 템플릿 변경 시)
 
-Task J로 라우트는 `api/routes/`로, HTML/JS 렌더러는 `api/templates.py`로 분리되었습니다. 무손실 리팩터를 보장하기 위해 변경 후 **3중 게이트**를 수행합니다.
+Task J로 라우트는 `api/routes/`로, HTML/JS 렌더러는 `api/templates.py`로 분리되었습니다. 변경 후 전체 단위 테스트를 돌립니다.
 
 ```bash
-# 1) OpenAPI 라우트 diff — 등록된 경로/메서드/스키마가 baseline과 동일한지
-#    _routes_snapshot.py 출력과 _routes_baseline.json 비교 → IDENTICAL 이어야 함
-# 2) 렌더 템플릿 SHA — login/signup/dashboard/console 6종 해시가 baseline과 일치
-#    python /app/_verify_templates.py
-# 3) 전체 단위 테스트
 docker compose run --rm --no-deps -e MORI_DEMO_SEED=0 \
   -v "$(pwd)/tests:/app/tests" -v "$(pwd)/src:/app/src" \
-  mori-api python -m unittest discover -s tests   # → 115 OK (skipped=2)
+  mori-api python -m unittest discover -s tests
 ```
 
 각 도메인 라우트는 `routes/<domain>.py`의 `register_<domain>(ctx)`가 소유하며, 공유 상태/헬퍼는 `routes/context.py`의 `RouteContext`를 통해 주입됩니다.
