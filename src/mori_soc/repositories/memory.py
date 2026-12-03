@@ -106,6 +106,22 @@ class InMemoryRepository(BaseRepository):
                     closed += 1
         return closed
 
+    def resolve_missing_directory(self, seen: dict) -> int:
+        changed = 0
+        for mid, m in list(self._group_memberships.items()):
+            if m.source == "ldap" and mid not in seen["memberships"]:
+                del self._group_memberships[mid]
+                changed += 1
+        for bid, b in list(self._privilege_bindings.items()):
+            if b.granted_by == "ldap_sync" and bid not in seen["bindings"]:
+                del self._privilege_bindings[bid]
+                changed += 1
+        for aid, a in list(self._directory_accounts.items()):
+            if aid.startswith("ldap-acct-") and a.status != "disabled" and aid not in seen["accounts"]:
+                self._directory_accounts[aid] = replace(a, status="disabled")
+                changed += 1
+        return changed
+
     def snapshot(self) -> RepositorySnapshot:
         return RepositorySnapshot(
             hosts=list(self._hosts.values()),

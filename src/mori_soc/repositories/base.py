@@ -61,6 +61,11 @@ class BaseRepository(ABC):
         이번에 안 보인 미해결 취약점을 resolved 로 닫는다. 기본 no-op."""
         return 0
 
+    def resolve_missing_directory(self, seen: "dict[str, set[str]]") -> int:
+        """완전한 LDAP 동기화(seen: accounts/memberships/bindings id)에서 안 보인 LDAP 그룹 멤버십·
+        권한 바인딩을 삭제하고 계정을 disabled 로 둔다. 기본 no-op."""
+        return 0
+
     def transaction(self) -> Any:
         """수집 사이클 묶음 저장 컨텍스트. 기본은 no-op(인메모리). Postgres 가 단일 트랜잭션으로 오버라이드."""
         from contextlib import nullcontext

@@ -24,6 +24,14 @@ from mori_soc.services.csv_export import (
     csv_text_response,
     safe_writer,
 )
+from mori_soc.services.evidence_approval import (
+    canonical_evidence_json,
+    evidence_set_hash,
+    verify_approval_snapshot,
+)
+from mori_soc.services.evidence_approval import (
+    current_approval_status as _current_approval_status,
+)
 from mori_soc.services.reports import (
     REPORT_TYPES,
     build_risk_register_report,
@@ -320,27 +328,12 @@ def register_compliance(ctx: RouteContext) -> None:
 
         ``recs`` 를 주면(이미 통제별로 묶어 둔 경우) 전체 증적을 다시 훑지 않는다.
         """
-        import hashlib as _h
         if recs is None:
-            recs = [v for v in ctx.control_evidence.values() if str(v.get("control_id")) == control_id]
-        if not recs:
-            return False, ""
-        parts = sorted(str(r.get("content_hash") or r.get("id") or "") for r in recs)
-        return True, _h.sha1("|".join(parts).encode("utf-8")).hexdigest()
+            recs = _control_recs(control_id)
+        return bool(recs), evidence_set_hash(recs)
 
-    def _current_approval_status(approvals: list[dict[str, Any]],
-                                 current_hash: str = "") -> tuple[str, dict[str, Any] | None]:
-        """현재 상태·현재 레코드. 증적 내용(content_hash)이 최신 승인본과 다르면 새 버전(draft)."""
-        if not approvals:
-            return "draft", None
-        latest = approvals[0]  # created_at DESC
-        # 증적 내용이 바뀌었으면 승인본은 그대로 두고 새 버전 검토 사이클을 시작한다.
-        if current_hash and str(latest.get("content_hash") or "") != current_hash:
-            return "draft", latest
-        st = str(latest.get("status") or "draft")
-        if st == "superseded":
-            return "draft", latest
-        return st, latest
+    def _control_recs(control_id: str) -> list[dict[str, Any]]:
+        return [v for v in ctx.control_evidence.values() if str(v.get("control_id")) == control_id]
 
     @app.get("/controls/evidence/{control_id}/approvals", tags=["Compliance"])
     def evidence_approvals_list(control_id: str, request: Request) -> dict[str, Any]:
@@ -350,6 +343,8 @@ def register_compliance(ctx: RouteContext) -> None:
         approvals = repo.load_evidence_approvals(control_id) if repo is not None else []
         _, cur_hash = _control_evidence_state(control_id)
         status, current = _current_approval_status(approvals, cur_hash)
+        for a in approvals:   # 승인 당시 증적 원문으로 해시 재계산(스냅샷 없는 옛 행은 None)
+            a["snapshot_verified"] = verify_approval_snapshot(a)
         return {"control_id": control_id, "current_status": status,
                 "current": current, "approvals": approvals}
 
@@ -470,8 +465,8 @@ def register_compliance(ctx: RouteContext) -> None:
     def evidence_transition(control_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """증적 승인 상태 전이(#4): draft→reviewed→approved→superseded / revoked.
 
-        승인(approved)하면 그 시점 스냅샷(content_hash·PDF SHA-256·검토자·승인자)을 불변 기록으로
-        고정하고, 이전 승인본은 superseded 로 대체한다(과거본 미삭제).
+        승인(approved)하면 그 시점 스냅샷(증적 집합 content_hash·증적 레코드 canonical JSON·검토자·승인자)을
+        불변 기록으로 고정하고, 이전 승인본은 superseded 로 대체한다(과거본 미삭제). revoked → draft 로 재검토.
         """
         from datetime import datetime as _dt
         from datetime import timezone as _tz
@@ -507,6 +502,7 @@ def register_compliance(ctx: RouteContext) -> None:
             # pdf_sha256 은 클라이언트가 보낸 값을 받지 않는다(서버가 검증 못 한 해시를 '승인본'으로 고정 금지).
             # 승인 대상은 서버가 계산한 content_hash 다.
             prev_approval_id=str((current or {}).get("approval_id") or ""),
+            evidence_snapshot=canonical_evidence_json(_control_recs(control_id)),
             now=now)
         if repo is not None:
             repo.save_evidence_approval(approval["approval_id"], approval)
@@ -1588,6 +1584,12 @@ def register_compliance(ctx: RouteContext) -> None:
         rec = ctx.control_evidence.get(evidence_id)
         if rec is None or rec.get("control_id") != control_id:
             raise HTTPException(status_code=404, detail="증적 레코드를 찾을 수 없습니다.")
+        # 현재 승인된 증적 집합에 속한 레코드는 지우지 않는다(승인본 근거 보존). 먼저 철회(revoked)해야 한다.
+        _, cur_hash = _control_evidence_state(control_id)
+        approvals = ctx.state_repo.load_evidence_approvals(control_id) if ctx.state_repo is not None else []
+        if _current_approval_status(approvals, cur_hash)[0] == "approved":
+            raise HTTPException(status_code=409,
+                                detail="승인된 증적 집합에 속한 레코드는 삭제할 수 없습니다. 승인을 철회(revoked)한 뒤 삭제하세요.")
         ctx.control_evidence.pop(evidence_id, None)
         if ctx.delete_control_evidence:
             ctx.delete_control_evidence(evidence_id)

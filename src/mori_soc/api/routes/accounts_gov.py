@@ -39,6 +39,11 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         ctx.require_account_view(request)  # 열람 역할은 동적(admin 이 조정)
         return ctx.session_username(request)
 
+    def _require_gov_write(request: Request) -> str:
+        # 열람 역할(동적)은 쓰기 권한이 아니다 — 승인 등록·승인·반려·삭제는 admin/security.
+        ctx.require_admin_or_security(request, detail="계정 승인 등록·처리는 admin/security 전용입니다.")
+        return ctx.session_username(request)
+
     def _require_admin(request: Request) -> str:
         ctx.require_role(request, {"admin"}, detail="열람 역할 조정은 admin 전용입니다.")  # C1 공용 게이트
         return ctx.session_username(request)
@@ -177,7 +182,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     @app.post("/accounts/approvals", tags=["Accounts"])
     def add_approval(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """허용 계정/sudo 승인 등록 {username, kind, scope?, host_key?, reason?, expires?}."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         username = str(payload.get("username", "")).strip()
         if not username:
             raise HTTPException(status_code=400, detail="username 이 필요합니다.")
@@ -204,7 +209,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
 
     @app.delete("/accounts/approvals/{approval_id}", tags=["Accounts"])
     def delete_approval(approval_id: str, request: Request) -> dict[str, Any]:
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         if approval_id not in account_approvals:
             raise HTTPException(status_code=404, detail="승인 항목을 찾을 수 없습니다.")
         rec = account_approvals.pop(approval_id)
@@ -291,7 +296,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     @app.post("/accounts/approvals/{approval_id}/approve", tags=["Accounts"])
     def approve_request(approval_id: str, request: Request) -> dict[str, Any]:
         """대기 요청 승인 (admin·보안). status→approved 로 전환하면 이상 검출에서 제외."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         rec = account_approvals.get(approval_id)
         if not rec:
             raise HTTPException(status_code=404, detail="요청을 찾을 수 없습니다.")
@@ -307,7 +312,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     @app.post("/accounts/approvals/{approval_id}/reject", tags=["Accounts"])
     def reject_request(approval_id: str, request: Request) -> dict[str, Any]:
         """대기 요청 거절 (admin·보안). 레코드 삭제."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         rec = account_approvals.pop(approval_id, None)
         if not rec:
             raise HTTPException(status_code=404, detail="요청을 찾을 수 없습니다.")

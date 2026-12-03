@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import quote as _url_quote
 from urllib.parse import urlsplit as _urlsplit
 
+from mori_soc.collectors.ldap_directory import ldaps_tls
+
 # CSRF: 쿠키 세션으로 인증된 상태변경 요청에만 Origin allowlist 를 적용한다.
 _CSRF_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -227,7 +229,7 @@ def ldap_verify(
     if not LDAP3_AVAILABLE or _LdapServer is None or not ldap_uid_ok(username):
         return False
     try:
-        server = _LdapServer(ldap_url, get_info=_LDAP_ALL, connect_timeout=5)
+        server = _LdapServer(ldap_url, get_info=_LDAP_ALL, connect_timeout=5, tls=ldaps_tls(ldap_url))
         user_dn: str
         if bind_dn and base_dn:
             # Search-then-bind: use service account to find the user DN
@@ -322,7 +324,7 @@ def ldap_add_user(
     if not (config.ldap_bind_dn and config.ldap_base_dn):
         return False, "LDAP bind DN / base DN required for account creation"
     try:
-        server = _LdapServer(config.ldap_url, get_info=_LDAP_ALL, connect_timeout=5)
+        server = _LdapServer(config.ldap_url, get_info=_LDAP_ALL, connect_timeout=5, tls=ldaps_tls(config.ldap_url))
         conn = _LdapConnection(server, config.ldap_bind_dn, config.ldap_bind_pw, auto_bind=True)
         user_dn = f"{config.ldap_user_attr}={uid},{config.ldap_base_dn}"
         attrs: dict[str, Any] = {
@@ -348,7 +350,7 @@ def _ldap_admin_conn(config: AuthConfig):
     if not (config.ldap_bind_dn and config.ldap_base_dn):
         return None, "LDAP bind DN / base DN required"
     try:
-        server = _LdapServer(config.ldap_url, get_info=_LDAP_ALL, connect_timeout=5)
+        server = _LdapServer(config.ldap_url, get_info=_LDAP_ALL, connect_timeout=5, tls=ldaps_tls(config.ldap_url))
         return _LdapConnection(server, config.ldap_bind_dn, config.ldap_bind_pw, auto_bind=True), ""
     except Exception as exc:  # pragma: no cover
         return None, str(exc)

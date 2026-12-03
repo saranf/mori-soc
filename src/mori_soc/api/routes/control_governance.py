@@ -18,6 +18,7 @@ _log = logging.getLogger("mori_soc.governance")
 
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.control_governance import (
+    _ASSESSMENT_JUDGMENTS,
     APPLICABILITY_STATUSES,
     ASSESSMENT_STATUSES,
     EVIDENCE_STATUSES,
@@ -59,6 +60,10 @@ from mori_soc.services.control_governance import (
     plan_cycle_migration,
     verify_governance_chain,
 )
+from mori_soc.services.evidence_approval import evidence_set_hash
+
+# 증적 승인 워크플로만 만들 수 있는 증적 상태(주기 통제 갱신 API 로 직접 설정 금지).
+_APPROVAL_EVIDENCE_STATUSES = ("reviewed", "approved", "superseded")
 
 
 def register_control_governance(ctx: RouteContext) -> None:
@@ -109,11 +114,19 @@ def register_control_governance(ctx: RouteContext) -> None:
 
     _event_lock = threading.Lock()
 
+    def _cycle_evidence_hash(cc: dict[str, Any]) -> str:
+        """주기 통제가 가리키는 통제의 현재 증적 집합 해시(증적 승인과 같은 계산). 없으면 ""."""
+        ref = str(cc.get("control_ref") or "")
+        d = _find(KIND_CONTROL_DEF, ref) or {}
+        ids = {ref, str(d.get("display_code") or "")} - {""}
+        return evidence_set_hash([r for r in (ctx.control_evidence or {}).values()
+                                  if str(r.get("control_id") or "") in ids])
+
     def _save(kind: str, rec: dict[str, Any], actor: str, action: str) -> dict[str, Any]:
         repo = _repo()
         if repo is not None:
-            repo.save_governance(kind, rec["id"], rec)
-            # append-only 이벤트 원장에 기록(hash chain) — projection 저장과 짝. 실패는 드러낸다.
+            # append-only 이벤트 원장(hash chain)에 먼저 기록하고, 성공했을 때만 projection 을 저장한다 —
+            # 원장에 없는 변경이 projection 에만 남으면 감사 이력이 거짓이 된다. 실패는 503 으로 드러낸다.
             # head 읽기~append 직렬화 — 스레드는 _event_lock, 프로세스 간은 저장소(advisory lock)가 맡는다.
             def _build(prev: dict[str, Any] | None) -> dict[str, Any]:
                 revision = len(repo.load_governance_events(kind, rec["id"], limit=None)) + 1
@@ -124,8 +137,11 @@ def register_control_governance(ctx: RouteContext) -> None:
             with _event_lock:
                 try:
                     repo.chained_append("governance", _build)
-                except Exception:  # pragma: no cover - 이벤트 기록 실패가 projection 저장을 막지 않음
-                    _log.warning("[governance] event append failed for %s:%s", kind, rec.get("id"))
+                except Exception as exc:
+                    _log.exception("[governance] event append failed for %s:%s", kind, rec.get("id"))
+                    raise HTTPException(status_code=503,
+                                        detail="거버넌스 이벤트 원장 기록 실패 — 변경을 저장하지 않았습니다. 잠시 후 다시 시도하세요.") from exc
+                repo.save_governance(kind, rec["id"], rec)
         if ctx.log_action:
             ctx.log_action(actor, action, rec["id"])
         return rec
@@ -508,15 +524,27 @@ def register_control_governance(ctx: RouteContext) -> None:
         appl = str(payload.get("applicability", "")).strip()
         if ev and ev not in EVIDENCE_STATUSES:
             raise HTTPException(status_code=400, detail=f"evidence_status 는 {', '.join(EVIDENCE_STATUSES)} 중 하나.")
+        if ev in _APPROVAL_EVIDENCE_STATUSES:
+            # 검토·승인·대체는 증적 승인 워크플로(검토자≠승인자)로만 — 여기서 직접 찍으면 승인 우회다.
+            raise HTTPException(status_code=400,
+                                detail=f"evidence_status {ev} 은(는) 직접 설정할 수 없습니다. "
+                                       "증적 승인 화면(POST /controls/evidence/{control_id}/transition)을 쓰세요.")
         if asv and asv not in ASSESSMENT_STATUSES:
             raise HTTPException(status_code=400, detail=f"assessment_status 는 {', '.join(ASSESSMENT_STATUSES)} 중 하나.")
         if appl and appl not in APPLICABILITY_STATUSES:
             raise HTTPException(status_code=400, detail=f"applicability 는 {', '.join(APPLICABILITY_STATUSES)} 중 하나.")
+        if asv in _ASSESSMENT_JUDGMENTS and asv != cc.get("assessment_status"):
+            # 직무분리(SoD): 담당자·증적 상태를 올린 사람은 자기 통제의 판단을 내릴 수 없다.
+            ev_actor = next((h.get("actor") for h in reversed(cc.get("history") or [])
+                             if "evidence_status" in (h.get("changed") or {})), "")
+            for who in {str(payload.get("assignee") or cc.get("assignee") or ""), str(ev_actor or "")}:
+                _require_not_self_approval(who, actor, "통제 평가 판단")
         apply_cycle_control_update(cc, actor=actor, now=_now(), evidence_status=ev,
                                    assessment_status=asv, applicability=appl,
                                    assignee=str(payload.get("assignee", "")),
                                    note=str(payload.get("note", "")),
-                                   evidence_set_hash=str(payload.get("evidence_set_hash", "")),
+                                   # 판단 근거 해시는 서버가 계산한다(클라이언트 값 불신).
+                                   evidence_set_hash=_cycle_evidence_hash(cc),
                                    rationale=str(payload.get("rationale", "")),
                                    scope_snapshot_id=str(payload.get("scope_snapshot_id", "")))
         changed = bool(cc.pop("_changed", True))  # 영속 전 transient 플래그 제거(S1f)
@@ -622,4 +650,4 @@ def register_control_governance(ctx: RouteContext) -> None:
         _require(request)
         repo = _repo()
         events = repo.load_governance_events(limit=None) if repo is not None else []
-        return verify_governance_chain(events)
+        return verify_governance_chain(events, full=True)   # limit=None → 원장 전체

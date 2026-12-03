@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from mori_soc.api.payloads import (
@@ -20,6 +20,9 @@ from mori_soc.api.payloads import (
 )
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.query_service import query_response_to_csv
+
+# 경보 원문(메시지·호스트별 경보)을 돌려주는 의도 — GET /alerts 와 같은 분류 탭 권한.
+_ALERT_INTENTS = frozenset({"alert_summary", "host_timeline", "host_wazuh_alerts", "login_failure_spike"})
 
 
 def register_query(ctx: RouteContext) -> None:
@@ -36,9 +39,14 @@ def register_query(ctx: RouteContext) -> None:
             raise HTTPException(status_code=503, detail=f"dashboard summary unavailable: {exc}") from exc
 
     @app.post("/query")
-    def query(payload: dict[str, Any], format: str = "json") -> Any:
+    def query(payload: dict[str, Any], http_request: Request, format: str = "json") -> Any:
         try:
             request = build_query_request(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if request.intent in _ALERT_INTENTS:
+            ctx.require_tab(http_request, "triage", detail="경보 질의는 분류 탭 권한이 있는 사용자만 할 수 있습니다.")
+        try:
             response = get_query_service().execute(request)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

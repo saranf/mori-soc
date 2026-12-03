@@ -116,19 +116,27 @@ MORI_ADMIN_PASSWORD=<strong value>
 # 2) Turn on session auth (block unauthenticated access)
 MORI_AUTH_ENABLED=true
 
-# 3) DB/service passwords (replace all change_this_*)
+# 3) MORI DB password (required)
 MORI_DB_PASSWORD=...
-ZABBIX_DB_PASSWORD=...   # Only if using bundled sources
-FLEET_DB_PASSWORD=...    # Only if using bundled sources
+MORI_LDAP_BIND_PASSWORD=...   # Only when MORI_LDAP_ENABLED=true (then required)
 
-# 4) Remote ingest token (if using Trivy/CSOP push)
+# 4) Only when running bundled profiles — not boot-gated by the API, but the defaults are public, so change them
+ZABBIX_DB_PASSWORD=...  FLEET_DB_PASSWORD=...  FLEET_DB_ROOT_PASSWORD=...
+FLEET_SERVER_PRIVATE_KEY=<openssl rand -base64 32>   LDAP_ADMIN_PASSWORD=...
+GRAFANA_ADMIN_PASSWORD=...   # Grafana binds to 127.0.0.1 by default (GRAFANA_BIND)
+
+# 5) With the HTTPS proxy (mori-caddy), bind the plain-HTTP port to localhost
+MORI_API_BIND=127.0.0.1
+
+# 6) Remote ingest token (if using Trivy/CSOP push)
 MORI_INGEST_TOKEN=<generate with openssl rand -hex 32>
 
-# 5) Turn off the demo seed (stop injecting sample data)
+# 7) Turn off the demo seed (stop injecting sample data)
 MORI_DEMO_MODE=false
 MORI_DEMO_SEED=0
 ```
 
+- With `MORI_DEMO_MODE=false`, the API refuses to boot if any of 1-3 is still a default/`change_this_*` value (`docker compose logs mori-api`).
 - For detailed server deployment, HTTPS, and operations, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---

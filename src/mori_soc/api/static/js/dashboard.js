@@ -2015,7 +2015,6 @@
       _renderVulnListBody(row, !same);
       _dlgOpen('vuln_list_modal', grid ? { grid } : {});
     }
-    function closeVulnListModal() { _dlgClose('vuln_list_modal'); }
     // 자식 모달(M6 · M7)이 저장한 뒤 — M4 가 열려 있으면 본문만 다시 그린다(showModal 을 다시 부르지 않음, §6-3 규칙 4)
     function _refreshVulnList(noticeHtml) {
       if (!_dlgIsOpen('vuln_list_modal') || !_currentVulnListHostId) return false;
@@ -2173,7 +2172,6 @@
       }
       _setupVulnActionModal(foundVuln, foundHost);
     }
-    function closeVulnActionModal() { _dlgClose('vuln_action_modal'); }
     // 저장 · 해제 뒤: 자산을 다시 받고 M4 가 열려 있으면 본문만 다시 그린다 (§6-3 규칙 4 — showModal 을 다시 부르지 않음)
     async function _reloadAfterVulnWrite(noticeHtml) {
       try { await loadAssets(); } catch (_) { /* 상태 줄이 실패를 보인다 */ }
@@ -2982,6 +2980,11 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({source}),
         });
+        if (res.status === 429) {   // 같은 소스는 30초에 한 번 — 서버 detail 은 한국어라 화면 문구는 i18n 으로
+          _assetNotice('warning', fill('dash.assets.refresh_cooldown', '{source} 수집은 30초에 한 번만 요청할 수 있습니다.'), 'refresh');
+          if (statusEl) statusEl.textContent = '';
+          return;
+        }
         if (!res.ok) throw await MoriUI.httpError(res);
         const data = await res.json().catch(() => ({}));
         if (data.status === 'success') _assetNotice('success', fill('dash.assets.refresh_done', '{source} 수집을 마쳤습니다.'), 'refresh');
@@ -4310,6 +4313,7 @@
       if (st === 'draft' && ['admin', 'security'].includes(role)) acts += btn('reviewed', tt('dash.ctl.appr_review', '검토 완료로 표시'), '');
       if (st === 'reviewed' && role === 'admin') acts += btn('approved', tt('dash.ctl.appr_approve', '승인'), 'primary');
       if (st === 'reviewed' && ['admin', 'security'].includes(role)) acts += ' ' + btn('draft', tt('dash.ctl.appr_return', '반려 (다시 검토)'), 'ghost');
+      if (st === 'revoked' && ['admin', 'security'].includes(role)) acts += btn('draft', tt('dash.ctl.appr_rereview', '다시 검토 시작'), '');   // 철회본은 재검토로만 되살린다
       const hist = (d.approvals || []).slice(0, 5).map((a) => {
         const who = a.status === 'approved' ? a.approver : (a.reviewer || a.actor);
         return `<li><div class="meta">${escapeHtml(String(a.created_at || a.approved_at || a.reviewed_at || '').slice(0, 19).replace('T', ' '))} · ${escapeHtml(who || '-')}</div>`

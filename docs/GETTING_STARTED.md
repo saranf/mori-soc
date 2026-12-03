@@ -118,19 +118,27 @@ MORI_ADMIN_PASSWORD=<강력한 값>
 # 2) 세션 인증 켜기 (비로그인 접근 차단)
 MORI_AUTH_ENABLED=true
 
-# 3) DB/서비스 비밀번호 (change_this_* 전부 교체)
+# 3) MORI DB 비밀번호 (필수)
 MORI_DB_PASSWORD=...
-ZABBIX_DB_PASSWORD=...   # 번들 소스 쓸 때만
-FLEET_DB_PASSWORD=...    # 번들 소스 쓸 때만
+MORI_LDAP_BIND_PASSWORD=...   # MORI_LDAP_ENABLED=true 일 때만 (필수)
 
-# 4) 원격 인제스트 토큰 (Trivy/CSOP push 쓸 때)
+# 4) 번들 프로필을 띄울 때만 — API 부팅 게이트 대상은 아니지만 기본값이 공개돼 있으니 교체
+ZABBIX_DB_PASSWORD=...  FLEET_DB_PASSWORD=...  FLEET_DB_ROOT_PASSWORD=...
+FLEET_SERVER_PRIVATE_KEY=<openssl rand -base64 32>   LDAP_ADMIN_PASSWORD=...
+GRAFANA_ADMIN_PASSWORD=...   # Grafana 는 기본 127.0.0.1 바인딩(GRAFANA_BIND)
+
+# 5) HTTPS 프록시(mori-caddy)를 쓰면 평문 포트를 로컬로 묶기
+MORI_API_BIND=127.0.0.1
+
+# 6) 원격 인제스트 토큰 (Trivy/CSOP push 쓸 때)
 MORI_INGEST_TOKEN=<openssl rand -hex 32 로 생성>
 
-# 5) 데모 시드 끄기 (샘플 데이터 주입 중단)
+# 7) 데모 시드 끄기 (샘플 데이터 주입 중단)
 MORI_DEMO_MODE=false
 MORI_DEMO_SEED=0
 ```
 
+- `MORI_DEMO_MODE=false` 에서 1·2·3 중 하나라도 기본값/`change_this_*` 면 API 가 부팅을 거부합니다(`docker compose logs mori-api`).
 - 자세한 서버 배포·HTTPS·운영은 [DEPLOYMENT.md](DEPLOYMENT.md) 참고.
 
 ---

@@ -79,6 +79,13 @@ def snapshot_to_query_store(snapshot: RepositorySnapshot) -> InMemoryQueryStore:
     )
 
 
+def _alert_window_days() -> int:
+    try:
+        return int(os.getenv("MORI_ALERT_WINDOW_DAYS", "90"))
+    except ValueError:
+        return 90
+
+
 class PostgresRepository(BaseRepository):
     def __init__(self, dsn: str) -> None:
         if not PSYCOPG_AVAILABLE:
@@ -457,6 +464,20 @@ class PostgresRepository(BaseRepository):
                 closed += cur.rowcount or 0
         return closed
 
+    def resolve_missing_directory(self, seen: dict[str, set[str]]) -> int:
+        tx_conn = getattr(self._tx, "conn", None)
+        with (nullcontext(tx_conn) if tx_conn is not None else self._connect()) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM group_memberships WHERE source = 'ldap' AND NOT (membership_id = ANY(%s))",
+                        (list(seen["memberships"]),))
+            changed = cur.rowcount or 0
+            cur.execute("DELETE FROM privilege_bindings WHERE granted_by = 'ldap_sync' AND NOT (binding_id = ANY(%s))",
+                        (list(seen["bindings"]),))
+            changed += cur.rowcount or 0
+            # 삭제된 계정은 지우지 않고 disabled 로 — 과거 증적(관찰·점검)이 계정을 참조한다.
+            cur.execute("UPDATE directory_accounts SET status = 'disabled' WHERE account_id LIKE 'ldap-acct-%%' "
+                        "AND status <> 'disabled' AND NOT (account_id = ANY(%s))", (list(seen["accounts"]),))
+            return changed + (cur.rowcount or 0)
+
     def host_alias_rows(self) -> list[tuple[str, str, str]]:
         """경량 접근자 — 매퍼 시딩에 필요한 열만(전체 snapshot 회피)."""
         with self._connect() as conn, conn.cursor() as cur:
@@ -512,8 +533,14 @@ class PostgresRepository(BaseRepository):
                        rule_name, rule_id, raw_ref,
                        -- 화면은 원본 payload 를 code_review(파일·라인 표시)에서만 읽는다 — 나머지는 전송·파싱 생략
                        CASE WHEN source = 'code_review' THEN raw_payload END, resolved_at
-                FROM alerts ORDER BY observed_at DESC, alert_id
-                """
+                FROM alerts
+                -- 해결된 옛 알림은 매 10초 스냅샷에서 뺀다(테이블은 계속 커짐). code_review 는 커밋 비교·내보내기가
+                -- 전 이력을 읽으므로 항상 포함. MORI_ALERT_WINDOW_DAYS<=0 이면 전부.
+                WHERE %s::int <= 0 OR resolved_at IS NULL OR source = 'code_review'
+                   OR observed_at > now() - make_interval(days => %s::int)
+                ORDER BY observed_at DESC, alert_id
+                """,
+                (_alert_window_days(),) * 2,
             )
             alerts = [
                 Alert(

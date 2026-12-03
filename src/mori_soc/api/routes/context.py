@@ -138,7 +138,16 @@ class RouteContext:
         cookies = getattr(request, "cookies", None)
         token = cookies.get("mori_session", "") if cookies else ""
         # truthiness 아님: 영속 세션은 로컬 dict 가 비어 있어도 DB 에 있을 수 있다.
-        return self.sessions.get(token) if token and self.sessions is not None else None
+        sess = self.sessions.get(token) if token and self.sessions is not None else None
+        # /ingest/* 는 세션 미들웨어(만료 검사)를 우회하므로 여기서도 만료를 본다.
+        if sess is not None:
+            import time
+
+            from mori_soc.api.auth import _session_expired
+            if _session_expired(sess, time.time()):
+                self.sessions.pop(token, None)
+                return None
+        return sess
 
     def revoke_user_sessions(self, username: str) -> None:
         """username 의 모든 세션 폐기 — 역할 변경·삭제·비번 재설정 즉시 권한 회수."""

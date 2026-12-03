@@ -113,6 +113,25 @@ class MigrationE2ETests(unittest.TestCase):
         repo.apply_schema()  # 예외 없이 완료돼야
         self.assertIn("personal_data_flow", self._tables())
 
+    def test_reboot_after_ldap_sync_does_not_rerun_applied_migrations(self) -> None:
+        # 012 는 source_syncs CHECK 를 ldap 없이 다시 만든다 — 매 부팅 재실행하면 ldap 행이 있는 DB 에서 실패해
+        # 운영(fail-fast) 부팅이 멈췄다. 성공 기록된 파일은 다시 돌리지 않아야 한다.
+        from unittest.mock import patch
+
+        from mori_soc.repositories.state_postgres import PostgresStateRepository
+        repo = PostgresStateRepository(self._url)
+        repo.apply_schema()
+        with self._psycopg.connect(self._url) as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO source_syncs (source, status, last_sync_at) VALUES ('ldap', 'success', now()) "
+                        "ON CONFLICT (source) DO NOTHING")
+        try:
+            with patch.dict(os.environ, {"MORI_SCHEMA_FAIL_FAST": "true"}, clear=False):
+                repo.apply_schema()   # 예외 없이(재부팅)
+            self.assertTrue(all(r["success"] for r in repo.applied_migrations()))
+        finally:   # 같은 DB 를 쓰는 다른 테스트(전체 파일 재적용)를 위해 원복
+            with self._psycopg.connect(self._url) as conn, conn.cursor() as cur:
+                cur.execute("DELETE FROM source_syncs WHERE source = 'ldap'")
+
     def test_migration_metadata_recorded_with_checksum(self) -> None:
         # schema_migrations 에 파일별 checksum·성공여부가 기록되고, 목록 조회가 동작(#6).
         from mori_soc.repositories.state_postgres import PostgresStateRepository

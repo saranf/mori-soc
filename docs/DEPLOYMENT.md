@@ -77,11 +77,11 @@ docker compose --profile bundled up -d
 docker compose --profile https up -d mori-caddy
 ```
 
-> **Wazuh 프로필**을 켤 때만 인덱서 인증서가 먼저 필요하다(아래). 인증서 생성 전에 wazuh
-> 프로필을 올렸다면 `config/wazuh_indexer_ssl_certs` 가 디렉터리로 잘못 생기므로 초기화 후 재생성:
+> **Wazuh 프로필**의 인덱서 인증서는 compose 의 `generate-indexer-certs` 서비스가 wazuh 3종보다 먼저
+> 1회 생성한다(이미 있으면 건너뜀). 인증서 디렉터리가 잘못 생겼다면 초기화 후 재생성:
 > ```bash
 > rm -rf config/wazuh_indexer_ssl_certs && mkdir -p config/wazuh_indexer_ssl_certs
-> docker compose -f generate-indexer-certs.yml run --rm generator
+> docker compose --profile wazuh run --rm generate-indexer-certs
 > docker compose --profile wazuh up -d
 > ```
 
@@ -146,7 +146,8 @@ curl -X POST http://mori.example.com:18000/query \
 - **DB 스키마는 앱(mori-api) 부팅 때마다 `schema/*.sql` 전체를 idempotent 하게 재적용**합니다
   (`src/mori_soc/api/server.py` → state 백엔드의 `apply_schema`). 즉 새 스키마 파일(예: 012·013)을
   추가하고 `docker compose up -d --build mori-api` 만 해도 반영되며, **볼륨을 지울 필요가 없습니다.**
-  (compose 의 initdb 마운트는 최초 빈 볼륨 부트스트랩용일 뿐, 이후 정합성은 앱 self-heal 이 담당.)
+  (빈 볼륨도 앱이 001 부터 전부 적용한다 — compose 에 initdb 마운트는 없다. mori-worker·폴러는 mori-api 가
+  healthy(=스키마 적용 완료)가 된 뒤에 뜬다.)
 - 적용 이력은 `schema_migrations` 테이블(버전·checksum·적용시각·성공)에 기록됩니다. SQL 파일 내용이
   바뀌면 checksum 드리프트를 로그로 경고합니다. 적용 목록 확인: **`GET /admin/schema-migrations`**
   (admin·security). 운영 모드에서 스키마 적용이 실패하면 부팅이 중단됩니다(`MORI_SCHEMA_FAIL_FAST`).
@@ -296,9 +297,10 @@ Fleet 로그인 실패나 host 재설치가 필요하면 `docs/FLEET_RESET_AND_R
 1. 저장소를 체크아웃
 2. `/opt/mori`로 파일 동기화
 3. GitHub Secret의 `.env` 내용을 서버에 업로드
-4. Wazuh 인증서가 없으면 자동 생성
-5. `docker compose pull`
-6. `docker compose up -d --remove-orphans`
+4. `docker compose pull`
+5. `docker compose up -d --build --remove-orphans` (mori-api/worker 이미지 재빌드. Wazuh 인증서는 wazuh 프로필 기동 시 compose 가 생성)
+
+`backups/`·`.env`·`certs/`·`reports/` 는 rsync `--delete` 에서 제외되어 배포해도 지워지지 않는다.
 
 ### 12. 운영 메모
 

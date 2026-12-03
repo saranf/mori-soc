@@ -9,9 +9,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
-## [Unreleased] — 2026-12-04 — 재점검
+## [Unreleased] — 2026-12-04 — 재점검 · 전체 감사 34건
+
+### Security
+- 증적 승인 우회 차단: 주기 통제 갱신 API 는 reviewed·approved·superseded 를 받지 않고(승인 흐름으로만), 증적 집합 해시는 서버가 계산. 직무분리가 켜져 있으면 담당자·직전 증적 변경자는 평가 판정 불가(409).
+- 승인된 증적은 삭제 불가(409 — 승인 철회 후 삭제). 개인정보 흐름 재승격은 승인본을 덮지 않고 새 레코드로 남긴다. 승인 행에 증적 원문(canonical JSON)을 함께 보관해 나중에 재검증(`snapshot_verified`). 실제로 하지 않던 "PDF 해시 고정" 주장 삭제.
+- 감사 로그 · 거버넌스 이벤트: 가장 오래된 행 삭제와 seq 빈틈을 검증이 잡는다. DB 트리거로 UPDATE·DELETE 거부(`032_append_only_triggers.sql`). 감사 기록 실패는 체인을 갈라 놓지 않고 보류 후 재기록, 검증 결과에 `unpersisted` 건수. 거버넌스 이벤트 기록이 실패하면 변경도 저장하지 않는다(503).
+- 권한: 취약점 조치 계획은 자산 탭 권한 필요. 계정 예외 승인의 쓰기(추가·승인·반려·삭제)는 admin·security 만 — "열람 역할"은 열람만. 경보·사고·경보 질의 API 는 분류·사고 탭 권한 필요(화면에서만 숨기던 것). 수집 새로고침은 자산 탭 권한 + 소스별 30초 간격, 오류 원문은 로그에만.
+- 탭 권한 설정이 재시작 후에도 유지(settings 영속). 만료된 세션이 `/ingest/*` 에서 통하던 것 차단.
+- LDAP 를 켠 상태의 가입 승인은 admin 만, 비밀번호는 항상 무작위 생성(승인자가 고른 값 무시). LDAPS 서버 인증서 검증(`MORI_LDAP_CA_FILE`).
+- OIDC: 모르는 `kid` 로 GitHub 공개키를 반복 조회시키던 것 — 60초에 한 번만, 성공했을 때만 캐시 교체.
+- Grafana(13000) · Wazuh API(55000) 는 기본 127.0.0.1 바인드(원격 필요 시 `GRAFANA_BIND`). Wazuh 비밀번호는 env 로. HTTPS 프록시 뒤에서 실제 클라이언트 IP 를 쓴다(`FORWARDED_ALLOW_IPS`), API 포트 바인드 주소 설정(`MORI_API_BIND`).
+- CI: pip-audit 를 실제 게이트로(README 의 "CI 가 강제" 와 일치). deploy 의 ssh-agent 액션을 커밋 SHA 로 고정.
 
 ### Fixed
+- 수집이 거짓 "해결됨"을 쓰던 경우: Trivy 를 호스트명 없이 보내면 같은 아티팩트를 스캔한 다른 서버의 취약점이 닫히던 것, Zabbix 가 빈 목록을 돌려주면(권한 상실 등) 열린 경보가 모두 해결 처리되던 것(이제 건너뛰고 수집 메시지에 이유). Trivy 같은 CVE 의 다른 경로 병합, 오래된 리포트 파일이 해결을 막던 것.
+- LDAP 동기화가 그룹 탈퇴·권한 회수·계정 삭제를 반영(빈 결과일 땐 손대지 않음). AD lastLogon · pwdLastSet 가 늘 비던 것.
+- Fleet 호스트 하나의 상세 조회 오류가 전체 수집을 실패시키던 것(그 호스트만 건너뜀). Loki 실측 조회가 기본 설정에서 늘 실패하던 것(`max_query_length`)과 두 번 세던 것.
+- 재시작 후: 감사 로그 화면이 비던 것(최근 2000건 로드), 승인된 통제가 모두 draft 로 보이던 것(증적 content_hash 를 내용에서 재계산).
+- DB 없이(메모리 모드) 증적 승인이 저장되지 않던 것. 철회(revoked)된 승인에서 "다시 검토 시작" 가능.
+- 운영 체크리스트대로 설정해도 번들 전용 비밀번호(ZABBIX/FLEET/LDAP_ADMIN) 기본값 때문에 API 가 부팅 거부되던 것 — API 가 쓰는 비밀만 검사.
+- 배포: rsync 가 서버 `backups/` 를 지우던 것, 새 코드를 빌드하지 않던 것, 삭제된 인증서 생성 파일을 호출하던 것. 복원 스크립트가 실패해도 "완료"라고 하던 것(단일 트랜잭션·실패 시 중단), 백업이 실패하면 반쪽 파일을 남기던 것.
+- 워커·폴러가 스키마 적용 전에 뜨던 것(mori-api healthy 이후 시작), 쓰지 않는 initdb 마운트 제거. `mori-run-workers.sh cycle/status` 고장, 데모 스크립트가 워커를 다시 빌드하지 않던 것. 쓰지 않는 JS 함수 2개 삭제.
+- 마이그레이션: 이미 같은 내용으로 성공한 파일은 부팅 때 다시 실행하지 않는다. 예전엔 매 부팅 전부 재실행해서, LDAP 동기화가 한 번 돈 DB 에서 012 가 CHECK 제약을 다시 좁히다 실패 → 운영 모드(fail-fast)는 재시작 시 부팅이 멈췄다.
+- 경보 스냅샷은 미해결 + 최근 `MORI_ALERT_WINDOW_DAYS`(기본 90일) 해결분만 메모리에 올린다(전체 이력은 DB 에 그대로).
 - CSP 가 `/redoc` 을 깨뜨리던 문제("Something went wrong"): ReDoc 의 blob 워커(`worker-src 'self' blob:`) · Google Fonts · 로고를 허용. UI 시나리오 64 가 `/redoc` 렌더도 확인.
 - README 3단계(증적 승인 화면 경로)가 main 에 빠져 있던 것 반영 — PR #12 가 이미 병합된 #11 브랜치로 들어갔다.
 

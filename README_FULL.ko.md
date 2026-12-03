@@ -334,7 +334,7 @@ docker compose --profile bundled up -d          # 전체(Zabbix+Fleet+Wazuh 데�
 ```bash
 ./scripts/mori-seed-sample-data.sh        # 샘플 데이터만 (재)삽입
 ./scripts/mori-run-workers.sh start       # 워커 시작
-./scripts/mori-run-workers.sh status      # 상태 확인
+./scripts/mori-run-workers.sh status      # 상태 확인(API 준비 + 최근 워커 로그)
 ./scripts/mori-run-workers.sh cycle       # 수동 1회 수집 사이클
 ./scripts/mori-run-workers.sh logs        # 로그 확인
 ./scripts/mori-run-workers.sh stop        # 워커 중지
@@ -564,8 +564,8 @@ GitHub Actions workflow가 다음 순서로 동작합니다.
 2. 서버 경로 `/opt/mori` 생성/확인
 3. `rsync`로 코드 동기화
 4. GitHub Secret의 `.env` 업로드
-5. Wazuh 인증서 디렉터리 준비 (최초 1회 인증서 생성)
-6. `docker compose pull` → `docker compose up -d --remove-orphans`
+5. 인증서·리포트·백업 디렉터리 준비(`backups/` 는 rsync `--delete` 에서 제외 — 배포가 백업을 지우지 않음)
+6. `docker compose pull` → `docker compose up -d --build --remove-orphans` (Wazuh 인증서는 wazuh 프로필 기동 시 compose 의 `generate-indexer-certs` 가 생성)
 
 **필요한 GitHub Secrets**: `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_ENV_FILE`, `DEPLOY_KNOWN_HOSTS`(선택).
 
@@ -573,12 +573,9 @@ GitHub Actions workflow가 다음 순서로 동작합니다.
 
 `cp .env.example .env` 후 아래 값을 반드시 변경합니다.
 
-- `GRAFANA_ADMIN_PASSWORD`
-- `ZABBIX_DB_PASSWORD`
-- `FLEET_DB_ROOT_PASSWORD`
-- `FLEET_DB_PASSWORD`
-- `FLEET_SERVER_PRIVATE_KEY`
-- `MORI_DB_PASSWORD`
+- `MORI_ADMIN_PASSWORD`, `MORI_DB_PASSWORD` (`MORI_LDAP_ENABLED=true` 면 `MORI_LDAP_BIND_PASSWORD` 도) — `MORI_DEMO_MODE=false` 에서 기본값이면 API 가 부팅을 거부
+- 번들 프로필 쓸 때만(부팅 게이트 대상 아님, 기본값이 공개돼 있으니 교체): `GRAFANA_ADMIN_PASSWORD`, `ZABBIX_DB_PASSWORD`, `FLEET_DB_ROOT_PASSWORD`, `FLEET_DB_PASSWORD`, `FLEET_SERVER_PRIVATE_KEY`, `LDAP_ADMIN_PASSWORD`
+- `https` 프로필 사용 시: `MORI_API_BIND=127.0.0.1` (TLS 없이 18000 직접 접근 차단)
 - `MORI_API_PORT` (기본 18000), `MORI_DB_NAME` (기본 mori_soc), `MORI_DB_USER` (기본 mori)
 
 ### 서버 사전 준비

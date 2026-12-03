@@ -9,6 +9,7 @@ is the module-level :data:`DEFAULT_ROLE_PERMISSIONS` from ``auth.py``.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -38,6 +39,12 @@ def register_rbac(ctx: RouteContext) -> None:
         # admin 계정의 개별 탭을 바꾸면 그 admin 이 /ui 탭을 잃을 수 있다 → admin 대상은 admin 만 (가입 승인 D2 와 같은 규칙)
         if local_users.get(username, {}).get("role") == "admin":
             ctx.require_role(request, ADMIN, detail="admin 계정의 탭 권한은 admin 만 바꿀 수 있습니다.")
+
+    def _persist(key: str, value: Any, actor: str) -> None:
+        # 재시작 후에도 유지 — 부팅 시 server.py 가 ui_settings 에서 복원. 빈 값 = 삭제(부팅 시 건너뜀).
+        ctx.settings[key] = json.dumps(value, ensure_ascii=False) if value is not None else ""
+        if ctx.persist_setting:
+            ctx.persist_setting(key, actor)
 
     def _log(actor: str, action: str, detail: str) -> None:
         if _log_action:
@@ -70,6 +77,7 @@ def register_rbac(ctx: RouteContext) -> None:
             cleaned[role_key] = kept
         for role_key, kept in cleaned.items():
             role_permissions[role_key] = kept
+        _persist("role_permissions", role_permissions, actor)
         _log(actor, "ROLE_PERM_SET", " ".join(f"{r}={','.join(t)}" for r, t in cleaned.items()))  # B14: 기록이 없던 것
         return {"permissions": role_permissions}
 
@@ -109,6 +117,7 @@ def register_rbac(ctx: RouteContext) -> None:
         if not kept:
             raise HTTPException(status_code=400, detail="탭이 하나 이상 있어야 합니다.")
         user_tab_permissions[username] = kept
+        _persist(f"usertabs:{username}", kept, actor)
         _log(actor, "USER_TAB_PERM_SET", f"user={username} tabs={kept}")  # B14: 실제 행위자
         return {"username": username, "tabs": user_tab_permissions[username]}
 
@@ -118,6 +127,7 @@ def register_rbac(ctx: RouteContext) -> None:
         actor = _actor(request)
         _guard_admin_target(username, request)
         removed = user_tab_permissions.pop(username, None)
+        _persist(f"usertabs:{username}", None, actor)
         _log(actor, "USER_TAB_PERM_RESET", f"user={username}")
         return {"username": username, "reset": removed is not None}
 

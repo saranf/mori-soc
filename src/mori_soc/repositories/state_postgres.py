@@ -133,11 +133,16 @@ class PostgresStateRepository(StateRepository):
                 )
             _log.warning("[schema] 마이그레이션 드리프트 감지(데모라 계속): %s", detail)
         failed: list[str] = []
+        done = self._succeeded_migrations()
         for f in sorted(schema_dir.glob("*.sql")):
             sql = f.read_text(encoding="utf-8")
             if not sql.strip():
                 continue
             checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+            # 이미 같은 내용으로 성공한 파일은 다시 돌리지 않는다 — 예전엔 매 부팅 전부 재실행해서, 뒤 파일이 넓힌
+            # CHECK 제약을 앞 파일(012)이 다시 좁히다 기존 행(source='ldap')에 걸려 운영 부팅이 멈췄다.
+            if done.get(f.name) == checksum:
+                continue
             try:
                 with self._connect() as conn, conn.cursor() as cur:
                     cur.execute(sql)
@@ -235,6 +240,16 @@ class PostgresStateRepository(StateRepository):
             if old is not None and old != current:
                 drift.append((f.name, old, current))
         return drift
+
+    def _succeeded_migrations(self) -> dict[str, str]:
+        """성공 기록된 {파일명: checksum}. 조회 실패면 빈 dict(= 전부 적용 — 예전 동작)."""
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute("SELECT version, checksum FROM schema_migrations WHERE success = true")
+                return {r[0]: r[1] for r in cur.fetchall()}
+        except Exception:  # noqa: BLE001 - 기록 테이블 문제는 적용 자체를 막지 않는다
+            _log.warning("[schema] 적용 이력 조회 실패 — 모든 파일을 다시 적용", exc_info=True)
+            return {}
 
     def _ensure_migrations_table(self) -> None:
         try:
@@ -577,7 +592,8 @@ class PostgresStateRepository(StateRepository):
     # ── evidence_approvals: 증적 승인 스냅샷(불변, #4) ─────────────────────────
     _APPROVAL_COLS = ("approval_id", "control_id", "evidence_id", "content_hash", "version",
                       "status", "reviewer", "approver", "reviewed_at", "approved_at",
-                      "pdf_sha256", "prev_approval_id", "supersede_reason", "actor", "created_at")
+                      "pdf_sha256", "prev_approval_id", "supersede_reason", "actor", "created_at",
+                      "evidence_snapshot")
 
     def save_evidence_approval(self, approval_id: str, record: dict[str, Any]) -> None:
         def _ts(v: Any) -> Any:
@@ -586,8 +602,8 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 "INSERT INTO ui_evidence_approvals (approval_id, control_id, evidence_id, content_hash,"
                 " version, status, reviewer, approver, reviewed_at, approved_at, pdf_sha256,"
-                " prev_approval_id, supersede_reason, actor, created_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
+                " prev_approval_id, supersede_reason, actor, created_at, evidence_snapshot) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s) "
                 # 승인 스냅샷은 불변 — 기존 행에 허용되는 유일한 변경은 approved→superseded 표시뿐이다.
                 "ON CONFLICT (approval_id) DO UPDATE SET status = EXCLUDED.status, "
                 "supersede_reason = EXCLUDED.supersede_reason "
@@ -596,7 +612,8 @@ class PostgresStateRepository(StateRepository):
                  record.get("content_hash"), record.get("version"), record.get("status"),
                  record.get("reviewer"), record.get("approver"), _ts(record.get("reviewed_at")),
                  _ts(record.get("approved_at")), record.get("pdf_sha256"),
-                 record.get("prev_approval_id"), record.get("supersede_reason"), record.get("actor")))
+                 record.get("prev_approval_id"), record.get("supersede_reason"), record.get("actor"),
+                 record.get("evidence_snapshot")))
 
     # ── gaps: 기술 Gap 워크플로(#5) ───────────────────────────────────────────
     _GAP_COLS = ("gap_id", "source", "control_id", "key", "title", "detail", "status",
@@ -652,13 +669,13 @@ class PostgresStateRepository(StateRepository):
                 cur.execute(
                     "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                     "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                    "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                    "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                     "WHERE control_id = %s ORDER BY created_at DESC", (control_id,))
             else:
                 cur.execute(
                     "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                     "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                    "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                    "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                     "ORDER BY created_at DESC LIMIT 500")
             rows = cur.fetchall()
         return [self._approval_row(r) for r in rows]
@@ -678,7 +695,7 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                 "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                 "WHERE control_id = ANY(%s) ORDER BY created_at DESC", (list(control_ids),))
             for r in cur.fetchall():
                 d = self._approval_row(r)

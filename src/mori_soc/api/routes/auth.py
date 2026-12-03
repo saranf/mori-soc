@@ -218,6 +218,7 @@ def register_auth(ctx: RouteContext) -> None:
         - LDAP 비활성(기본): 로컬 계정(local_users)으로 생성(이번 세션 유지).
         승인 body: `{status:"approved", role?, password?}` — role 기본 `user`,
         password 미지정 시 랜덤 초기 비밀번호를 생성해 응답으로 1회 반환.
+        LDAP 활성이면 admin 만 승인할 수 있고, password 는 무시하고 항상 랜덤 생성한다.
         """
         valid_statuses = {"approved", "rejected", "pending"}
         new_status = str(payload.get("status", "")).strip()
@@ -246,10 +247,17 @@ def register_auth(ctx: RouteContext) -> None:
                 raise HTTPException(status_code=400, detail="가입 요청에 아이디가 없습니다.")
             if username in local_users:
                 raise HTTPException(status_code=409, detail="이미 존재하는 계정입니다.")
-            password = str(payload.get("password", "")).strip() or secrets.token_urlsafe(12)
             cfg = ctx.auth_config
+            ldap_on = cfg is not None and getattr(cfg, "ldap_enabled", False)
+            if ldap_on:
+                # 디렉터리 계정은 다른 서비스(Grafana/Zabbix/Fleet)에도 통한다 → /admin/ldap/users 와 같은 admin 전용,
+                # 비밀번호도 승인자가 고르지 못하게 항상 랜덤 생성.
+                ctx.require_role(request, ADMIN, detail="LDAP 계정을 만드는 가입 승인은 admin 전용입니다.")
+                password = secrets.token_urlsafe(12)
+            else:
+                password = str(payload.get("password", "")).strip() or secrets.token_urlsafe(12)
 
-            if cfg is not None and getattr(cfg, "ldap_enabled", False):
+            if ldap_on:
                 ok, err = ldap_add_user(
                     cfg, uid=username, password=password,
                     cn=req.get("name") or username, sn=req.get("name") or username,

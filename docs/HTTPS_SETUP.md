@@ -60,6 +60,12 @@ docker compose up -d mori-caddy
 docker compose logs --tail=20 mori-caddy          # 에러 없이 서비스 시작됐는지
 ```
 
+이어서 `.env` 에 `MORI_API_BIND=127.0.0.1` 을 넣고 `docker compose up -d mori-api` — 평문 18000 이 외부에
+열려 있으면 TLS 를 우회할 수 있다. mori-api 는 `FORWARDED_ALLOW_IPS`(기본 Docker 브리지 대역 172.16.0.0/12)
+에서 온 X-Forwarded-For 를 믿으므로 로그인 잠금·감사 로그에 Caddy 주소가 아니라 실제 클라이언트 IP 가 남는다.
+같은 Docker 대역의 다른 컨테이너도 이 헤더를 보낼 수 있으니, 좁히려면 `docker network inspect <프로젝트>_soc`
+의 Subnet 을 `FORWARDED_ALLOW_IPS` 로 지정한다.
+
 ## STEP 4 — 확인
 
 ```bash

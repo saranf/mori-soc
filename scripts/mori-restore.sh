@@ -9,7 +9,7 @@
 # 동작:
 #   1) 입력 파일이 pg_dump custom format(.dump) 인지 확인
 #   2) 사용자 확인 후 기존 DB 객체 DROP & RECREATE
-#   3) pg_restore 실행 (--clean --if-exists --no-owner --no-acl)
+#   3) pg_restore 실행 (--clean --if-exists --no-owner --no-acl --single-transaction --exit-on-error)
 #
 # ⚠️ 경고: 이 스크립트는 기존 DB의 모든 데이터를 덮어씁니다.
 #         실행 전 반드시 ./scripts/mori-backup.sh 로 안전 백업을 만드세요.
@@ -74,18 +74,14 @@ fi
 
 echo ""
 echo "📥 Streaming dump into pg_restore..."
-# --clean --if-exists 로 기존 객체를 drop 후 재생성
-docker compose exec -T "$SERVICE" \
-  pg_restore --clean --if-exists --no-owner --no-acl \
-  -U "$DB_USER" -d "$DB_NAME" < "$INPUT_PATH" || {
-    RC=$?
-    # pg_restore exit code 1 = warnings (e.g. missing objects on --clean); 2+ = error
-    if [ "$RC" -gt 1 ]; then
-      echo "❌ pg_restore failed (exit $RC)" >&2
-      exit "$RC"
-    fi
-    echo "   ⚠️  pg_restore finished with warnings (exit $RC) — usually safe to ignore"
-  }
+# --clean --if-exists 로 기존 객체를 drop 후 재생성. --single-transaction + --exit-on-error:
+# 손상된 덤프면 중간까지 지운 상태로 남지 않고 전부 롤백되며, 0 이 아닌 종료코드는 모두 실패다.
+if ! docker compose exec -T "$SERVICE" \
+  pg_restore --clean --if-exists --no-owner --no-acl --single-transaction --exit-on-error \
+  -U "$DB_USER" -d "$DB_NAME" < "$INPUT_PATH"; then
+  echo "❌ pg_restore failed — rolled back, existing data unchanged" >&2
+  exit 1
+fi
 
 echo ""
 echo "✅ Restore complete"

@@ -99,6 +99,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
 
     @app.put("/vulnerabilities/{vuln_id}/plan", tags=["Vulnerabilities"])
     def vuln_plan_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+        ctx.require_tab(request, "assets", detail="조치계획은 자산 탭 권한이 있는 사용자만 수정할 수 있습니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
