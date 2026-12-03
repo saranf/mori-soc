@@ -48,7 +48,7 @@
 - 정적 템플릿(`templates/*.py`, `screens/*.py`): 하드코드 hex 인라인 → 클래스. `.u-ink/.u-blue` 유틸 최소 도입.
 - 동적 JS(`static/js/dashboard.js`·`console.js`): `renderTable`류가 뿜는 인라인 색을 클래스로. (여기가 숨은 대부분 — CSS만으론 못 고침.)
 - **불변식:** 모든 교체 마크업에 기존 `data-i18n` 키 보존 → 한영 토글 유지.
-- **게이트:** 화면 교체마다 해당 render 테스트 + `_scan_i18n_gaps.py` 그린.
+- **게이트:** 화면 교체마다 해당 render 테스트 그린.
 
 ## Phase 3 — 화면별 토스 레이아웃 (13뷰, "한눈에")
 

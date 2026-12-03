@@ -528,17 +528,12 @@ docker compose restart mori-api                   # Reload snapshot after restor
 
 ### Code validation (when editing routes / templates)
 
-Task J split routes into `api/routes/` and HTML/JS renderers into `api/templates.py`. To guarantee a lossless refactor, run the **3-gate check** after changes:
+Task J split routes into `api/routes/` and HTML/JS renderers into `api/templates.py`. Run the full unit-test suite after changes:
 
 ```bash
-# 1) OpenAPI route diff — registered paths/methods/schema match the baseline
-#    compare _routes_snapshot.py output against _routes_baseline.json → must be IDENTICAL
-# 2) Rendered-template SHA — 6 hashes (login/signup/dashboard/console) match baseline
-#    python /app/_verify_templates.py
-# 3) Full unit-test suite
 docker compose run --rm --no-deps -e MORI_DEMO_SEED=0 \
   -v "$(pwd)/tests:/app/tests" -v "$(pwd)/src:/app/src" \
-  mori-api python -m unittest discover -s tests   # → 115 OK (skipped=2)
+  mori-api python -m unittest discover -s tests
 ```
 
 Each domain's routes are owned by `register_<domain>(ctx)` in `routes/<domain>.py`; shared state/helpers are injected via the `RouteContext` in `routes/context.py`.

@@ -9,6 +9,50 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-02 — 전체 점검 수정 (보안 · 해시체인 · 수집 정합성)
+
+### Security
+- 운영 모드(`MORI_DEMO_MODE=false`/`MORI_PROFILE=production`)에서 역할별 데모 계정(`security/monitor/auditor/helpdesk`, 비밀번호 1234) 제거 — admin 만 남는다.
+- GitHub OIDC 인제스트는 `MORI_OIDC_ALLOWED_REPOS` 또는 `MORI_OIDC_ALLOWED_OWNER` 필수(둘 다 비면 401).
+- 위험평가·위험 예외 저장/해제는 admin·security 전용, 기록 행위자(`*_by`)는 로그인 세션 사용자로 확정(본문 위조 무시).
+- 로그인 잠금·요청 제한이 `X-Forwarded-For` 를 믿지 않는다(프록시 뒤에선 uvicorn `--forwarded-allow-ips`).
+- LDAP 로그인/계정 관리의 uid 를 안전 문자로 제한(필터·DN 인젝션 차단), 로컬 비밀번호 상수시간 비교, 빈 비밀번호 항목 로그인 불가.
+- LDAP 사용자 역할 변경·삭제·비밀번호 재설정 시 그 사용자의 기존 세션 즉시 폐기.
+- `MORI_SESSION_BACKEND=postgres` 세션은 매 요청 DB 기준 판정 — 다른 인스턴스의 로그아웃·폐기가 즉시 반영.
+- `/ingest/*` 세션 폴백은 admin·security + Origin(CSRF) 검사, 토큰은 상수시간 비교. 감사로그 POST 는 UI 이벤트(`TAB_SWITCH`·`QUERY`·`INTERPRET`)만 허용.
+- 자산 CSV 수식 인젝션 방지, 증적 번들 ZIP 경로 탈출 방지, 키를 가진 검증자에게 미서명 매니페스트는 실패.
+
+### Fixed
+- Postgres 감사로그 체인 검증이 항상 실패하던 문제(저장 `...Z` vs 조회 `+00:00` 시각 형식) — 거버넌스 이벤트도 DB 세션 TZ 무관하게 UTC 로 읽는다.
+- 동시 요청 시 감사로그·거버넌스 체인이 같은 prev_hash 로 갈라지던 경합(프로세스 내 잠금), 거버넌스 체인 검증이 앞 2000건만 보던 문제.
+- 감사 기준일(as-of) 조회가 날짜만 주면 당일 변경을 빠뜨리던 문자열 비교 → 시각 비교(통제·점검 공용 `replay_history`).
+- 활성(불변) 프레임워크 버전에 카탈로그 재import 로 통제가 추가되던 문제.
+- LDAP 동기화가 Postgres 저장 미지원·`source_syncs` 제약으로 worker 를 종료시키던 문제(`schema/029`), 폴러 1개 실패가 worker 전체를 죽이지 않게.
+- Trivy 가 스캔마다 중복 행을 만들고 취약점이 영원히 열려 있던 문제 — 안정 id + 재스캔에서 사라진 건 `resolved_at` 마감, 화면 집계는 미해결만.
+- Zabbix: 워커 공백 동안 해결된 알림 마감, 매 주기 로그인 세션 로그아웃, 호스트 limit 도달 경고, write-back 세션 만료 시 1회 재로그인.
+- Wazuh(neutral) 알림이 기존 서버 대신 유령 호스트를 만들던 문제 — 매퍼를 저장된 host_aliases 로 시딩.
+- 수집 사이클을 단일 트랜잭션·단일 연결로(엔티티당 연결 제거, 부분 저장 방지), worker 리더 락 연결 끊김 감지·재획득, 부팅 스키마 적용 advisory lock.
+
+### Changed (후속)
+- 화면: 조치 예외 메뉴·일괄 예외 단추는 admin·security 만 표시. 작성자/평가자 칸은 읽기 전용(서버가 로그인 사용자로 기록하는 값을 그대로 보여 줌).
+- 해시체인(감사로그·거버넌스) append 를 저장소 수준 advisory lock 으로 직렬화 — API 를 여러 프로세스로 띄워도 체인이 갈라지지 않는다.
+- 단독 폴러(`--profile pollers`)는 소스별 advisory lock 을 쥔 동안만 폴링하고, 통합 worker 는 단독 폴러가 쥔 소스를 건너뛴다(이중 폴링 방지).
+- Postgres 세션 판정의 DB 확인을 토큰별 5초 캐시 — 타 인스턴스의 로그아웃·폐기는 최대 5초 뒤 반영.
+- Zabbix 호스트는 id 목록 → `MORI_ZABBIX_HOST_LIMIT` 묶음 단위 상세 조회(한도에서 잘리지 않음).
+- Fleet 취약점도 상세(software 목록)를 온전히 받은 호스트 범위에서 재수집에 없으면 `resolved_at` 마감.
+- 세부점검 매칭이 ISO 통제 id(`A.5.1` → 저장형 `a.5.1`)를 찾는다.
+- 증적 승인 스냅샷 upsert 는 DB 에서 `approved→superseded` 표시만 허용(그 외 상태 덮어쓰기 불가).
+- **데모 모드 판정 단일화**(`mori_soc._env.production_mode`) — 데모 = `MORI_DEMO_MODE` 미설정/참 이면서 `MORI_PROFILE≠production`.
+  데모 계정(1234) 생성·로그인 화면 '데모 환경' 띠·`/design/components` 미리보기·스키마 fail-fast 가 모두 같은 판정을 따른다
+  (예전엔 미설정이면 1234 계정은 있는데 데모 띠는 없었고, `MORI_PROFILE=production` 이어도 띠·미리보기가 열렸다).
+- **데모에서 이번 수정이 보이게** — 관리 콘솔 › 통합 이력 로그 상단에 감사로그 해시체인 검증 줄(정상/깨짐·위치).
+  샘플 데이터에 워커 공백 중 해결된 Zabbix 알림(al-09)·재스캔에서 사라진 취약점(v-09 trivy·v-10 fleet, 해결)·LDAP 수집 상태 추가.
+  `mori-start-demo.sh` 는 인증 켜진 데모에서도 로그인 쿠키로 사고·분류를 시드하고, security 계정으로 위험평가·수용·예외를 기록(행위자=로그인 사용자).
+  위험 요약·위험 등록부는 해결된 취약점을 빼고 센다.
+
+### Removed
+- 루트 일회용 하네스 `_routes_snapshot.py`·`_routes_baseline.json`·`_verify_templates.py`·`_scan_i18n_gaps.py`.
+
 ## [Unreleased] — 2026-07-20 — 전 UI 토스(Toss) 스타일 개편 (진행 중)
 
 ### Changed
