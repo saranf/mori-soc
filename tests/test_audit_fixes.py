@@ -168,8 +168,7 @@ except ImportError:  # pragma: no cover
     _FASTAPI = False
 
 
-@unittest.skipUnless(_FASTAPI, "requires fastapi")
-class RouteFixes(unittest.TestCase):
+class _RouteBase(unittest.TestCase):
     def setUp(self) -> None:
         import os
 
@@ -201,6 +200,9 @@ class RouteFixes(unittest.TestCase):
             self.assertEqual(cl.post("/auth/login", json={"username": role, "password": "1234"}).status_code, 200)
             self.c[role] = cl
 
+
+@unittest.skipUnless(_FASTAPI, "requires fastapi")
+class RouteFixes(_RouteBase):
     def test_risk_acceptance_is_admin_security_only_and_actor_from_session(self) -> None:
         body = {"treatment": "accept", "assessed_by": "ciso"}
         self.assertEqual(self.c["helpdesk"].put("/vulnerabilities/v-1/risk", json=body).status_code, 403)
@@ -240,3 +242,105 @@ class DemoModeConsistency(unittest.TestCase):
             with patch.dict(os.environ, env):
                 self.assertEqual(not production_mode(), demo, env)
                 self.assertEqual('class="env-band"' in render_login_html(), demo, env)
+
+
+class SecondAuditFixes(unittest.TestCase):
+    """2차 점검(보안·성능) 수정 회귀 테스트."""
+
+    def test_ldap_cannot_take_over_local_password_account(self) -> None:
+        cfg = AuthConfig("ldap://x", "", "", "", "uid", True, "admin", "S3cure!", True)
+        users = {"admin": {"password": "S3cure!", "role": "admin"}, "kim": {"password": "", "role": "security"}}
+        with patch("mori_soc.api.auth.ldap_verify", return_value=True):
+            self.assertFalse(verify_credentials("admin", "attacker-pw", cfg, users))  # 디렉터리의 uid=admin 무시
+            self.assertTrue(verify_credentials("admin", "S3cure!", cfg, users))
+            self.assertTrue(verify_credentials("kim", "dir-pw", cfg, users))           # LDAP 계정(역할만 로컬)
+
+    def test_weak_ldap_bind_password_flagged_only_when_ldap_on(self) -> None:
+        import os
+
+        from mori_soc.api.server import _warn_insecure_defaults
+        with patch.dict(os.environ, {"MORI_LDAP_BIND_PW": "admin", "MORI_LDAP_ENABLED": "false"}):
+            self.assertNotIn("MORI_LDAP_BIND_PW", _warn_insecure_defaults())
+        with patch.dict(os.environ, {"MORI_LDAP_BIND_PW": "admin", "MORI_LDAP_ENABLED": "true"}):
+            self.assertIn("MORI_LDAP_BIND_PW", _warn_insecure_defaults())
+
+    def test_docs_url_rejects_script_and_protocol_relative_links(self) -> None:
+        from mori_soc.api.payloads import (
+            _default_dashboard_preferences,
+            _merge_dashboard_preferences,
+        )
+        cur = _default_dashboard_preferences()
+        for bad in ("javascript:alert(1)", "data:text/html,x", "//evil.example"):
+            with self.assertRaises(ValueError, msg=bad):
+                _merge_dashboard_preferences(cur, {"docs_url": bad})
+        self.assertEqual(_merge_dashboard_preferences(cur, {"docs_url": "/guides"})["docs_url"], "/guides")
+
+    def test_recent_activity_keeps_newest_first(self) -> None:
+        from mori_soc.api.payloads import _recent_activity
+        from mori_soc.models import Alert
+        from mori_soc.services.query_service import InMemoryQueryStore
+        t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        store = InMemoryQueryStore(alerts=[Alert(alert_id=f"a{i}", source="wazuh", observed_at=t0 + timedelta(minutes=i),
+                                                 message=str(i), severity="low") for i in range(30)])
+        self.assertEqual([r["record_id"] for r in _recent_activity(store, 3)], ["a29", "a28", "a27"])
+
+    def test_rate_limit_exact_path_does_not_cover_admin_routes(self) -> None:
+        from mori_soc.api.ratelimit import _limit_for
+        self.assertIsNotNone(_limit_for("/auth/signup-request"))
+        self.assertIsNone(_limit_for("/auth/signup-requests/abc"))
+        self.assertIsNotNone(_limit_for("/ingest/trivy"))
+
+
+@unittest.skipUnless(_FASTAPI, "requires fastapi")
+class SecondAuditRouteFixes(_RouteBase):
+    """역할 검사가 화면이 아니라 서버에 있는지(2차 점검)."""
+
+    def test_asset_owner_writes_are_admin_security_only(self) -> None:
+        body = {"hostname": "db-01", "importance": "하", "exception_until": "2099-12-31"}
+        self.assertEqual(self.c["helpdesk"].post("/assets/owners", json=body).status_code, 403)
+        self.assertEqual(self.c["helpdesk"].delete("/assets/owners/db-01").status_code, 403)
+        self.assertEqual(self.c["security"].post("/assets/owners", json=body).status_code, 200)
+
+    def test_triage_needs_tab_and_records_session_actor(self) -> None:
+        self.assertEqual(self.c["helpdesk"].patch("/alerts/x/triage", json={"status": "resolved"}).status_code, 403)
+        r = self.c["monitor"].patch("/alerts/x/triage", json={"status": "reviewing", "actor": "ciso"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["triage"]["changed_by"], "monitor")
+
+    def test_incident_and_plan_writes_gated_and_attributed(self) -> None:
+        self.assertEqual(self.c["helpdesk"].post("/incidents", json={"title": "t"}).status_code, 403)
+        r = self.c["helpdesk"].put("/assets/plans/h1", json={"text": "패치", "updated_by": "ciso"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["updated_by"], "helpdesk")
+
+    def test_risk_reads_are_admin_security_only(self) -> None:
+        hd = self.c["helpdesk"]
+        self.assertEqual(hd.get("/vulnerabilities/risk-summary").status_code, 403)
+        self.assertEqual(hd.get("/vulnerabilities/v-1/risk").status_code, 403)
+        self.assertEqual(hd.get("/compliance/reports/risk_register").status_code, 403)
+        self.assertEqual(hd.get("/compliance/reports/account_privilege").status_code, 403)
+        ids = {r["id"] for r in hd.get("/compliance/reports").json()["report_types"]}
+        self.assertNotIn("risk_register", ids)
+        self.assertEqual(self.c["security"].get("/vulnerabilities/risk-summary").status_code, 200)
+
+    def test_privileged_accounts_need_account_role_or_assigned_owner(self) -> None:
+        self.assertEqual(self.c["helpdesk"].get("/accounts/host/db-01/privileged").status_code, 403)
+        self.c["admin"].post("/assets/owners", json={"hostname": "db-01", "owner": "helpdesk"})
+        self.assertEqual(self.c["helpdesk"].get("/accounts/host/db-01/privileged").status_code, 200)
+
+    def test_anonymous_health_hides_recon_details(self) -> None:
+        from fastapi.testclient import TestClient
+        body = TestClient(self.app).get("/health").json()
+        self.assertEqual(set(body), {"status", "database"})
+        self.assertIn("insecure_defaults", self.c["admin"].get("/health").json())
+
+    def test_chunked_body_without_length_is_refused(self) -> None:
+        r = self.c["admin"].post("/ingest/trivy", content=iter([b'{"Results": []}']),
+                                 headers={"Content-Type": "application/json"})
+        self.assertEqual(r.status_code, 411)
+
+    def test_signup_fields_are_capped(self) -> None:
+        from fastapi.testclient import TestClient
+        TestClient(self.app).post("/auth/signup-request", json={"name": "n" * 5000, "email": "e@x.com", "reason": "r" * 9000})
+        req = self.c["admin"].get("/auth/signup-requests").json()["requests"][-1]
+        self.assertEqual((len(req["name"]), len(req["reason"])), (100, 1000))

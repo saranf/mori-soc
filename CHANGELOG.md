@@ -9,6 +9,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-03 — 2차 점검 수정 (보안 · 성능)
+
+### Security
+- 비밀번호가 있는 로컬 계정(admin 등) 이름은 LDAP 로 인증하지 않는다 — 디렉터리에 같은 uid 를 만들어 admin 역할을 가로채던 경로 차단.
+  LDAP 를 켰을 때 바인드 비밀번호가 `admin`·`mori` 등 기본값이면 운영 부팅 거부. phpLDAPadmin 은 `127.0.0.1` 에만 연다.
+- 자산 담당자·중요도·예외 기한 저장/삭제는 admin·security 전용(삭제도 감사 기록).
+- 알림 분류·사고·조치계획: 그 탭 권한이 있는 사용자만 쓰기, 처리자는 본문 `actor` 가 아니라 로그인 사용자(Zabbix ack 코멘트 포함).
+- 위험평가 조회·위험 요약·위험 대장 보고서는 admin·security 전용, 계정 권한 보고서는 계정 열람 역할 전용(보고서 목록에서도 숨김).
+- 호스트 특권 계정 목록은 계정 열람 역할 또는 admin·security 가 지정한 그 호스트 담당자만.
+- 무인증 `/health` 는 상태·DB 도달 여부만(약한 기본값 목록·DB 오류 원문은 admin·security 에게만). `/health/ready` 오류 원문 제거.
+- 길이 없는 chunked 본문 거부(411), 가입 신청은 분당 10회·대기 500건·필드 길이 상한.
+- 증적 승인: 클라이언트가 보낸 PDF 해시를 받지 않음, 직무분리(SoD) 설정 시 검토자 본인 승인 금지(거버넌스와 같은 설정).
+- 웹훅은 리다이렉트를 따라가지 않음, `docs_url` 은 http(s)·사이트 경로만.
+- 엔드포인트·계정 수집 스크립트는 공유 `/tmp` 대신 실행 전용 임시 폴더 사용(심어 둔 패키지가 root 로 설치되던 경로 차단).
+
+### Performance
+- 조회 스냅샷 캐시 기본 10초(`MORI_QUERY_CACHE_TTL`, 0 이면 끔) — 홈 화면 1회에 DB 전체 로드 ~6회였다.
+- 스냅샷에서 화면이 안 쓰는 원본 JSON(`raw_payload`·`result_json`) 제외(code_review 알림만 유지).
+- `/alerts` 는 최근 7일(`?days=` 최대 90) + 검토 중 알림만. `/health` 는 무인증일 때 DB 전체 로드 안 함.
+- 자산·최근 활동·증적 공백·증적 신선도 계산의 반복 전체 탐색 제거, 승인 이력은 쿼리 1회.
+- 정기 증적 스냅샷은 화면 요청 대신 백그라운드에서, 여러 API 프로세스 중 하나만(advisory lock).
+- 조회 저장소 DB 연결 풀(`psycopg[pool]`, `MORI_DB_POOL_MAX` 기본 10). 자산 감사 기록 메모리 사본은 최근 2000건(조회는 DB 전체).
+
 ## [Unreleased] — 2026-12-02 — 전체 점검 수정 (보안 · 해시체인 · 수집 정합성)
 
 ### Security

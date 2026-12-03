@@ -28,12 +28,19 @@ class QueryCacheTest(unittest.TestCase):
             return f"svc-{state['n']}"
         return factory, state
 
-    def test_disabled_by_default_calls_every_time(self) -> None:
+    def test_cached_by_default(self) -> None:
         factory, state = self._counting_factory()
         with env(MORI_QUERY_CACHE_TTL=None):
             get = make_service_getter(None, factory, lambda: "default")
             a, b = get(), get()
-        self.assertNotEqual(a, b)          # 매번 새 스냅샷
+        self.assertEqual(a, b)             # 기본 10초 — 화면 1회의 여러 호출이 스냅샷 1번
+        self.assertEqual(state["n"], 1)
+
+    def test_zero_disables_cache(self) -> None:
+        factory, state = self._counting_factory()
+        with env(MORI_QUERY_CACHE_TTL="0"):
+            get = make_service_getter(None, factory, lambda: "default")
+            get(); get()
         self.assertEqual(state["n"], 2)
 
     def test_ttl_caches_within_window(self) -> None:
