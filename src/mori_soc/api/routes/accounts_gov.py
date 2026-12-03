@@ -36,9 +36,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         return ctx.session_role(request)   # C1 공용 추출
 
     def _require_gov(request: Request) -> str:
-        # 열람 역할은 동적(admin 이 조정) — 고정 set 이 아니라 여기서 직접 검사.
-        if ctx.auth_enabled and _gov_role(request) not in parse_account_view_roles(ctx.settings):
-            raise HTTPException(status_code=403, detail="계정 거버넌스 열람 권한이 없습니다. (admin이 역할 조정 가능)")
+        ctx.require_account_view(request)  # 열람 역할은 동적(admin 이 조정)
         return ctx.session_username(request)
 
     def _require_admin(request: Request) -> str:
@@ -225,8 +223,18 @@ def register_accounts_gov(ctx: RouteContext) -> None:
 
     @app.get("/accounts/host/{host_key}/privileged", tags=["Accounts"])
     def host_privileged_accounts(host_key: str, request: Request) -> dict[str, Any]:
-        """호스트의 특권/sudo 계정 + 승인 상태 (서버 팝업 승인요청용). 로그인 필요."""
-        _require_login(request)
+        """호스트의 특권/sudo 계정 + 승인 상태 (서버 팝업 승인요청용).
+
+        계정 열람 역할, 또는 admin·security 가 지정한 그 호스트의 담당자(asset_owners.owner)만.
+        프로필의 담당 서버(assigned_servers)는 본인이 적는 값이라 권한 근거로 쓰지 않는다.
+        """
+        uname = _require_login(request)
+        try:
+            ctx.require_account_view(request)
+        except HTTPException:
+            owner = str((ctx.asset_owners or {}).get(host_key, {}).get("owner", "")).strip()
+            if not uname or owner != uname:
+                raise
         ov = _overview()
         rows = [a for a in ov["accounts"] if a["host_key"] == host_key and a.get("is_privileged")]
 

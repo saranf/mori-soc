@@ -250,8 +250,13 @@ def verify_credentials(
     config: AuthConfig,
     local_users: dict[str, dict[str, str]],
 ) -> bool:
-    """LDAP(설정 시) → 로컬 계정 순으로 인증."""
-    if config.ldap_enabled:
+    """LDAP(설정 시) → 로컬 계정 순으로 인증.
+
+    비밀번호를 가진 로컬 계정(admin 등) 이름은 로컬 비밀번호로만 인증한다 — 디렉터리에 같은 uid 를
+    만들 수 있는 사람이 로컬 admin 역할을 가로채지 못하게(역할은 이름으로 조회되므로).
+    """
+    user = local_users.get(username)
+    if config.ldap_enabled and not (user and user.get("password")):
         try:
             if ldap_verify(
                 username,
@@ -265,7 +270,6 @@ def verify_credentials(
                 return True
         except Exception:
             pass
-    user = local_users.get(username)
     return user is not None and bool(user["password"]) and hmac.compare_digest(
         str(user["password"]).encode(), str(password).encode())
 

@@ -6,11 +6,13 @@ explicitly. Dependency direction: ``i18n -> templates -> payloads -> server``.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -483,13 +485,19 @@ def build_assets_payload(
             zabbix_host_ids.add(hid)
 
     hostnames = {h.host_id: h.hostname for h in store.hosts}
+    # 호스트마다 전체 목록을 다시 훑지 않게 한 번에 묶는다(호스트 100 × 결과 5만 = 요청당 500만 회였다).
+    qr_counts = Counter(qr.host_id for qr in store.query_results)
+    zbx_obs: dict[str, list[Any]] = {}
+    for o in store.observations:
+        if o.source == "zabbix":
+            zbx_obs.setdefault(o.host_id, []).append(o)
 
     # Fleet hosts (PC assets) — PC는 자산 분류 불필요, 담당자만 표시
     fleet_hosts = []
     for host in store.hosts:
         if host.host_id not in fleet_host_ids:
             continue
-        qr_count = sum(1 for qr in store.query_results if qr.host_id == host.host_id)
+        qr_count = qr_counts[host.host_id]
         owner_info = owners.get(host.hostname, {})
         plan = plans.get(host.host_id, {})
         fleet_hosts.append({
@@ -516,8 +524,7 @@ def build_assets_payload(
     for host in store.hosts:
         if host.host_id not in zabbix_host_ids:
             continue
-        obs = [o for o in store.observations if o.host_id == host.host_id and o.source == "zabbix"]
-        obs.sort(key=lambda o: o.observed_at, reverse=True)
+        obs = sorted(zbx_obs.get(host.host_id, []), key=lambda o: o.observed_at, reverse=True)
         classification = classify_server_as_dict(host.hostname)
         owner_info = owners.get(host.hostname, {})
         plan = plans.get(host.host_id, {})
@@ -739,6 +746,10 @@ def _merge_dashboard_preferences(current: Mapping[str, Any], payload: Mapping[st
         docs_url = payload.get("docs_url")
         if not isinstance(docs_url, str) or not docs_url.strip():
             raise ValueError("docs_url must be a non-empty string")
+        # 링크로 그려지는 값 — javascript:/data: 스킴이면 누르는 순간 스크립트가 실행된다.
+        _d = docs_url.strip().lower()
+        if not (_d.startswith(("https://", "http://")) or (_d.startswith("/") and not _d.startswith("//"))):
+            raise ValueError("docs_url must be an http(s) URL or a site path")
         merged["docs_url"] = docs_url.strip()
 
     user_dashboard = payload.get("user_dashboard")
@@ -1013,56 +1024,32 @@ def _host_source_url(host_id: str, hostname: str) -> str | None:
 
 
 def _recent_activity(store: InMemoryQueryStore, limit: int = 10) -> list[dict[str, Any]]:
+    # 최신 limit 건을 먼저 고르고 그것만 dict·Grafana 링크로 만든다(전 기록 링크 생성 후 10건만 쓰던 낭비 제거).
+    # nlargest 는 sorted(reverse=True)[:n] 와 같아 동률 순서(알림→질의→관측)도 그대로다.
+    rows = [("alert", a) for a in store.alerts] + [("query_result", r) for r in store.query_results] \
+        + [("observation", o) for o in store.observations]
     activity: list[dict[str, Any]] = []
-    for alert in store.alerts:
-        activity.append(
-            {
-                "entity_type": "alert",
-                "record_id": alert.alert_id,
-                "host_id": alert.host_id,
-                "source": alert.source,
-                "summary": alert.message,
-                "severity": alert.severity,
-                "observed_at": _isoformat(alert.observed_at),
-                "grafana_url": _grafana_explore_url(alert.host_id, getattr(alert, "raw_ref", None)),
-                "sort_at": alert.observed_at,
-            }
-        )
-    for result in store.query_results:
-        activity.append(
-            {
-                "entity_type": "query_result",
-                "record_id": result.query_result_id,
-                "host_id": result.host_id,
-                "source": result.source,
-                "summary": result.query_name or "fleet_query",
-                "severity": None,
-                "observed_at": _isoformat(result.observed_at),
-                "grafana_url": _grafana_explore_url(result.host_id, getattr(result, "raw_ref", None)),
-                "sort_at": result.observed_at,
-            }
-        )
-    for observation in store.observations:
-        value = observation.metric_value or "-"
-        suffix = observation.unit or ""
-        activity.append(
-            {
-                "entity_type": "observation",
-                "record_id": observation.observation_id,
-                "host_id": observation.host_id,
-                "source": observation.source,
-                "summary": f"{observation.observation_type}:{observation.metric_name}={value}{suffix}",
-                "severity": observation.severity,
-                "observed_at": _isoformat(observation.observed_at),
-                "grafana_url": _grafana_explore_url(observation.host_id, getattr(observation, "raw_ref", None)),
-                "sort_at": observation.observed_at,
-            }
-        )
-    activity.sort(key=lambda item: item["sort_at"], reverse=True)
-    trimmed = activity[:limit]
-    for item in trimmed:
-        item.pop("sort_at", None)
-    return trimmed
+    for kind, rec in heapq.nlargest(limit, rows, key=lambda kr: kr[1].observed_at):
+        if kind == "alert":
+            record_id, summary, severity = rec.alert_id, rec.message, rec.severity
+        elif kind == "query_result":
+            record_id, summary, severity = rec.query_result_id, rec.query_name or "fleet_query", None
+        else:
+            value, suffix = rec.metric_value or "-", rec.unit or ""
+            record_id = rec.observation_id
+            summary = f"{rec.observation_type}:{rec.metric_name}={value}{suffix}"
+            severity = rec.severity
+        activity.append({
+            "entity_type": kind,
+            "record_id": record_id,
+            "host_id": rec.host_id,
+            "source": rec.source,
+            "summary": summary,
+            "severity": severity,
+            "observed_at": _isoformat(rec.observed_at),
+            "grafana_url": _grafana_explore_url(rec.host_id, getattr(rec, "raw_ref", None)),
+        })
+    return activity
 
 
 def _recommended_queries() -> list[dict[str, Any]]:
@@ -1120,6 +1107,16 @@ def _optional_string(value: object) -> str | None:
     return value or None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """웹훅은 리다이렉트를 따라가지 않는다 — 등록 검사(https)를 3xx 로 우회해 내부 http 주소를 치게 하는 것 차단."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_WEBHOOK_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _send_slack_message(webhook_url: str, text: str) -> tuple[bool, str]:
     """Slack Incoming Webhook으로 메시지를 전송한다. (ok, error_message) 반환."""
     try:
@@ -1130,7 +1127,7 @@ def _send_slack_message(webhook_url: str, text: str) -> tuple[bool, str]:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with _WEBHOOK_OPENER.open(req, timeout=5) as resp:
             return resp.status == 200, ""
     except urllib.error.HTTPError as exc:
         return False, f"HTTP {exc.code}: {exc.reason}"

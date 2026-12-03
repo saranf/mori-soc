@@ -38,6 +38,10 @@
 #   MORI_INGEST_TOKEN   (선택) 인제스트 토큰(서버의 MORI_INGEST_TOKEN 과 동일)
 # ============================================================================
 set -euo pipefail
+# 내려받은 패키지·바이너리는 이 실행 전용 임시 폴더에만 — 공유 /tmp 에서 고르면 다른 로컬 사용자가
+# 심어 둔 .deb/fleetctl 이 root 로 설치될 수 있다.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 
 ZBX_SERVER="${MORI_ZABBIX_SERVER:-}"
 ZBX_PORT="${MORI_ZABBIX_PORT:-10051}"
@@ -173,8 +177,8 @@ if [ "$SKIP_ZABBIX" != "1" ]; then
       apt)
         . /etc/os-release 2>/dev/null || true
         DIST="${ID:-ubuntu}"; REL="${VERSION_ID:-24.04}"
-        curl -fsSL "https://repo.zabbix.com/zabbix/7.4/release/${DIST}/pool/main/z/zabbix-release/zabbix-release_latest_7.4+${DIST}${REL}_all.deb" -o /tmp/zabbix-release.deb \
-          && $SUDO dpkg -i /tmp/zabbix-release.deb && $SUDO apt-get update -y && $SUDO apt-get install -y zabbix-agent2 \
+        curl -fsSL "https://repo.zabbix.com/zabbix/7.4/release/${DIST}/pool/main/z/zabbix-release/zabbix-release_latest_7.4+${DIST}${REL}_all.deb" -o "$WORK/zabbix-release.deb" \
+          && $SUDO dpkg -i "$WORK/zabbix-release.deb" && $SUDO apt-get update -y && $SUDO apt-get install -y zabbix-agent2 \
           || warn "Zabbix repo/agent 설치 실패 — 배포판 버전 확인 후 수동 설치"
         ;;
       dnf|yum)
@@ -217,8 +221,8 @@ install_fleetctl() {
   url=$(curl -fsSL https://api.github.com/repos/fleetdm/fleet/releases/latest 2>/dev/null \
         | grep -oE 'https://[^"]*fleetctl_[^"]*_linux\.tar\.gz' | head -1)
   [ -n "$url" ] || return 1
-  curl -fsSL "$url" -o /tmp/fleetctl.tar.gz 2>/dev/null && tar -xzf /tmp/fleetctl.tar.gz -C /tmp 2>/dev/null \
-    && $SUDO install -m 0755 "$(find /tmp -name fleetctl -type f 2>/dev/null | head -1)" /usr/local/bin/fleetctl 2>/dev/null \
+  curl -fsSL "$url" -o "$WORK/fleetctl.tar.gz" 2>/dev/null && tar -xzf "$WORK/fleetctl.tar.gz" -C "$WORK" 2>/dev/null \
+    && $SUDO install -m 0755 "$(find "$WORK" -name fleetctl -type f 2>/dev/null | head -1)" /usr/local/bin/fleetctl 2>/dev/null \
     && command -v fleetctl >/dev/null 2>&1
 }
 
@@ -232,8 +236,8 @@ if [ "$SKIP_FLEET" != "1" ]; then
     if install_fleetctl; then
       case "$PKG" in apt) FTYPE=deb ;; dnf|yum) FTYPE=rpm ;; brew) FTYPE=pkg ;; *) FTYPE=deb ;; esac
       log "fleetctl package 생성 (type=$FTYPE)..."
-      ( cd /tmp && fleetctl package --type="$FTYPE" --fleet-url="$FLEET_URL" --enroll-secret="$FLEET_SECRET" >/dev/null 2>&1 ) || warn "fleetctl package 생성 실패(인터넷/버전 확인)"
-      PKGFILE=$(ls -t /tmp/fleet-osquery*."$FTYPE" 2>/dev/null | head -1)
+      ( cd "$WORK" && fleetctl package --type="$FTYPE" --fleet-url="$FLEET_URL" --enroll-secret="$FLEET_SECRET" >/dev/null 2>&1 ) || warn "fleetctl package 생성 실패(인터넷/버전 확인)"
+      PKGFILE=$(ls -t "$WORK"/fleet-osquery*."$FTYPE" 2>/dev/null | head -1)
       if [ -n "${PKGFILE:-}" ]; then
         case "$PKG" in
           apt) $SUDO dpkg -i "$PKGFILE" 2>/dev/null || $SUDO apt-get -f install -y ;;
@@ -290,9 +294,9 @@ if [ "$SKIP_TRIVY" != "1" ]; then
       if [ -n "${MORI_INGEST_URL:-}" ]; then
         log "MORI 로 Trivy 리포트 전송 → ${MORI_INGEST_URL%/}/ingest/trivy"
         AUTH=(); [ -n "${MORI_INGEST_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer ${MORI_INGEST_TOKEN}")
-        code=$(curl -s -o /tmp/mori_ingest_resp -w "%{http_code}" -X POST "${MORI_INGEST_URL%/}/ingest/trivy" \
+        code=$(curl -s -o "$WORK/mori_ingest_resp" -w "%{http_code}" -X POST "${MORI_INGEST_URL%/}/ingest/trivy" \
           -H "Content-Type: application/json" "${AUTH[@]}" --data-binary "@$OUT" 2>/dev/null || echo 000)
-        if [ "$code" = "200" ]; then ok "MORI 인제스트 성공: $(cat /tmp/mori_ingest_resp 2>/dev/null)"
+        if [ "$code" = "200" ]; then ok "MORI 인제스트 성공: $(cat "$WORK/mori_ingest_resp" 2>/dev/null)"
         else warn "MORI 인제스트 실패(HTTP $code) — MORI_INGEST_URL/토큰 확인 또는 수동 scp"; fi
       fi
     fi

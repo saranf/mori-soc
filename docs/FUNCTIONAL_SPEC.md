@@ -306,7 +306,7 @@ Security Visibility Platform은 조직의 IT 환경을 중앙에서 모니터링
 | Scalability | 수백 대 시스템 확장 가능. 세션·상태 Postgres 영속으로 다중 인스턴스 토대 마련(옵트인) |
 | Availability | 중앙 시스템 24/7 운영. 재기동에도 로그인 세션 유지(`MORI_SESSION_BACKEND=postgres`) |
 | Security | RBAC 기반 접근 제어. **운영 안전 부팅 게이트**(`MORI_PROFILE=production`): 인증·강한 시크릿·HTTPS 미비 시 부팅 거부(fail-closed). 증적 무결성(content hash·HMAC 서명·append-only 원장) |
-| Performance | 쿼리 스냅샷 **옵트인 TTL 캐시**(`MORI_QUERY_CACHE_TTL`)로 대시보드 풀스냅샷 부하 완화 |
+| Performance | 쿼리 스냅샷 **TTL 캐시**(`MORI_QUERY_CACHE_TTL`, 기본 10초 · 0 이면 끔)로 대시보드 풀스냅샷 부하 완화 |
 | i18n | UI 한/영 전환 + **산출물 언어 일치**: 증적 PDF 는 UI 언어(ko/en)를 따라 렌더(잔여 PDF는 §7 계획) |
 | Log Retention | 최소 90일 로그 보관 |
 

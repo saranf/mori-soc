@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -217,13 +218,19 @@ def register_compliance(ctx: RouteContext) -> None:
 
     @app.get("/compliance/pdca", tags=["Compliance"])
     def compliance_pdca_summary() -> dict[str, Any]:
-        """Compliance PDCA 대시보드 요약 데이터."""
+        """Compliance PDCA 대시보드 요약 데이터.
+
+        화면 목록은 앞(기한 초과 우선) 500건까지 — 개수(pending_count 등)는 전체 기준, 전체 목록은 CSV 로.
+        """
         try:
-            return build_pdca_payload(
+            payload = build_pdca_payload(
                 get_query_service(),
                 vuln_actions=vuln_actions,
                 alert_triage=triage_store,
             )
+            payload["pending_truncated"] = len(payload["pending_remediations"]) > 500
+            payload["pending_remediations"] = payload["pending_remediations"][:500]
+            return payload
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
 
@@ -237,7 +244,8 @@ def register_compliance(ctx: RouteContext) -> None:
         """
         _require_ev(request)
         try:
-            pdca = build_pdca_payload(get_query_service(), vuln_actions=vuln_actions, alert_triage=triage_store)
+            svc = get_query_service()   # PDCA·대사 두 계산이 같은 스냅샷을 쓴다(따로 받으면 DB 전체 로드 2회)
+            pdca = build_pdca_payload(svc, vuln_actions=vuln_actions, alert_triage=triage_store)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"evidence gaps unavailable: {exc}") from exc
 
@@ -262,7 +270,7 @@ def register_compliance(ctx: RouteContext) -> None:
         unmapped = 0
         access_uncovered = 0
         try:
-            cross = build_crosscheck_payload(get_query_service())
+            cross = build_crosscheck_payload(svc)
             for chk in cross.get("checks", []) or []:
                 if chk.get("id") == "source_coverage":
                     unmapped = int(chk.get("uncovered_hosts", 0) or 0)
@@ -307,10 +315,14 @@ def register_compliance(ctx: RouteContext) -> None:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"control catalog unavailable: {exc}") from exc
 
-    def _control_evidence_state(control_id: str) -> tuple[bool, str]:
-        """통제 증적 '집합'의 존재 여부 + aggregate content_hash. 증적이 하나라도 바뀌면 해시가 달라진다."""
+    def _control_evidence_state(control_id: str, recs: list[dict[str, Any]] | None = None) -> tuple[bool, str]:
+        """통제 증적 '집합'의 존재 여부 + aggregate content_hash. 증적이 하나라도 바뀌면 해시가 달라진다.
+
+        ``recs`` 를 주면(이미 통제별로 묶어 둔 경우) 전체 증적을 다시 훑지 않는다.
+        """
         import hashlib as _h
-        recs = [v for v in ctx.control_evidence.values() if str(v.get("control_id")) == control_id]
+        if recs is None:
+            recs = [v for v in ctx.control_evidence.values() if str(v.get("control_id")) == control_id]
         if not recs:
             return False, ""
         parts = sorted(str(r.get("content_hash") or r.get("id") or "") for r in recs)
@@ -362,9 +374,11 @@ def register_compliance(ctx: RouteContext) -> None:
                 by_control.setdefault(cid, []).append(rec)
 
         out: list[dict[str, Any]] = []
+        # 승인 이력은 쿼리 한 번(통제마다 연결 65번이던 것), 해시는 묶어 둔 증적으로.
+        all_approvals = repo.load_evidence_approvals_for(sorted(by_control)) if repo is not None else {}
         for cid, recs in sorted(by_control.items()):
-            approvals = repo.load_evidence_approvals(cid) if repo is not None else []
-            _, cur_hash = _control_evidence_state(cid)
+            approvals = all_approvals.get(cid, [])
+            _, cur_hash = _control_evidence_state(cid, recs)
             status, current = _current_approval_status(approvals, cur_hash)
             fr = compute_freshness(recs, now_iso, approval=current, approval_status=status)
             fr["control_id"] = cid
@@ -484,11 +498,14 @@ def register_compliance(ctx: RouteContext) -> None:
             raise HTTPException(status_code=400, detail=f"{current_status} → {target} 전이는 허용되지 않습니다.")
         now = _dt.now(tz=_tz.utc).isoformat()
         actor = (ctx.get_session_username(request) if ctx.get_session_username else "") or "unknown"
+        if target == "approved":
+            ctx.require_not_self_approval(str((current or {}).get("reviewer") or ""), actor, "증적 승인")
         approval = build_approval(
             control_id=control_id, evidence_id=control_id,
             content_hash=cur_hash, version=cur_hash[:12],
             status=target, actor=actor, reason=str(payload.get("reason", "")),
-            pdf_hash=str(payload.get("pdf_sha256", "")),
+            # pdf_sha256 은 클라이언트가 보낸 값을 받지 않는다(서버가 검증 못 한 해시를 '승인본'으로 고정 금지).
+            # 승인 대상은 서버가 계산한 content_hash 다.
             prev_approval_id=str((current or {}).get("approval_id") or ""),
             now=now)
         if repo is not None:
@@ -1419,14 +1436,33 @@ def register_compliance(ctx: RouteContext) -> None:
             ctx.log_action(user or "system", "EVIDENCE_SNAPSHOT_BULK", f"{kind}: {count}건 ({scope})")
         return count
 
-    def _maybe_run_scheduled_snapshot() -> None:
-        """부팅/열람 시 일정 도래하면 일괄 스냅샷(최선노력, 실패해도 무시)."""
-        try:
+    _snap_busy = threading.Lock()
+
+    def _scheduled_snapshot_job() -> None:
+        def _once() -> None:
+            # 다른 프로세스가 방금 돌렸을 수 있다 — DB 의 마지막 실행 시각으로 다시 판단(중복 증적 방지).
+            if ctx.state_repo is not None:
+                last = ctx.state_repo.load_settings().get(_SNAP_LAST_KEY)
+                if last:
+                    ctx.settings[_SNAP_LAST_KEY] = last
             if _snap_due(datetime.now(tz=timezone.utc)):
                 n = _run_bulk_snapshot("system", "scheduled")
                 logger.info("[evidence] scheduled snapshot ran: %s controls", n)
+        try:
+            if ctx.state_repo is not None:
+                ctx.state_repo.run_exclusive("evidence_snapshot", _once)
+            else:
+                _once()
         except Exception as exc:  # pragma: no cover - best effort
             logger.warning("[evidence] scheduled snapshot skipped: %s", exc)
+        finally:
+            _snap_busy.release()
+
+    def _maybe_run_scheduled_snapshot() -> None:
+        """부팅/열람 시 일정 도래하면 일괄 스냅샷(최선노력) — 화면 요청을 붙잡지 않게 백그라운드로."""
+        if not _snap_due(datetime.now(tz=timezone.utc)) or not _snap_busy.acquire(blocking=False):
+            return
+        threading.Thread(target=_scheduled_snapshot_job, name="mori-evidence-snapshot", daemon=True).start()
 
     @app.get("/controls/evidence-snapshot/config", tags=["Compliance"])
     def get_snapshot_config(request: Request) -> dict[str, Any]:
@@ -1601,8 +1637,18 @@ def register_compliance(ctx: RouteContext) -> None:
 
     # ── Compliance Reports (증적 Export) ────────────────────────────────────
     @app.get("/compliance/reports", tags=["Compliance"])
-    def compliance_reports_list() -> dict[str, Any]:
-        """사용 가능한 증적 리포트 타입 목록."""
+    def compliance_reports_list(request: Request) -> dict[str, Any]:
+        """사용 가능한 증적 리포트 타입 목록 — 이 사용자가 받을 수 있는 것만."""
+        def _can(rt: str) -> bool:
+            try:
+                if rt == "risk_register":
+                    ctx.require_admin_or_security(request, detail="")
+                elif rt == "account_privilege":
+                    ctx.require_account_view(request)
+            except HTTPException:
+                return False
+            return True
+
         labels = {
             "asset_inspection": "자산 점검 리포트",
             "account_privilege": "계정/권한 점검 리포트",
@@ -1620,15 +1666,20 @@ def register_compliance(ctx: RouteContext) -> None:
                     "url_csv": f"/compliance/reports/{rt}?format=csv",
                     "url_pdf": f"/compliance/reports/{rt}?format=pdf",
                 }
-                for rt in REPORT_TYPES
+                for rt in REPORT_TYPES if _can(rt)
             ]
         }
 
     @app.get("/compliance/reports/{report_type}", tags=["Compliance"])
-    def compliance_report_get(report_type: str, format: str = "json") -> Any:
+    def compliance_report_get(report_type: str, request: Request, format: str = "json") -> Any:
         """증적 리포트 생성. format=json|csv|pdf"""
         if report_type not in REPORT_TYPES:
             raise HTTPException(status_code=400, detail=f"Unknown report type: {report_type}. Valid: {', '.join(REPORT_TYPES)}")
+        # 화면 권한과 같은 선 — 위험 대장은 위험평가 역할, 계정 권한 보고서는 계정 열람 역할만.
+        if report_type == "risk_register":
+            ctx.require_admin_or_security(request, detail="위험 대장은 admin/security 전용입니다.")
+        elif report_type == "account_privilege":
+            ctx.require_account_view(request)
         try:
             if report_type == "risk_register":
                 # 위험 대장은 store 밖 risk_register + asset_owners 를 함께 사용

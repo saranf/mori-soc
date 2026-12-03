@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from fastapi import Request
+
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 
@@ -22,12 +24,13 @@ def register_plans(ctx: RouteContext) -> None:
         return action_plans.get(host_id, {"host_id": host_id, "text": "", "target_date": "", "updated_by": "", "updated_at": None})
 
     @app.put("/assets/plans/{host_id}")
-    def plan_upsert(host_id: str, payload: dict[str, Any]) -> Any:
+    def plan_upsert(host_id: str, payload: dict[str, Any], request: Request) -> Any:
+        ctx.require_tab(request, "assets", detail="조치계획은 자산 탭 권한이 있는 사용자만 수정할 수 있습니다.")
         entry = {
             "host_id": host_id,
             "text": str(payload.get("text", "")).strip(),
             "target_date": str(payload.get("target_date", "")).strip(),
-            "updated_by": str(payload.get("updated_by", "")).strip() or "unknown",
+            "updated_by": ctx.actor(request, payload.get("updated_by")),
             "updated_at": _isoformat(datetime.now(tz=timezone.utc)),
         }
         action_plans[host_id] = entry

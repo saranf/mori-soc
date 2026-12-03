@@ -171,6 +171,42 @@ class RouteContext:
             raise HTTPException(status_code=403, detail=detail)
         return role
 
+    def allowed_tabs(self, sess: "dict[str, Any]") -> list[str]:
+        """세션의 열람 가능 탭 — 유저별 설정 우선, 없으면 역할 설정/기본값(/auth/me 와 같은 규칙)."""
+        from mori_soc.api.auth import DEFAULT_ROLE_PERMISSIONS
+        uname, role = sess.get("username", ""), sess.get("role", "user")
+        if uname in self.user_tab_permissions:
+            return list(self.user_tab_permissions[uname])
+        return list(self.role_permissions.get(role, DEFAULT_ROLE_PERMISSIONS.get(role, ["dashboard", "assets", "guides"])))
+
+    def require_tab(self, request: Any, tab: str, *, detail: str) -> None:
+        """그 탭을 쓸 수 있는 사용자만 그 탭의 쓰기 API 를 호출(화면 숨김만으로는 API 가 열려 있다)."""
+        if not self.auth_enabled:
+            return
+        sess = self.session(request)
+        if not sess or tab not in self.allowed_tabs(sess):
+            raise HTTPException(status_code=403, detail=detail)
+
+    def require_account_view(self, request: Any) -> None:
+        """계정 거버넌스 열람 — 역할 목록은 admin 이 조정(account_view_roles). 계정 정보가 나가는 모든 경로 공용."""
+        from mori_soc.api.auth import parse_account_view_roles
+        if self.auth_enabled and self.session_role(request) not in parse_account_view_roles(self.settings):
+            raise HTTPException(status_code=403, detail="계정 거버넌스 열람 권한이 없습니다. (admin이 역할 조정 가능)")
+
+    def require_not_self_approval(self, created_by: str, actor: str, what: str) -> None:
+        """직무분리(SoD, 리뷰 #23) — 작성자/검토자 == 승인자면 409. org 설정 governance_sod 또는
+        MORI_GOVERNANCE_SOD 로 켠다(기본 off). 거버넌스·증적 승인 공용."""
+        import os
+        val = str((self.settings or {}).get("governance_sod", "")
+                  or os.getenv("MORI_GOVERNANCE_SOD", "")).strip().lower()
+        if val in ("1", "true", "yes", "on") and created_by and created_by == actor:
+            raise HTTPException(status_code=409,
+                                detail=f"직무분리(SoD): {what} 은(는) 작성자({created_by})와 다른 사람이 수행해야 합니다.")
+
+    def actor(self, request: Any, claimed: Any = "") -> str:
+        """기록 행위자 — 로그인 세션 사용자 우선(본문 actor/*_by 위조 차단), 인증 off 일 때만 본문값."""
+        return self.session_username(request) or str(claimed or "").strip() or "unknown"
+
     def require_ingest_auth(self, request: Any) -> None:
         """/ingest/* 공통 인증: MORI_INGEST_TOKEN(상수시간 비교) 또는 admin/security 세션.
 

@@ -60,7 +60,9 @@ def register_audit(ctx: RouteContext) -> None:
     @app.get("/admin/audit-log", tags=["Assets"], dependencies=_audit_view)
     def audit_log_list(hostname: str = "", field: str = "") -> Any:
         """자산 담당자/카테고리 변경 이력 조회. admin·security·auditor 전용."""
-        result = list(reversed(asset_audit_log))  # 최신 순
+        # 전체 이력은 DB 정본에서(메모리 사본은 최근 2000건만 유지).
+        full = ctx.state_repo.load_asset_audit_log() if ctx.state_repo is not None else asset_audit_log
+        result = list(reversed(full))  # 최신 순
         if hostname:
             result = [r for r in result if r["hostname"] == hostname]
         if field:

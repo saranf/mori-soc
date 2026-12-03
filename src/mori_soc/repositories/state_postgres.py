@@ -13,6 +13,8 @@ _log = logging.getLogger("mori_soc.state")
 _SCHEMA_LOCK_KEY = 0x4D4F5249_5343  # 'MORISC' — 부팅 스키마 적용 직렬화용 advisory lock 키
 # hash chain append 직렬화용 advisory lock 키(체인별) — API 를 여러 프로세스로 띄워도 같은 prev_hash 금지.
 _CHAIN_LOCK_KEYS = {"audit": 0x4D4F5249_4155, "governance": 0x4D4F5249_4756}
+# 프로세스 간 단독 실행 작업(run_exclusive) 키
+_EXCLUSIVE_LOCK_KEYS = {"evidence_snapshot": 0x4D4F5249_4553}
 
 
 def _utc_z(value: datetime | None) -> str | None:
@@ -549,6 +551,17 @@ class PostgresStateRepository(StateRepository):
                 for r in cur.fetchall()
             ]
 
+    def run_exclusive(self, name: str, fn: Any) -> Any:
+        with self._connect() as lock_conn:
+            lock_conn.autocommit = True
+            got = lock_conn.execute("SELECT pg_try_advisory_lock(%s)", (_EXCLUSIVE_LOCK_KEYS[name],)).fetchone()[0]
+            if not got:
+                return None
+            try:
+                return fn()
+            finally:
+                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (_EXCLUSIVE_LOCK_KEYS[name],))
+
     def chained_append(self, chain: str, build: Any) -> dict[str, Any]:
         # 트랜잭션 수명 advisory lock 을 쥔 채 head 읽기·append(각자 커밋) → 다른 프로세스는 lock 에서 대기.
         with self._connect() as lock_conn:
@@ -648,13 +661,28 @@ class PostgresStateRepository(StateRepository):
                     "supersede_reason, actor, created_at FROM ui_evidence_approvals "
                     "ORDER BY created_at DESC LIMIT 500")
             rows = cur.fetchall()
-        out = []
-        for r in rows:
-            d = dict(zip(self._APPROVAL_COLS, r, strict=False))
-            for k in ("reviewed_at", "approved_at", "created_at"):
-                if d.get(k) is not None and hasattr(d[k], "isoformat"):
-                    d[k] = d[k].isoformat()
-            out.append(d)
+        return [self._approval_row(r) for r in rows]
+
+    def _approval_row(self, r: Any) -> dict[str, Any]:
+        d = dict(zip(self._APPROVAL_COLS, r, strict=False))
+        for k in ("reviewed_at", "approved_at", "created_at"):
+            if d.get(k) is not None and hasattr(d[k], "isoformat"):
+                d[k] = d[k].isoformat()
+        return d
+
+    def load_evidence_approvals_for(self, control_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {cid: [] for cid in control_ids}
+        if not control_ids:
+            return out
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
+                "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
+                "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                "WHERE control_id = ANY(%s) ORDER BY created_at DESC", (list(control_ids),))
+            for r in cur.fetchall():
+                d = self._approval_row(r)
+                out.setdefault(str(d["control_id"]), []).append(d)
         return out
 
     # ── settings (org-wide key-value) ──────────────────────────────────────────

@@ -101,7 +101,8 @@ def register_incidents(ctx: RouteContext) -> None:
         return {"incidents": enriched}
 
     @app.post("/incidents", tags=["Incidents"])
-    def incidents_create(payload: dict[str, Any]) -> dict[str, Any]:
+    def incidents_create(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        ctx.require_tab(request, "incidents", detail="사고 등록은 사고 탭 권한이 있는 사용자만 할 수 있습니다.")
         title = str(payload.get("title", "")).strip()
         if not title:
             raise HTTPException(status_code=400, detail="title is required")
@@ -119,7 +120,8 @@ def register_incidents(ctx: RouteContext) -> None:
             "handler": handler or analyst,
             "alert_ids": list(payload.get("alert_ids") or []),
             "notes": [],
-            "history": [{"event": "created", "to_status": "open", "analyst": analyst, "changed_at": now_str}],
+            "history": [{"event": "created", "to_status": "open", "analyst": ctx.actor(request, analyst),
+                         "changed_at": now_str}],
             "created_at": now_str,
             "updated_at": now_str,
         }
@@ -129,12 +131,13 @@ def register_incidents(ctx: RouteContext) -> None:
 
     @app.patch("/incidents/{incident_id}", tags=["Incidents"])
     def incidents_update(incident_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        ctx.require_tab(request, "incidents", detail="사고 수정은 사고 탭 권한이 있는 사용자만 할 수 있습니다.")
         incident = incidents.get(incident_id)
         if incident is None:
             raise HTTPException(status_code=404, detail="incident not found")
         valid_statuses = {"open", "investigating", "resolved", "closed"}
         now_str = _isoformat(datetime.now(tz=timezone.utc))
-        actor = str(payload.get("actor", "")).strip() or _get_session_username(request) or "unknown"
+        actor = ctx.actor(request, payload.get("actor"))
         if "status" in payload:
             new_status = payload["status"]
             if new_status not in valid_statuses:
@@ -183,7 +186,8 @@ def register_incidents(ctx: RouteContext) -> None:
         return incident
 
     @app.post("/incidents/{incident_id}/notes", tags=["Incidents"])
-    def incidents_add_note(incident_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def incidents_add_note(incident_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        ctx.require_tab(request, "incidents", detail="사고 메모는 사고 탭 권한이 있는 사용자만 남길 수 있습니다.")
         incident = incidents.get(incident_id)
         if incident is None:
             raise HTTPException(status_code=404, detail="incident not found")
@@ -193,7 +197,7 @@ def register_incidents(ctx: RouteContext) -> None:
         note: dict[str, Any] = {
             "note_id": str(uuid.uuid4()),
             "text": text,
-            "analyst": str(payload.get("analyst", "")).strip() or "unknown",
+            "analyst": ctx.actor(request, payload.get("analyst")),
             "created_at": _isoformat(datetime.now(tz=timezone.utc)),
         }
         incident["notes"].append(note)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from contextlib import contextmanager, nullcontext
 from decimal import Decimal
@@ -35,6 +36,30 @@ except ImportError:  # pragma: no cover - import guard only
     psycopg = None
     Jsonb = None
     PSYCOPG_AVAILABLE = False
+
+try:
+    from psycopg_pool import ConnectionPool
+except ImportError:  # pragma: no cover - 풀 없으면 매번 새 연결(예전 동작)
+    ConnectionPool = None
+
+# DSN 별 프로세스 공용 연결 풀 — 저장소 인스턴스는 요청마다 새로 만들어지므로 풀은 모듈에 둔다.
+_POOLS: dict[str, Any] = {}
+_POOLS_LOCK = threading.Lock()
+
+
+def _pool_for(dsn: str) -> Any:
+    if ConnectionPool is None:
+        return None
+    with _POOLS_LOCK:
+        pool = _POOLS.get(dsn)
+        if pool is None:
+            pool = ConnectionPool(
+                dsn, min_size=1, max_size=max(1, int(os.getenv("MORI_DB_POOL_MAX", "10"))),
+                timeout=5.0,                                  # DB 가 죽었을 때 요청을 30초씩 붙잡지 않게
+                check=ConnectionPool.check_connection,        # DB 재시작 뒤 죽은 연결을 내주지 않게
+                name="mori-repo", open=True)
+            _POOLS[dsn] = pool
+    return pool
 
 
 def snapshot_to_query_store(snapshot: RepositorySnapshot) -> InMemoryQueryStore:
@@ -484,7 +509,9 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT alert_id, source, observed_at, message, host_id, source_event_id, severity, original_severity,
-                       rule_name, rule_id, raw_ref, raw_payload, resolved_at
+                       rule_name, rule_id, raw_ref,
+                       -- 화면은 원본 payload 를 code_review(파일·라인 표시)에서만 읽는다 — 나머지는 전송·파싱 생략
+                       CASE WHEN source = 'code_review' THEN raw_payload END, resolved_at
                 FROM alerts ORDER BY observed_at DESC, alert_id
                 """
             )
@@ -510,7 +537,7 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT vuln_id, host_id, detected_at, source, cve, severity, package_name, installed_version,
-                       fixed_version, resolved_at, raw_ref, raw_payload
+                       fixed_version, resolved_at, raw_ref, NULL  -- raw_payload: 읽기 경로 미사용(마감은 SQL)
                 FROM vulnerabilities ORDER BY detected_at DESC, vuln_id
                 """
             )
@@ -534,8 +561,8 @@ class PostgresRepository(BaseRepository):
 
             cur.execute(
                 """
-                SELECT query_result_id, host_id, observed_at, result_json, source, query_name, query_text, raw_ref
-                FROM query_results ORDER BY observed_at DESC, query_result_id
+                SELECT query_result_id, host_id, observed_at, NULL, source, query_name, query_text, raw_ref
+                FROM query_results ORDER BY observed_at DESC, query_result_id  -- result_json: 읽기 경로 미사용
                 """
             )
             query_results = [
@@ -555,7 +582,7 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT observation_id, source, host_id, observation_type, metric_name, observed_at,
-                       metric_value, unit, severity, raw_ref, raw_payload
+                       metric_value, unit, severity, raw_ref, NULL  -- raw_payload: 읽기 경로 미사용
                 FROM host_observations ORDER BY observed_at DESC, observation_id
                 """
             )
@@ -707,7 +734,9 @@ class PostgresRepository(BaseRepository):
         )
 
     def _connect(self):
-        return psycopg.connect(self.dsn)
+        # with 블록 의미는 같다: 정상 종료 commit · 예외 rollback · (풀이면) 반납.
+        pool = _pool_for(self.dsn)
+        return pool.connection() if pool is not None else psycopg.connect(self.dsn)
 
 
 def _jsonb(payload: dict[str, Any] | None):

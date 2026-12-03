@@ -48,6 +48,8 @@ logger = logging.getLogger("mori_soc.api")
 # Placeholder password patterns that indicate operators have not customised .env.
 # Used by `_warn_insecure_defaults` at app startup to emit audit-visible warnings.
 _INSECURE_PLACEHOLDER_PREFIXES = ("change_this_", "generate_with_")
+# compose 기본값(LDAP_ADMIN_PASSWORD=admin 등) 그대로인 비밀번호 — 접두사가 없어도 약한 값.
+_INSECURE_DEFAULT_VALUES = {"admin", "mori", "zabbix", "fleet", "password", "1234"}
 _INSECURE_CHECKED_ENV_VARS = (
     "MORI_DB_PASSWORD",
     "MORI_LDAP_BIND_PASSWORD",
@@ -70,8 +72,12 @@ def _warn_insecure_defaults() -> list[str]:
         value = os.environ.get(name, "")
         if not value:
             continue
-        if any(value.startswith(prefix) for prefix in _INSECURE_PLACEHOLDER_PREFIXES):
+        if value in _INSECURE_DEFAULT_VALUES or any(value.startswith(p) for p in _INSECURE_PLACEHOLDER_PREFIXES):
             flagged.append(name)
+    # compose 는 LDAP 미사용이어도 바인드 비밀번호를 'admin' 으로 채운다 — LDAP 를 켰을 때만 본다.
+    if os.environ.get("MORI_LDAP_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+        if os.environ.get("MORI_LDAP_BIND_PW", "") in _INSECURE_DEFAULT_VALUES:
+            flagged.append("MORI_LDAP_BIND_PW")
     admin_pw = os.environ.get("MORI_ADMIN_PASSWORD", "1234")
     if admin_pw in ("1234", "admin", "password"):
         flagged.append("MORI_ADMIN_PASSWORD")
@@ -634,7 +640,7 @@ def create_app(
     triage_store.update(state_repo.load_triage())
     incidents.update(state_repo.load_incidents())
     asset_owners.update(state_repo.load_asset_owners())
-    asset_audit_log.extend(state_repo.load_asset_audit_log())
+    asset_audit_log.extend(state_repo.load_asset_audit_log()[-2000:])
     vuln_actions.update(state_repo.load_vuln_actions())
     risk_register.update(state_repo.load_risk_register())
     user_profiles.update(state_repo.load_user_profiles())
@@ -1860,6 +1866,8 @@ The 3×3 methodology (Impact × Likelihood) is the general risk assessment appro
 
     def _persist_asset_audit(record: dict[str, Any]) -> None:
         state_repo.append_asset_audit(record)
+        # 메모리 사본은 통합 로그용 최근분만(감사로그와 같은 2000건) — 전체 이력 조회는 DB 에서.
+        del asset_audit_log[:-2000]
 
     def _persist_vuln_action(vuln_id: str) -> None:
         state_repo.save_vuln_action(vuln_id, vuln_actions[vuln_id])
@@ -2139,7 +2147,7 @@ The 3×3 methodology (Impact × Likelihood) is the general risk assessment appro
 
     ctx.zabbix_writeback_suppress = _zabbix_writeback_suppress
 
-    # F1: 옵트인 TTL 스냅샷 캐시(MORI_QUERY_CACHE_TTL>0). 기본 0=현행(매 호출 스냅샷).
+    # F1: TTL 스냅샷 캐시(MORI_QUERY_CACHE_TTL, 기본 10초). 0 이면 매 호출 스냅샷.
     from mori_soc.api.query_cache import make_service_getter
     get_query_service = make_service_getter(service, service_factory, create_query_service)
 
