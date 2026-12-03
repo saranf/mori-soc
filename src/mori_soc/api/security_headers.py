@@ -10,13 +10,15 @@ from __future__ import annotations
 import os
 from typing import Any
 
-# /docs(Swagger UI)는 cdn.jsdelivr.net 의 swagger-ui-dist 와 fastapi 파비콘을 쓴다.
+# /docs(Swagger UI)는 cdn.jsdelivr.net 의 swagger-ui-dist 와 fastapi 파비콘을,
+# /redoc 은 blob: 워커(없으면 화면이 "Something went wrong")와 Google Fonts 를 쓴다.
 CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-    "img-src 'self' data: https://fastapi.tiangolo.com",
-    "font-src 'self' data:",
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com",
+    "img-src 'self' data: https://fastapi.tiangolo.com https://cdn.redoc.ly",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "worker-src 'self' blob:",
     "connect-src 'self'",
     "frame-ancestors 'none'",
     "object-src 'none'",

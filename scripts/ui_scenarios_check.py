@@ -4222,7 +4222,7 @@ _CSP_SPY = """window.__csp = []; document.addEventListener('securitypolicyviolat
 
 
 def scenario_csp(browser) -> None:
-    """보안 헤더 CSP 를 켠 채(bypass 없음) /ui · /admin 모든 탭 · /docs 를 열어 securitypolicyviolation 0 건."""
+    """보안 헤더 CSP 를 켠 채(bypass 없음) /ui · /admin 모든 탭 · /docs · /redoc 을 열어 securitypolicyviolation 0 건."""
     ctx = browser.new_context(viewport={"width": 1440, "height": 900})
     try:
         ctx.add_init_script(_CSP_SPY)
@@ -4244,6 +4244,10 @@ def scenario_csp(browser) -> None:
         seen += page.evaluate("window.__csp")
         page.goto(f"{BASE}/docs", wait_until="networkidle")
         page.wait_for_selector(".swagger-ui .opblock-tag", timeout=15000)   # CDN 스크립트 · 스타일이 실제로 실행됨
+        seen += page.evaluate("window.__csp")
+        page.goto(f"{BASE}/redoc", wait_until="networkidle")
+        h1 = page.locator("h1").first.text_content(timeout=15000) or ""
+        expect("went wrong" not in h1, "/redoc failed to render (blob worker blocked?)")
         seen += page.evaluate("window.__csp")
         expect(not seen, "CSP violations: " + " | ".join(seen[:5]))
     finally:
