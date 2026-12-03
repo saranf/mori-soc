@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -182,22 +183,81 @@ class BasePollerService(ABC):
         return PollerCycleResult(source=self.source_name, status="error", message=sync.message)
 
     def run_forever(self, *, repository: BaseRepository | None = None) -> None:
-        """Standalone blocking loop — suitable for ``python -m mori_soc.pollers.zabbix``."""
+        """Standalone blocking loop — suitable for ``python -m mori_soc.pollers.zabbix``.
+
+        DB 가 있으면 소스별 advisory lock 을 쥔 동안만 폴링한다 — 같은 소스의 단독 폴러를 여럿 띄우거나
+        통합 worker 와 함께 띄워도 이중 폴링(중복 적재·경합)이 없다.
+        """
         repo = repository or _repository_from_env()
-        mapper = EnvelopeEntityMapper()
+        mapper = EnvelopeEntityMapper.from_repository(repo)
         run_once = _env_flag("MORI_WORKER_RUN_ONCE", default=False)
         interval = self.poll_interval_seconds
+        dsn = os.getenv("MORI_DATABASE_URL", "").strip() if repository is None else ""
+        lock_conn = None
 
         logger.info("[%s] poller starting (interval=%ds, stale=%ds, max_retries=%d, run_once=%s)",
                     self.source_name, interval, self.stale_threshold_seconds, self.max_retries, run_once)
         while True:
-            self.run_cycle(repo, mapper)
+            if dsn:
+                if lock_conn is not None and not lock_alive(lock_conn):
+                    lock_conn = None
+                if lock_conn is None:
+                    lock_conn = _acquire_source_lock(dsn, self.source_name)
+                if lock_conn is None:
+                    logger.info("[%s] 다른 프로세스가 이 소스를 폴링 중 — 대기", self.source_name)
+                    if run_once:
+                        return
+                    time.sleep(min(interval, 30))
+                    continue
+            try:
+                self.run_cycle(repo, mapper)
+            except Exception:
+                logger.exception("[%s] poll cycle failed — 다음 주기에 재시도", self.source_name)
             if run_once:
                 return
             time.sleep(interval)
 
 
 # ── shared helpers ─────────────────────────────────────────────────
+
+def source_lock_key(source: str) -> int:
+    """소스별 advisory lock 키 — 단독 폴러와 통합 worker 가 같은 키로 소스 소유권을 나눈다."""
+    return 0x4D4F_0000_0000 + (zlib.crc32(source.encode("utf-8")) & 0xFFFF_FFFF)
+
+
+def try_source_lock(conn, source: str) -> bool:
+    """conn(autocommit) 세션에 소스 락을 건다. 이미 쥔 세션이면 재진입(참)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (source_lock_key(source),))
+        return bool(cur.fetchone()[0])
+
+
+def lock_alive(conn) -> bool:
+    """락을 쥔 연결이 살아 있는가(끊기면 락도 풀렸다). 죽었으면 닫는다."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+        return True
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return False
+
+
+def _acquire_source_lock(dsn: str, source: str):
+    try:
+        import psycopg
+        conn = psycopg.connect(dsn, autocommit=True)
+    except Exception:
+        logger.warning("[%s] 소스 락 연결 실패 — 재시도", source, exc_info=True)
+        return None
+    if try_source_lock(conn, source):
+        return conn
+    conn.close()
+    return None
+
 
 def _repository_from_env() -> BaseRepository:
     database_url = os.getenv("MORI_DATABASE_URL", "").strip()

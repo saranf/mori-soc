@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from typing import Any
 
@@ -57,9 +59,24 @@ class PostgresRepository(BaseRepository):
         if not PSYCOPG_AVAILABLE:
             raise RuntimeError("psycopg is not installed. Install psycopg to use PostgresRepository.")
         self.dsn = dsn
+        self._tx = threading.local()
+
+    @contextmanager
+    def transaction(self):
+        """한 수집 사이클의 save() 들을 연결 하나·커밋 하나로 묶는다(엔티티당 연결 N+1 제거, 부분 저장 방지)."""
+        if getattr(self._tx, "conn", None) is not None:
+            yield  # 중첩 — 바깥 트랜잭션에 합류
+            return
+        with self._connect() as conn:  # 정상 종료 시 commit, 예외 시 rollback
+            self._tx.conn = conn
+            try:
+                yield
+            finally:
+                self._tx.conn = None
 
     def save(self, entity: object) -> None:
-        with self._connect() as conn, conn.cursor() as cur:
+        tx_conn = getattr(self._tx, "conn", None)
+        with (nullcontext(tx_conn) if tx_conn is not None else self._connect()) as conn, conn.cursor() as cur:
             if isinstance(entity, Host):
                 cur.execute(
                     """
@@ -186,7 +203,7 @@ class PostgresRepository(BaseRepository):
                         package_name = EXCLUDED.package_name,
                         installed_version = EXCLUDED.installed_version,
                         fixed_version = EXCLUDED.fixed_version,
-                        detected_at = EXCLUDED.detected_at,
+                        detected_at = LEAST(vulnerabilities.detected_at, EXCLUDED.detected_at),  -- 최초 탐지 시각 유지
                         resolved_at = EXCLUDED.resolved_at,
                         raw_ref = EXCLUDED.raw_ref,
                         raw_payload = EXCLUDED.raw_payload
@@ -304,7 +321,122 @@ class PostgresRepository(BaseRepository):
                 )
                 return
 
+            # ── Phase 2: 계정/권한(LDAP 동기화) · 통제 점검 — 없으면 LDAP 폴러가 TypeError 로 worker 를 죽였다
+            if isinstance(entity, DirectoryAccount):
+                cur.execute(
+                    """
+                    INSERT INTO directory_accounts (
+                        account_id, username, display_name, email, department, status,
+                        is_privileged, last_login_at, password_last_set, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))
+                    ON CONFLICT (account_id) DO UPDATE SET
+                        username = EXCLUDED.username, display_name = EXCLUDED.display_name,
+                        email = EXCLUDED.email, department = EXCLUDED.department,
+                        status = EXCLUDED.status, is_privileged = EXCLUDED.is_privileged,
+                        last_login_at = EXCLUDED.last_login_at,
+                        password_last_set = EXCLUDED.password_last_set
+                    """,
+                    (entity.account_id, entity.username, entity.display_name, entity.email,
+                     entity.department, entity.status, entity.is_privileged, entity.last_login_at,
+                     entity.password_last_set, entity.created_at),
+                )
+                return
+
+            if isinstance(entity, GroupMembership):
+                cur.execute(
+                    """
+                    INSERT INTO group_memberships (membership_id, account_id, group_name, source, synced_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (account_id, group_name, source) DO UPDATE SET synced_at = EXCLUDED.synced_at
+                    """,
+                    (entity.membership_id, entity.account_id, entity.group_name, entity.source, entity.synced_at),
+                )
+                return
+
+            if isinstance(entity, PrivilegeBinding):
+                cur.execute(
+                    """
+                    INSERT INTO privilege_bindings (
+                        binding_id, account_id, privilege_type, target, granted_at, expires_at, granted_by
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (binding_id) DO UPDATE SET
+                        privilege_type = EXCLUDED.privilege_type, target = EXCLUDED.target,
+                        granted_at = EXCLUDED.granted_at, expires_at = EXCLUDED.expires_at,
+                        granted_by = EXCLUDED.granted_by
+                    """,
+                    (entity.binding_id, entity.account_id, entity.privilege_type, entity.target,
+                     entity.granted_at, entity.expires_at, entity.granted_by),
+                )
+                return
+
+            if isinstance(entity, AccountObservation):
+                cur.execute(
+                    """
+                    INSERT INTO account_observations (
+                        observation_id, account_id, observation_type, source, observed_at, detail, severity
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (observation_id) DO NOTHING
+                    """,
+                    (entity.observation_id, entity.account_id, entity.observation_type, entity.source,
+                     entity.observed_at, entity.detail, entity.severity),
+                )
+                return
+
+            if isinstance(entity, ControlCheckResult):
+                cur.execute(
+                    """
+                    INSERT INTO control_check_results (
+                        check_id, control_id, entity_type, entity_id, status, checked_at,
+                        evidence_refs, owner, note, remediation_due_at, resolved_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (check_id) DO UPDATE SET
+                        status = EXCLUDED.status, checked_at = EXCLUDED.checked_at,
+                        evidence_refs = EXCLUDED.evidence_refs, owner = EXCLUDED.owner,
+                        note = EXCLUDED.note, remediation_due_at = EXCLUDED.remediation_due_at,
+                        resolved_at = EXCLUDED.resolved_at, updated_at = now()
+                    """,
+                    (entity.check_id, entity.control_id, entity.entity_type, entity.entity_id,
+                     entity.status, entity.checked_at,
+                     Jsonb(list(entity.evidence_refs)) if Jsonb is not None else list(entity.evidence_refs),
+                     entity.owner, entity.note, entity.remediation_due_at, entity.resolved_at),
+                )
+                return
+
             raise TypeError(f"Unsupported entity type: {type(entity)!r}")
+
+    def resolve_missing_alerts(self, source: str, open_event_ids: set[str]) -> int:
+        tx_conn = getattr(self._tx, "conn", None)
+        with (nullcontext(tx_conn) if tx_conn is not None else self._connect()) as conn, conn.cursor() as cur:
+            # 정확한 복구 시각은 모른다 — 처음 '열려 있지 않음'을 확인한 시각으로 마감한다.
+            cur.execute(
+                "UPDATE alerts SET resolved_at = now() WHERE source = %s AND resolved_at IS NULL "
+                "AND source_event_id IS NOT NULL AND NOT (source_event_id = ANY(%s))",
+                (source, list(open_event_ids)))
+            return cur.rowcount or 0
+
+    def resolve_missing_vulnerabilities(self, source: str, scopes: dict[tuple[tuple[str, str | None], ...], set[str]]) -> int:
+        tx_conn = getattr(self._tx, "conn", None)
+        closed = 0
+        with (nullcontext(tx_conn) if tx_conn is not None else self._connect()) as conn, conn.cursor() as cur:
+            for scope, seen in scopes.items():
+                if not scope:
+                    continue  # 범위 없는 마감은 소스 전체를 닫는다 — 금지
+                conds = " AND ".join("raw_payload->>%s IS NOT DISTINCT FROM %s" for _ in scope)
+                params: list[Any] = [source]
+                for key, value in scope:
+                    params += [key, value]
+                cur.execute(
+                    "UPDATE vulnerabilities SET resolved_at = now() "
+                    f"WHERE source = %s AND resolved_at IS NULL AND {conds} AND NOT (vuln_id = ANY(%s))",
+                    (*params, list(seen)))
+                closed += cur.rowcount or 0
+        return closed
+
+    def host_alias_rows(self) -> list[tuple[str, str, str]]:
+        """경량 접근자 — 매퍼 시딩에 필요한 열만(전체 snapshot 회피)."""
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT host_id, source, alias_value FROM host_aliases")
+            return [(r[0], r[1], r[2]) for r in cur.fetchall()]
 
     def source_syncs(self) -> list[SourceSync]:
         """경량 접근자(M3) — source_syncs 테이블만 조회(전체 snapshot 회피)."""
@@ -608,7 +740,7 @@ def _ensure_source_syncs_table(cur) -> None:
             envelopes_normalized integer NOT NULL DEFAULT 0,
             entities_saved integer NOT NULL DEFAULT 0,
             updated_at timestamptz NOT NULL DEFAULT now(),
-            CONSTRAINT source_syncs_source_check CHECK (source IN ('fleet', 'wazuh', 'zabbix', 'host_log', 'trivy', 'code_review')),
+            CONSTRAINT source_syncs_source_check CHECK (source IN ('fleet', 'wazuh', 'zabbix', 'host_log', 'trivy', 'code_review', 'ldap')),
             CONSTRAINT source_syncs_status_check CHECK (status IN ('success', 'error', 'running'))
         )
         """

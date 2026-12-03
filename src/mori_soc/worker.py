@@ -22,6 +22,8 @@ from mori_soc.pollers.base import (
     PollerCycleResult,
     _env_flag,
     _repository_from_env,
+    lock_alive,
+    try_source_lock,
 )
 from mori_soc.pollers.fleet import FleetPoller
 from mori_soc.pollers.ldap_sync import LdapSyncPoller
@@ -178,7 +180,7 @@ def run_forever() -> None:
     도래하면 해당 폴러만 실행합니다. 여러 인스턴스가 떠도 리더 하나만 폴링합니다(#26).
     """
     repository = _repository_from_env()
-    mapper = EnvelopeEntityMapper()
+    mapper = EnvelopeEntityMapper.from_repository(repository)
     pollers = build_pollers()
 
     # Filter to pollers that can actually produce a collector
@@ -199,13 +201,24 @@ def run_forever() -> None:
 
     lock_needed = _worker_singleton_enabled()
     leader_conn = None  # 락을 쥔 연결(프로세스 수명 동안 유지)
+    owned: set[str] = set()  # 리더 연결로 소스 락을 쥔 소스 — 단독 폴러(--profile pollers)가 쥔 소스는 건너뛴다
 
     while True:
+        if leader_conn is not None and not lock_alive(leader_conn):
+            # DB 재시작 등으로 락 연결이 끊기면 락도 풀렸다 — 계속 폴링하면 새 리더와 이중 폴링.
+            logger.warning("리더 락 연결 끊김 — 락 재획득 전까지 폴링 중단.")
+            leader_conn = None
+            owned.clear()
         if lock_needed and leader_conn is None:
             try:
                 leader_conn = _try_acquire_leader()
             except _LockUnavailable:
-                lock_needed = False  # 락 인프라 불가 → 락 없이 폴링(가용성 우선)
+                # 일시 장애로 락을 영구 해제하면 이후 이중 폴링 — DB 가 돌아올 때까지 재시도한다.
+                logger.warning("리더 락 획득 불가(DB 연결 실패) — 5초 후 재시도.")
+                if run_once:
+                    return
+                time.sleep(5)
+                continue
             else:
                 if leader_conn is None:
                     logger.info("worker standby — 다른 인스턴스가 리더. 5초 후 재시도.")
@@ -218,7 +231,21 @@ def run_forever() -> None:
         now = time.monotonic()
         for poller in active:
             if now >= next_run[poller.source_name]:
-                poller.run_cycle(repository, mapper)
+                if leader_conn is not None and poller.source_name not in owned:
+                    try:
+                        got = try_source_lock(leader_conn, poller.source_name)
+                    except Exception:
+                        got = False  # 연결이 끊겼다 — 다음 루프의 lock_alive 가 리더를 내려놓는다
+                    if not got:
+                        logger.info("[%s] 단독 폴러가 이 소스를 폴링 중 — worker 는 건너뜀", poller.source_name)
+                        next_run[poller.source_name] = time.monotonic() + poller.poll_interval_seconds
+                        continue
+                    owned.add(poller.source_name)
+                try:
+                    poller.run_cycle(repository, mapper)
+                except Exception:
+                    # 한 소스의 실패가 worker 전체를 죽이면 재시작마다 모든 폴러가 처음부터 다시 돈다.
+                    logger.exception("[%s] poll cycle failed — 다음 주기에 재시도", poller.source_name)
                 next_run[poller.source_name] = time.monotonic() + poller.poll_interval_seconds
         if run_once:
             return

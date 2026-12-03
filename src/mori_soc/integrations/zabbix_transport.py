@@ -61,6 +61,17 @@ class ZabbixTransport:
 
     def call(self, method: str, params: dict[str, object], *, auth: str | None = None):
         """Invoke *method* with *params*, resolving auth automatically."""
+        try:
+            return self._call_once(method, params, auth=auth)
+        except ZabbixApiError as exc:
+            # 캐시한 로그인 세션이 만료되면 프로세스 재시작 전까지 write-back 이 전부 실패했다 — 1회 재로그인.
+            msg = str(exc).lower()
+            if auth is None and self._session_auth and ("session terminated" in msg or "not authori" in msg):
+                self._session_auth = None
+                return self._call_once(method, params, auth=None)
+            raise
+
+    def _call_once(self, method: str, params: dict[str, object], *, auth: str | None = None):
         resolved = auth if auth is not None else self.resolve_auth()
         prefer_auth_header = bool(resolved and self._token)
         try:

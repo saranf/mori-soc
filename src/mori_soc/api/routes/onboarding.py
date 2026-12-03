@@ -210,7 +210,7 @@ def _build_test_collector(source: str) -> Any:
         return ZabbixEventCollector(
             api_url=api_url, token=token or None, username=user or None, password=pw or None,
             request_timeout=int(env.get("MORI_ZABBIX_TIMEOUT_SECONDS", "10")),
-            host_limit=5, problem_limit=5,
+            host_limit=5, problem_limit=5, host_cap=5,
         )
     if source == "fleet":
         api_url = str(env.get("MORI_FLEET_API_URL") or "").strip()

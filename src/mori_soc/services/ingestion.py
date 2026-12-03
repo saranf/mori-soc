@@ -22,11 +22,18 @@ class CollectorIngestionService:
 
     def ingest_collector(self, collector: BaseCollector) -> IngestionReport:
         report = IngestionReport()
-        for record in collector.collect():
-            report.records_collected += 1
-            for envelope in collector.normalize(record):
-                report.envelopes_normalized += 1
-                for entity in self.mapper.map_envelope(envelope):
-                    self.repository.save(entity)
-                    report.entities_saved += 1
+        with self.repository.transaction():  # 사이클 전체를 한 트랜잭션으로(부분 저장 금지)
+            for record in collector.collect():
+                report.records_collected += 1
+                for envelope in collector.normalize(record):
+                    report.envelopes_normalized += 1
+                    for entity in self.mapper.map_envelope(envelope):
+                        self.repository.save(entity)
+                        report.entities_saved += 1
+            open_ids = getattr(collector, "open_event_ids", None)
+            if open_ids is not None:  # 원천의 열린 문제 전체 — 여기 없는 미해결 알림은 그사이 해결된 것
+                self.repository.resolve_missing_alerts(collector.source_name, open_ids)
+            scopes = getattr(collector, "scanned_scopes", None)
+            if scopes:  # 전체 스캔 결과 — 이번에 안 보인 기존 취약점은 조치된 것
+                self.repository.resolve_missing_vulnerabilities(collector.source_name, scopes)
         return report

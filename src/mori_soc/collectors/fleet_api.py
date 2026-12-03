@@ -137,6 +137,8 @@ class FleetApiCollector(BaseCollector):
         # 호스트가 한 host_id 로 병합돼 버리므로(공유 IP → 1대로 붕괴), 공유 IP 는 제외한다.
         self._shared_ips = self._shared_primary_ips(hosts)
         self.host_accounts = {}
+        # 상세(software 목록)를 온전히 받은 호스트만 범위로 — 여기 없는 그 호스트의 기존 취약점은 패치된 것.
+        self.scanned_scopes: dict[tuple[tuple[str, str | None], ...], set[str]] = {}
 
         self._no_cvss = 0
         records: list[CollectorRecord] = []
@@ -202,6 +204,7 @@ class FleetApiCollector(BaseCollector):
         aliases = self._host_aliases(host)
         observed_at = self._parse_time(detail_host.get("software_updated_at")) or collected_at
         records: list[CollectorRecord] = []
+        seen = self.scanned_scopes.setdefault((("host_id", host_id),), set())
         for item in software:
             if not isinstance(item, dict):
                 continue
@@ -211,21 +214,21 @@ class FleetApiCollector(BaseCollector):
             for vuln in vulns:
                 if not isinstance(vuln, dict):
                     continue
-                records.append(
-                    CollectorRecord(
-                        source=self.source_name,
-                        record_type="software_vuln",
-                        observed_at=observed_at,
-                        external_id=self._str(vuln.get("cve")) or self._str(item.get("id")),
-                        host_aliases=aliases,
-                        payload={
-                            "host_id": host_id,
-                            "hostname": self._str(host.get("hostname")),
-                            "software": item,
-                            "vulnerability": vuln,
-                        },
-                    )
+                rec = CollectorRecord(
+                    source=self.source_name,
+                    record_type="software_vuln",
+                    observed_at=observed_at,
+                    external_id=self._str(vuln.get("cve")) or self._str(item.get("id")),
+                    host_aliases=aliases,
+                    payload={
+                        "host_id": host_id,
+                        "hostname": self._str(host.get("hostname")),
+                        "software": item,
+                        "vulnerability": vuln,
+                    },
                 )
+                records.append(rec)
+                seen.add(self._make_id("vuln", rec, stable=True))
         return records
 
     # ── 정규화 ──────────────────────────────────────────────────────

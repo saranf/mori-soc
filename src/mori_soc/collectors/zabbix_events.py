@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Iterable
 from urllib import error, request
 
 from .base import BaseCollector, CollectorRecord, NormalizedEnvelope
+
+_log = logging.getLogger("mori_soc.collectors.zabbix")
 
 
 class ZabbixEventCollector(BaseCollector):
@@ -33,6 +36,7 @@ class ZabbixEventCollector(BaseCollector):
         request_timeout: int = 10,
         host_limit: int = 500,
         problem_limit: int = 500,
+        host_cap: int | None = None,
     ) -> None:
         self._problem_lines = tuple(problem_lines)
         self._item_lines = tuple(item_lines)
@@ -43,6 +47,10 @@ class ZabbixEventCollector(BaseCollector):
         self._request_timeout = request_timeout
         self._host_limit = host_limit
         self._problem_limit = problem_limit
+        self._host_cap = host_cap  # 연결 테스트처럼 일부만 볼 때만 — 수집은 전체
+        # 지금 Zabbix 에서 열린 문제 eventid 전체(목록이 limit 에 안 걸려 완전할 때만). 여기 없는
+        # 기존 미해결 알림은 worker 공백 동안 해결된 것 — 수집 후 resolved 로 닫는다.
+        self.open_event_ids: set[str] | None = None
 
     @property
     def source_name(self) -> str:
@@ -57,17 +65,34 @@ class ZabbixEventCollector(BaseCollector):
 
     def _collect_api(self) -> list[CollectorRecord]:
         auth = self._token or self._login()
+        try:
+            return self._collect_api_with(auth)
+        finally:
+            if not self._token:  # 매 주기 user.login — 로그아웃 안 하면 Zabbix sessions 가 하루 수천 개씩 쌓인다
+                try:
+                    self._api_call("user.logout", [], auth=auth)  # type: ignore[arg-type]
+                except Exception:
+                    _log.debug("zabbix user.logout failed", exc_info=True)
+
+    def _collect_api_with(self, auth: str) -> list[CollectorRecord]:
         collected_at = datetime.now(tz=timezone.utc)
-        hosts = self._api_call(
-            "host.get",
-            {
-                "output": ["hostid", "host", "name", "status", "active_available"],
-                "selectInterfaces": ["ip", "available"],
-                "limit": self._host_limit,
-                "sortfield": "host",
-            },
-            auth=auth,
-        )
+        # host.get 은 offset 이 없다 — id 만 전부(가벼움) 받은 뒤 상세를 host_limit 묶음으로 나눠 받는다.
+        # (예전엔 limit 한 번이라 host_limit 을 넘는 호스트가 경고 없이 빠졌다.)
+        host_ids = [str(h.get("hostid")) for h in self._api_call(
+            "host.get", {"output": ["hostid"], "sortfield": "hostid"}, auth=auth) if h.get("hostid") is not None][: self._host_cap]
+        hosts: list[dict[str, object]] = []
+        chunk = max(1, self._host_limit)
+        for i in range(0, len(host_ids), chunk):
+            hosts.extend(self._api_call(
+                "host.get",
+                {
+                    "output": ["hostid", "host", "name", "status", "active_available"],
+                    "selectInterfaces": ["ip", "available"],
+                    "hostids": host_ids[i:i + chunk],
+                    "sortfield": "host",
+                },
+                auth=auth,
+            ))
         problems = self._api_call(
             "problem.get",
             {
@@ -79,6 +104,12 @@ class ZabbixEventCollector(BaseCollector):
             },
             auth=auth,
         )
+        if len(problems) < self._problem_limit:
+            self.open_event_ids = {str(p.get("eventid")) for p in problems
+                                   if str(p.get("r_eventid") or "0") in ("", "0") and p.get("eventid") is not None}
+        else:
+            _log.warning("zabbix problem.get hit limit=%d — 열린 알림 정리(resolved 마감)를 이번 주기엔 건너뜀",
+                         self._problem_limit)
         trigger_hosts = self._fetch_trigger_hosts(problems, auth=auth)
 
         # 여러 호스트가 같은 인터페이스 IP 를 쓰면(컨테이너·NAT·에이전트 집합) 그 IP 는
