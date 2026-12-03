@@ -26,7 +26,7 @@ Everything else on this page supports these four steps:
 |---|---|---|---|
 | 1 | **A Zabbix alert arrives** | worker polls Zabbix → `/ui#triage` | the alert, read-only from Zabbix |
 | 2 | **The owner decides** | triage panel: pending → reviewing → resolved + note | who · when · what · why, appended to the hash-chained audit log (`GET /admin/audit-log/verify`) |
-| 3 | **The control evidence is approved** | API `POST /controls/evidence/{control}/transition` (reviewed → approved; with separation of duties on, the reviewer cannot approve; no screen yet) | an immutable snapshot of the server-computed content hash; a new approval supersedes the old one and never deletes it |
+| 3 | **The control evidence is approved** | Audit readiness › control › manual evidence › **Evidence approval** (reviewed → approved; with separation of duties on, the reviewer cannot approve). API: `POST /controls/evidence/{control}/transition` | an immutable snapshot of the server-computed content hash; a new approval supersedes the old one and never deletes it |
 | 4 | **The auditor checks the bundle** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`; edit any file in the ZIP and it prints `FAIL` + the file name (no MORI server needed) |
 
 ![Zabbix alert → owner decision → evidence approval → offline bundle verification](docs/demo/mori-flow-en.gif)

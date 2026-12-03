@@ -26,7 +26,7 @@
 |---|---|---|---|
 | 1 | **Zabbix 경보 1건 도착** | worker 가 Zabbix 수집 → `/ui#triage` | 경보 (Zabbix 에서 읽기만 함) |
 | 2 | **담당자가 판단** | 알림 분류 처리 패널: 미확인 → 검토 중 → 조치 완료 + 메모 | 누가·언제·무엇을·왜 — 해시체인 감사로그에 추가 (`GET /admin/audit-log/verify` 로 검증) |
-| 3 | **통제 증적 승인** | API `POST /controls/evidence/{통제}/transition` (검토 → 승인, 직무분리를 켜면 검토자는 승인 불가, 화면은 아직 없음) | 서버가 계산한 내용 해시의 불변 스냅샷. 새 승인은 이전 승인본을 대체할 뿐 지우지 않음 |
+| 3 | **통제 증적 승인** | 감사 준비 › 통제 › 수기 증적 › **증적 승인** (검토 → 승인, 직무분리를 켜면 검토자는 승인 불가). API: `POST /controls/evidence/{통제}/transition` | 서버가 계산한 내용 해시의 불변 스냅샷. 새 승인은 이전 승인본을 대체할 뿐 지우지 않음 |
 | 4 | **심사원이 번들 검증** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`. ZIP 안 파일을 하나라도 고치면 `FAIL` + 파일 이름 (MORI 서버 없이) |
 
 ![Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 서버 없이 번들 검증](docs/demo/mori-flow-ko.gif)

@@ -14,12 +14,16 @@ logout/만료의 ``sessions.pop`` 를 그대로 지원), 변경을 StateReposito
   대신 그 세션은 재기동/타 인스턴스에 전파되지 않는다(경고 로그로 남긴다).
 * **판정은 DB 기준**: ``in``/``get`` 은 저장소를 확인한다(토큰별 5초 캐시) — 다른 인스턴스의
   로그인을 인식하고, 로그아웃·폐기(행 삭제)를 반영한다. DB 조회가 실패하면 인메모리로 판정(가용성).
+* **저장소엔 토큰의 SHA-256 만** 넣는다(``_key``). DB 가 새어도 쿠키 값을 되살릴 수 없다.
+  그래서 부팅 때 전체 세션을 메모리로 미리 올리지 않는다(해시로는 쿠키와 맞출 수 없음) —
+  요청이 오면 ``__contains__`` 가 그 토큰의 해시로 한 건씩 확인한다.
 * in-place 변경(예: ``sessions[t]["last_seen"]=...``)은 write-through 되지 않는다
   (dict 값 자체의 변경은 __setitem__ 을 거치지 않으므로). last_seen 은 best-effort —
   복원 시 약간 과거일 수 있으나 세션 유효성엔 영향 없다.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from typing import Any
@@ -31,6 +35,11 @@ _log = logging.getLogger("mori_soc.session")
 _RECHECK_SECONDS = 5.0
 
 
+def _key(token: str) -> str:
+    """저장소 키 = 토큰의 SHA-256(hex). 평문 토큰은 메모리에만 있다."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 class PersistentSessionDict(dict):
     """StateRepository 로 write-through 하는 세션 dict."""
 
@@ -39,16 +48,6 @@ class PersistentSessionDict(dict):
         self._repo = repo
         self._local_only: set[str] = set()  # 영속 실패 토큰 — DB 에 없어도 폐기로 보지 않는다
         self._checked: dict[str, float] = {}  # token → 마지막 DB 확인 시각(monotonic)
-        try:
-            loaded = repo.load_sessions() or {}
-            for token, rec in loaded.items():
-                if isinstance(rec, dict):
-                    super().__setitem__(token, rec)
-            if loaded:
-                _log.info("[session] %d 개 세션을 영속 저장소에서 복원", len(loaded))
-        except Exception:
-            # 테이블 미생성(최초 부팅) 등 — 빈 상태로 시작(관대). 이후 write 가 영속한다.
-            _log.debug("[session] 초기 로드 생략(테이블 미생성 가능) — 빈 상태로 시작", exc_info=True)
 
     def __contains__(self, token: object) -> bool:
         load_one = getattr(self._repo, "load_session", None)
@@ -57,7 +56,7 @@ class PersistentSessionDict(dict):
         if super().__contains__(token) and time.monotonic() - self._checked.get(token, -1e9) < _RECHECK_SECONDS:
             return True
         try:
-            rec = load_one(token)
+            rec = load_one(_key(token))
         except Exception:
             return super().__contains__(token)  # DB 순단 — 인메모리로 판정(가용성)
         if rec is None:
@@ -86,7 +85,7 @@ class PersistentSessionDict(dict):
     def __setitem__(self, token: str, record: dict[str, Any]) -> None:
         super().__setitem__(token, record)
         try:
-            self._repo.save_session(token, record)
+            self._repo.save_session(_key(token), record)
             self._local_only.discard(token)
         except Exception:
             self._local_only.add(token)
@@ -110,7 +109,7 @@ class PersistentSessionDict(dict):
 
     def _delete_persisted(self, token: str) -> None:
         try:
-            self._repo.delete_session(token)
+            self._repo.delete_session(_key(token))
         except Exception:
             _log.warning("[session] 영속 삭제 실패(토큰 %s…)", str(token)[:8], exc_info=True)
 

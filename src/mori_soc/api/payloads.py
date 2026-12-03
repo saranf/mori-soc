@@ -1117,8 +1117,46 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _WEBHOOK_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+def webhook_url_problem(url: str) -> str:
+    """웹훅 주소가 쓸 수 없으면 이유, 괜찮으면 ''.
+
+    https 만, 그리고 호스트가 가리키는 주소가 모두 공인(global)이어야 한다 — admin 계정이 털렸을 때
+    사설망 · loopback · 클라우드 메타데이터(169.254.169.254) 를 두드리는 데 쓰이지 않게.
+    사내 Mattermost 처럼 내부 웹훅이 의도라면 그 호스트를 MORI_WEBHOOK_ALLOWED_HOSTS 에 적는다.
+    shortcut: 확인한 IP 와 실제 연결 IP 가 다를 수 있다(DNS rebinding 창) — 연결을 확인한 IP 로 고정하려면 소켓 단계 검사가 필요.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port or 443
+    except ValueError:
+        return "url must be a valid https webhook URL"
+    if parts.scheme.lower() != "https" or not host:
+        return "url must be a valid https webhook URL"
+    allowed = {h.strip().lower() for h in os.getenv("MORI_WEBHOOK_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    if host.lower() in allowed:
+        return ""
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError):
+        return f"cannot resolve webhook host {host}"
+    for info in infos:
+        ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        mapped = getattr(ip, "ipv4_mapped", None)
+        if not (mapped or ip).is_global:
+            return (f"webhook host {host} resolves to a non-public address ({ip}) — "
+                    "list it in MORI_WEBHOOK_ALLOWED_HOSTS if this internal webhook is intended")
+    return ""
+
+
 def _send_slack_message(webhook_url: str, text: str) -> tuple[bool, str]:
     """Slack Incoming Webhook으로 메시지를 전송한다. (ok, error_message) 반환."""
+    problem = webhook_url_problem(webhook_url)   # 보낼 때마다 다시 — 등록 뒤 DNS 가 내부로 바뀌어도 막는다
+    if problem:
+        return False, problem
     try:
         data = json.dumps({"text": text}).encode("utf-8")
         req = urllib.request.Request(

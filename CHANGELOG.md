@@ -9,6 +9,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-03 — 보안 보완 8건 · 증적 승인 화면 · 배포 설정 누락
+
+### Security
+- 보안 헤더(모든 응답, 401/302 포함): CSP 1단계(frame-ancestors 'none' · object-src · base-uri · form-action · 외부 리소스 차단 — 인라인 스크립트 때문에 'unsafe-inline' 은 아직 남김), X-Frame-Options DENY, nosniff, Referrer-Policy, HTTPS 일 때 HSTS.
+- 세션 토큰: `secrets.token_urlsafe(32)` 로 만들고 DB(ui_sessions)엔 SHA-256 만 저장. 기존 평문 토큰 행은 `030_session_token_hash.sql` 이 지운다(다시 로그인 1회).
+- 가입 승인 로컬 계정: 비밀번호를 scrypt 해시로만 보관하고 settings 로 영속 → 재시작해도 계정이 남는다. 초기 비밀번호도 `secrets` 로 생성.
+- 운영 모드: `/docs` · `/openapi.json` · `/redoc` 는 로그인 뒤, `/metrics` 는 로그인 또는 `MORI_METRICS_TOKEN`(Bearer). 데모 모드는 그대로.
+- OIDC 허용 목록: 숫자 항목은 `repository_id` / `repository_owner_id` 로 비교(이름 재사용 탈취 방지). 이름 항목은 계속 받되 경고 로그.
+- CSRF: Origin 이 `null` 이거나 파싱 불가면 교차 출처로 차단.
+- 웹훅: 사설 · loopback · 링크로컬(169.254 메타데이터) 주소면 등록 · 전송 거부. 사내 웹훅은 `MORI_WEBHOOK_ALLOWED_HOSTS`.
+- CSV 수식 인젝션은 이미 서버(`csv_export._defuse` · SafeWriter) · 화면(`_csvCell`) 모두 막고 있어 변경 없음.
+
+### Fixed
+- `docker-compose.yml`: MORI 서비스가 `.env` 를 `env_file` 로 받는다 — 목록에 없던 변수(`MORI_COOKIE_SECURE` · OIDC 허용 목록 · Zabbix write-back · NLP 키 등)가 `.env` 에 적어도 컨테이너에 안 들어가 조용히 무시됐다.
+- `mori-start-demo.sh`: `.env` 를 읽기 전에 API 주소를 정해 `MORI_API_PORT` 를 바꿔도 18000(다른 스택일 수 있음)에 로그인하던 것.
+- `mori-zabbix-demo-problem.sh` · `mori-zabbix-template.sh`: worker 컨테이너 이름이 `mori-soc-` 고정이라 다른 compose 프로젝트의 데모가 남의 worker 에서 돌던 것.
+- UI 시나리오 22: 수집기 수를 5 로 고정하던 것(ldap 소스 추가로 6) → API 의 source_coverage 수와 비교.
+
+### Added
+- 증적 승인 화면: 통제 › 수기 증적 패널에 승인 상태 배지 · 이력 · [검토 완료로 표시](admin·security) · [승인](admin) · [반려]. 전에는 API 로만 할 수 있었다.
+- UI 시나리오 64: CSP 를 켠 채 /ui · /admin 모든 탭 · /docs 에서 위반 0 건 확인(다른 시나리오는 playwright eval 때문에 bypass_csp).
+
 ## [Unreleased] — 2026-12-03 — CI 복구 · 첫 화면 흐름 · 증적 번들 검증 CLI
 
 ### Fixed

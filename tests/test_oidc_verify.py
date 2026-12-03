@@ -127,6 +127,18 @@ class OidcVerifyTests(unittest.TestCase):
         self.assertTrue(verify_github_oidc(ok, audience="mori-ingest", jwks=_KEY.jwks(),
                                            allowed_repos={"acme/webapp"}, now=_NOW))
 
+    def test_allowlist_by_numeric_id_rejects_renamed_squatter(self) -> None:
+        # 이름이 같아도 ID 가 다르면 거부(이름을 넘겨받은 다른 저장소 · 계정)
+        squat = _KEY.sign(_claims(repository_id="999", repository_owner_id="888"))
+        with self.assertRaises(OidcError):
+            verify_github_oidc(squat, audience="mori-ingest", jwks=_KEY.jwks(), allowed_repos={"123"}, now=_NOW)
+        with self.assertRaises(OidcError):
+            verify_github_oidc(squat, audience="mori-ingest", jwks=_KEY.jwks(), allowed_owner="456", now=_NOW)
+        # ID 가 맞으면 이름이 바뀌었어도 통과
+        moved = _KEY.sign(_claims(repository="acme/renamed", repository_id="123", repository_owner_id="456"))
+        self.assertTrue(verify_github_oidc(moved, audience="mori-ingest", jwks=_KEY.jwks(),
+                                           allowed_repos={"123"}, allowed_owner="456", now=_NOW))
+
     def test_unknown_kid_fails(self) -> None:
         tok = _KEY.sign(_claims(), kid="other-kid")
         with self.assertRaises(OidcError):

@@ -14,7 +14,10 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 from typing import Any, Callable
+
+_log = logging.getLogger("mori_soc.oidc")
 
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_OIDC_CONFIG = f"{GITHUB_ISSUER}/.well-known/openid-configuration"
@@ -51,6 +54,16 @@ def _rs256_verify(signing_input: bytes, signature: bytes, n: int, e: int) -> boo
         return False
     expected = b"\x00\x01" + b"\xff" * ps_len + b"\x00" + t
     return hmac.compare_digest(em, expected)
+
+
+def _matches(allowed: set[str], name: Any, ident: Any) -> bool:
+    if ident is not None and str(ident) in allowed:
+        return True
+    if name in allowed:
+        _log.warning("OIDC allowlist matched by name %r — use the numeric id %s instead "
+                     "(a renamed/deleted repo or owner name can be taken by someone else)", name, ident)
+        return True
+    return False
 
 
 def verify_github_oidc(
@@ -110,11 +123,13 @@ def verify_github_oidc(
     if isinstance(nbf, (int, float)) and now + leeway < nbf:
         raise OidcError("token not yet valid")
 
+    # 허용 목록 항목이 숫자면 repository_id / repository_owner_id 와 비교한다. ID 는 GitHub 가 재사용하지 않지만
+    # 이름은 저장소 · 계정이 이름을 바꾸거나 지워지면 다른 사람이 같은 이름을 가져갈 수 있다(이름 항목은 경고).
     repo = claims.get("repository")
-    if allowed_repos is not None and repo not in allowed_repos:
-        raise OidcError(f"repository not allowed: {repo}")
-    if allowed_owner and claims.get("repository_owner") != allowed_owner:
-        raise OidcError(f"repository_owner not allowed: {claims.get('repository_owner')}")
+    if allowed_repos is not None and not _matches(allowed_repos, repo, claims.get("repository_id")):
+        raise OidcError(f"repository not allowed: {repo} (id {claims.get('repository_id')})")
+    if allowed_owner and not _matches({allowed_owner}, claims.get("repository_owner"), claims.get("repository_owner_id")):
+        raise OidcError(f"repository_owner not allowed: {claims.get('repository_owner')} (id {claims.get('repository_owner_id')})")
 
     return claims
 
