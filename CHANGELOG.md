@@ -9,6 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-04 — 재점검
+
+### Fixed
+- CSP 가 `/redoc` 을 깨뜨리던 문제("Something went wrong"): ReDoc 의 blob 워커(`worker-src 'self' blob:`) · Google Fonts · 로고를 허용. UI 시나리오 64 가 `/redoc` 렌더도 확인.
+- README 3단계(증적 승인 화면 경로)가 main 에 빠져 있던 것 반영 — PR #12 가 이미 병합된 #11 브랜치로 들어갔다.
+
 ## [Unreleased] — 2026-12-03 — 보안 보완 8건 · 증적 승인 화면 · 배포 설정 누락
 
 ### Security
