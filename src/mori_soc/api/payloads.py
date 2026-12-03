@@ -85,8 +85,8 @@ def build_dashboard_payload(
         "unknown_hosts": sum(1 for row in status_rows if row.status not in {"online", "offline"}),
         "alerts_24h": len(alerts_24h),
         "alerts_12h": len(alerts_12h),
-        "critical_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "critical"),
-        "high_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "high"),
+        "critical_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None),
+        "high_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "high" and vuln.resolved_at is None),
         "sources_reporting": sum(1 for item in source_coverage if item["host_count"] > 0),
         "sources_healthy": sum(1 for item in source_coverage if item["status"] == "success" and not item.get("is_stale")),
         "ingested_records": len(store.alerts)
@@ -558,7 +558,7 @@ def build_assets_payload(
     vuln_lists: dict[str, list[dict[str, Any]]] = {}
     sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     for vuln in store.vulnerabilities:
-        if vuln.source != "trivy":
+        if vuln.source != "trivy" or vuln.resolved_at is not None:  # 재스캔에서 사라진(조치된) 건 제외
             continue
         hid = vuln.host_id
         if hid not in vuln_by_host:
@@ -648,8 +648,10 @@ def build_assets_payload(
 def _assets_csv(payload: dict[str, Any], source: str) -> str:
     import csv
     import io
+
+    from mori_soc.services.csv_export import safe_writer
     out = io.StringIO()
-    writer = csv.writer(out, quoting=csv.QUOTE_MINIMAL)
+    writer = safe_writer(out, quoting=csv.QUOTE_MINIMAL)  # 수식 인젝션(=,+,-,@) 무력화 — owner/team 은 사용자 입력
     if source == "fleet":
         writer.writerow(["호스트ID", "호스트명", "자산유형", "플랫폼", "IP주소", "상태",
                          "위험점수", "최종확인일시", "쿼리결과수", "담당자", "팀"])
@@ -900,7 +902,7 @@ def _critical_vuln_detail_rows(store: InMemoryQueryStore, hostnames: Mapping[str
                                 vuln_actions: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
     _owners = owners or {}
     _vuln_actions = vuln_actions or {}
-    critical_vulns = [vuln for vuln in store.vulnerabilities if vuln.severity == "critical"]
+    critical_vulns = [vuln for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None]
     rows = []
     for vuln in sorted(critical_vulns, key=lambda item: item.detected_at, reverse=True):
         hn = hostnames.get(vuln.host_id, vuln.host_id)

@@ -1882,7 +1882,7 @@
       return `<div class="ui-toolbar vuln-bulk" role="group" aria-label="${escapeHtml(tt('dash.vuln.bulk_aria', '일괄 조치'))}">
         <span class="tb-lbl">${escapeHtml(tt('dash.dyn.bulk_selected', '선택'))} <b id="vuln_bulk_count">0</b></span>
         <button type="button" class="ui-btn sm" data-vuln-bulk="plan" disabled>${escapeHtml(tt('dash.dyn.bulk_plan', '일괄 조치 계획'))}</button>
-        <button type="button" class="ui-btn sm" data-vuln-bulk="exception" disabled>${escapeHtml(tt('dash.dyn.bulk_exception', '일괄 조치 예외'))}</button>
+        ${_canAssessRisk() ? `<button type="button" class="ui-btn sm" data-vuln-bulk="exception" disabled>${escapeHtml(tt('dash.dyn.bulk_exception', '일괄 조치 예외'))}</button>` : ''}
         <span class="hint">${escapeHtml(tt('dash.dyn.bulk_hint', '체크한 CVE에 한 번에 적용'))}</span>
       </div>`;
     }
@@ -2062,7 +2062,7 @@
       _vulnActMenuClose(false);
       const id = btn.getAttribute('data-vuln-menu');
       el.innerHTML = `<button type="button" class="ui-menu-item" role="menuitem" data-vuln-act="plan" data-vuln-id="${escapeHtml(id)}">${MoriUI.icon('action_tool')}<span>${escapeHtml(tt('dash.dyn.edit_plan_btn', '조치 계획'))}</span></button>`
-        + `<button type="button" class="ui-menu-item" role="menuitem" data-vuln-act="exception" data-vuln-id="${escapeHtml(id)}">${MoriUI.icon('status_warning')}<span>${escapeHtml(tt('dash.dyn.edit_exception_btn', '조치 예외'))}</span></button>`;
+        + (_canAssessRisk() ? `<button type="button" class="ui-menu-item" role="menuitem" data-vuln-act="exception" data-vuln-id="${escapeHtml(id)}">${MoriUI.icon('status_warning')}<span>${escapeHtml(tt('dash.dyn.edit_exception_btn', '조치 예외'))}</span></button>` : '');   // 예외 승인은 admin·security (서버와 같음)
       const host = el.parentNode, hr = host.getBoundingClientRect(), br = btn.getBoundingClientRect();
       el.hidden = false;
       el.style.setProperty('--vam-top', `${br.bottom - hr.top + host.scrollTop + 4}px`);
@@ -2156,8 +2156,8 @@
       }).then((d) => {
         if (seq !== _vulnActionSeq) return;
         const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = v || ''; };
-        set('vuln_plan_text', d.plan_text); set('vuln_plan_target_date', d.plan_target_date); set('vuln_plan_updated_by', d.plan_updated_by);
-        set('vuln_exception_until', d.exception_until); set('vuln_exception_reason', d.exception_reason); set('vuln_exception_updated_by', d.exception_updated_by);
+        set('vuln_plan_text', d.plan_text); set('vuln_plan_target_date', d.plan_target_date); set('vuln_plan_updated_by', _currentUsername || d.plan_updated_by);   // 서버는 로그인 사용자를 작성자로 기록한다
+        set('vuln_exception_until', d.exception_until); set('vuln_exception_reason', d.exception_reason); set('vuln_exception_updated_by', _currentUsername || d.exception_updated_by);
         _vaLock(false);
       }).catch((e) => {
         if (seq !== _vulnActionSeq) return;
@@ -2542,7 +2542,7 @@
         set('risk_accept_approver', d.accept_approver || '');
         set('risk_residual', d.residual_level || '');
         set('risk_review_due', d.review_due || '');
-        set('risk_assessed_by', d.assessed_by || (_currentProfile && _currentProfile.display_name) || '');
+        set('risk_assessed_by', _currentUsername || d.assessed_by || '');   // 서버는 로그인 사용자를 평가자로 기록한다
         _riskLock(false);
         _riskRecalc();
         if (_currentUserRole === 'admin' && d.suggestion && d.suggestion.provenance && prov) {   // 산정 근거는 admin 만 (지금 규칙)
@@ -3669,6 +3669,7 @@
 
     // ── Role-based tab visibility ─────────────────────────────────────────────
     let _currentUserRole = 'user';
+    let _currentUsername = '';
     let _currentProfile = { display_name: '', department: '', assigned_servers: [] };
     // Grafana 접근 등급: admin/monitor → full, security → limited, auditor/helpdesk/user → summary only
     const _GRAFANA_FULL_ROLES = ['admin', 'monitor'];
@@ -5929,6 +5930,7 @@
         if (!res.ok) return;
         const me = await res.json();
         _currentUserRole = me.role || 'user';
+        _currentUsername = me.username || '';
         if (Array.isArray(me.account_view_roles) && me.account_view_roles.length) _accountViewRoles = me.account_view_roles;
         _currentProfile = {
           display_name: me.display_name || '',

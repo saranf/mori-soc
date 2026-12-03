@@ -51,6 +51,10 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
                 return True
         return False
 
+    def _actor(request: Request, claimed: Any) -> str:
+        """기록 행위자 — 로그인 세션이 있으면 세션 사용자(본문 *_by 위조 차단), 인증 off 면 본문값."""
+        return _get_session_username(request) or str(claimed or "").strip() or "unknown"
+
     def _vuln_lookup(vuln_id: str) -> tuple[Any, str, str]:
         """vuln_id → (vuln_obj, hostname, cve_label) 반환. 없으면 (None, "", vuln_id)."""
         store_ = get_query_service().store
@@ -104,16 +108,17 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         entry = old_entry | {"vuln_id": vuln_id}
         entry["plan_text"] = str(payload.get("plan_text", "")).strip()
         entry["plan_target_date"] = str(payload.get("plan_target_date", "")).strip()
-        entry["plan_updated_by"] = str(payload.get("plan_updated_by", "")).strip() or "unknown"
+        entry["plan_updated_by"] = _actor(request, payload.get("plan_updated_by"))
         entry["updated_at"] = _isoformat(datetime.now(tz=timezone.utc))
         vuln_actions[vuln_id] = entry
         _persist_vuln_action(vuln_id)
-        changed_by = entry["plan_updated_by"] if entry["plan_updated_by"] != "unknown" else (_get_session_username(request) or "unknown")
+        changed_by = entry["plan_updated_by"]
         _record_vuln_audit(hostname, cve_label, old_entry, entry, changed_by, entry["updated_at"], ("plan_text", "plan_target_date"))
         return entry
 
     @app.put("/vulnerabilities/{vuln_id}/exception", tags=["Vulnerabilities"])
     def vuln_exception_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+        ctx.require_admin_or_security(request, detail="위험 예외 승인은 admin/security 전용입니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
@@ -121,16 +126,17 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         entry = old_entry | {"vuln_id": vuln_id}
         entry["exception_until"] = str(payload.get("exception_until", "")).strip()
         entry["exception_reason"] = str(payload.get("exception_reason", "")).strip()
-        entry["exception_updated_by"] = str(payload.get("exception_updated_by", "")).strip() or "unknown"
+        entry["exception_updated_by"] = _actor(request, payload.get("exception_updated_by"))
         entry["updated_at"] = _isoformat(datetime.now(tz=timezone.utc))
         vuln_actions[vuln_id] = entry
         _persist_vuln_action(vuln_id)
-        changed_by = entry["exception_updated_by"] if entry["exception_updated_by"] != "unknown" else (_get_session_username(request) or "unknown")
+        changed_by = entry["exception_updated_by"]
         _record_vuln_audit(hostname, cve_label, old_entry, entry, changed_by, entry["updated_at"], ("exception_until", "exception_reason"))
         return entry
 
     @app.delete("/vulnerabilities/{vuln_id}/exception", tags=["Vulnerabilities"])
     def vuln_exception_clear(vuln_id: str, request: Request) -> Any:
+        ctx.require_admin_or_security(request, detail="위험 예외 해제는 admin/security 전용입니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
@@ -236,6 +242,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
 
     @app.put("/vulnerabilities/{vuln_id}/risk", tags=["Vulnerabilities"])
     def vuln_risk_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+        ctx.require_admin_or_security(request, detail="위험평가는 admin/security 전용입니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
@@ -260,7 +267,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
 
         old_entry = dict(risk_register.get(vuln_id, _risk_default(vuln_id)))
         now_str = _isoformat(datetime.now(tz=timezone.utc))
-        assessed_by = str(payload.get("assessed_by", "")).strip() or (_get_session_username(request) or "unknown")
+        assessed_by = _actor(request, payload.get("assessed_by"))
         entry = {
             "vuln_id": vuln_id,
             "impact": assessment.impact, "likelihood": assessment.likelihood,
@@ -300,6 +307,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         accepted_count = 0
         for v in store_.vulnerabilities:
             if src and (getattr(v, "source", "") != src):
+                continue
+            if v.resolved_at is not None:  # 재스캔에서 사라져 닫힌 건 더 이상 위험이 아니다
                 continue
             hostname = host_by_id.get(v.host_id, v.host_id)
             stored = risk_register.get(v.vuln_id)

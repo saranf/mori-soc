@@ -23,6 +23,7 @@ from mori_soc.api.auth import (
     parse_account_view_roles,
 )
 from mori_soc.api.payloads import _isoformat
+from mori_soc.api.ratelimit import _client_ip
 from mori_soc.api.routes.context import ADMIN, ADMIN_SECURITY, RouteContext
 from mori_soc.api.templates import render_login_html, render_signup_request_html
 from mori_soc.api.templates._theme import theme_from_request
@@ -53,14 +54,6 @@ def _login_cfg() -> tuple[int, int]:
     return max(1, max_fail), max(1, window)
 
 
-def _client_ip(request: "Request | None") -> str:
-    if request is None:
-        return "?"
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    client = getattr(request, "client", None)
-    return getattr(client, "host", "?") or "?"
 
 
 def _login_key(username: str, ip: str) -> str:

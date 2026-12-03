@@ -235,8 +235,11 @@ class PreviewRouteTest(unittest.TestCase):
             r = self._client("true").get("/design/components")
             self.assertEqual(r.status_code, 200)
             self.assertIn("공용 부품 미리보기", r.text)
-        with patch.dict(os.environ, {"MORI_DEMO_MODE": ""}):
-            self.assertEqual(self._client("").get("/design/components").status_code, 404)
+        # 운영 모드(명시 false 또는 MORI_PROFILE=production)에서만 404 — 데모 계정이 생기는 조건과 같은 판정
+        with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": "true"}):
+            self.assertEqual(self._client("false").get("/design/components").status_code, 404)
+        with patch.dict(os.environ, {"MORI_DEMO_MODE": "true", "MORI_PROFILE": "production", "MORI_ALLOW_INSECURE_AUTH": "true"}):
+            self.assertEqual(self._client("true").get("/design/components").status_code, 404)
 
 
 if __name__ == "__main__":

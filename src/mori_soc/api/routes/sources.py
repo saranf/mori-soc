@@ -121,24 +121,7 @@ def register_sources(ctx: RouteContext) -> None:
     state_repo = ctx.state_repo
     sessions = ctx.sessions
 
-    def _require_ingest_auth(request: Request) -> None:
-        """토큰(Authorization: Bearer / X-MORI-Token) 또는 로그인 세션 요구.
-
-        MORI_INGEST_TOKEN 이 설정돼 있으면 토큰 필수(에이전트/CSOP 무세션 push),
-        없으면 로그인 세션으로 폴백. /ingest/trivy · /ingest/evidence 공통.
-        """
-        import os as _os
-
-        token_required = _os.getenv("MORI_INGEST_TOKEN", "").strip()
-        if token_required:
-            auth = request.headers.get("authorization", "")
-            provided = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-mori-token", "").strip()
-            if provided != token_required:
-                raise HTTPException(status_code=401, detail="invalid ingest token")
-            return
-        get_user = ctx.get_session_username
-        if not (get_user and get_user(request)):
-            raise HTTPException(status_code=401, detail="auth required (login or set MORI_INGEST_TOKEN)")
+    _require_ingest_auth = ctx.require_ingest_auth
 
     def _verify_oidc_header(request: Request) -> dict[str, Any] | None:
         """X-MORI-OIDC 헤더가 있으면 GitHub OIDC JWT 를 검증해 클레임 반환(없으면 None).
@@ -162,6 +145,9 @@ def register_sources(ctx: RouteContext) -> None:
         allowed = _os.getenv("MORI_OIDC_ALLOWED_REPOS", "").strip()
         allowed_repos = {r.strip() for r in allowed.split(",") if r.strip()} or None
         allowed_owner = _os.getenv("MORI_OIDC_ALLOWED_OWNER", "").strip() or None
+        if not allowed_repos and not allowed_owner:
+            # 허용 목록 없이 받으면 아무 GitHub 저장소의 토큰(aud 는 호출자가 고름)으로 증적 위조 가능.
+            raise HTTPException(status_code=401, detail="OIDC allowlist not configured (MORI_OIDC_ALLOWED_REPOS / MORI_OIDC_ALLOWED_OWNER)")
 
         def _run(jwks: dict[str, Any]) -> dict[str, Any]:
             return verify_github_oidc(token, audience=audience, jwks=jwks, allowed_repos=allowed_repos,
@@ -265,7 +251,7 @@ def register_sources(ctx: RouteContext) -> None:
 
         repo = PostgresRepository(db)
         try:
-            report = CollectorIngestionService(EnvelopeEntityMapper(), repo).ingest_collector(
+            report = CollectorIngestionService(EnvelopeEntityMapper.from_repository(repo), repo).ingest_collector(
                 TrivyCollector(reports=[payload], hostname=resolved_host or None, host_aliases=host_aliases)
             )
         except Exception as exc:
@@ -318,7 +304,7 @@ def register_sources(ctx: RouteContext) -> None:
 
         repo = PostgresRepository(db)
         try:
-            report = CollectorIngestionService(EnvelopeEntityMapper(), repo).ingest_collector(
+            report = CollectorIngestionService(EnvelopeEntityMapper.from_repository(repo), repo).ingest_collector(
                 WazuhAlertCollector(alert_lines=alert_lines)
             )
         except Exception as exc:
@@ -480,7 +466,7 @@ def register_sources(ctx: RouteContext) -> None:
 
         repo_db = PostgresRepository(db)
         try:
-            report = CollectorIngestionService(EnvelopeEntityMapper(), repo_db).ingest_collector(
+            report = CollectorIngestionService(EnvelopeEntityMapper.from_repository(repo_db), repo_db).ingest_collector(
                 CodeReviewCollector(findings=findings, repo=resolved_repo)
             )
         except Exception as exc:

@@ -123,6 +123,8 @@ def verify_signed_manifest(
         core = {k: manifest[k] for k in signed_keys if k in manifest}
         expected = hmac.new(secret.encode("utf-8"), _canonical(core), hashlib.sha256).hexdigest()
         signature_ok = hmac.compare_digest(expected, str(manifest.get("signature", "")))
+    elif secret:
+        signature_ok = False   # 키를 쥔 검증자에게 'signed:false' 는 서명 제거(다운그레이드) 변조다
 
     return {"ok": files_ok and (signature_ok is not False),
             "files_ok": files_ok, "signature_ok": signature_ok, "mismatched": mismatched}

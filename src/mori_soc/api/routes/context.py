@@ -137,7 +137,17 @@ class RouteContext:
         """
         cookies = getattr(request, "cookies", None)
         token = cookies.get("mori_session", "") if cookies else ""
-        return self.sessions.get(token) if self.sessions else None
+        # truthiness 아님: 영속 세션은 로컬 dict 가 비어 있어도 DB 에 있을 수 있다.
+        return self.sessions.get(token) if token and self.sessions is not None else None
+
+    def revoke_user_sessions(self, username: str) -> None:
+        """username 의 모든 세션 폐기 — 역할 변경·삭제·비번 재설정 즉시 권한 회수."""
+        revoke = getattr(self.sessions, "revoke_user", None)
+        if revoke is not None:
+            revoke(username)
+            return
+        for t in [t for t, r in self.sessions.items() if r.get("username") == username]:
+            self.sessions.pop(t, None)
 
     def session_role(self, request: Any) -> Optional[str]:
         """현재 세션의 role(admin/security/…) 또는 None."""
@@ -160,6 +170,29 @@ class RouteContext:
         if role not in allowed:
             raise HTTPException(status_code=403, detail=detail)
         return role
+
+    def require_ingest_auth(self, request: Any) -> None:
+        """/ingest/* 공통 인증: MORI_INGEST_TOKEN(상수시간 비교) 또는 admin/security 세션.
+
+        /ingest/* 는 세션 미들웨어를 우회하므로 세션 폴백 경로의 CSRF(Origin) 검사도 여기서 한다.
+        """
+        import hmac
+        import os
+
+        token_required = os.getenv("MORI_INGEST_TOKEN", "").strip()
+        if token_required:
+            auth = request.headers.get("authorization", "")
+            provided = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-mori-token", "").strip()
+            if not hmac.compare_digest(provided.encode(), token_required.encode()):
+                raise HTTPException(status_code=401, detail="invalid ingest token")
+            return
+        if not self.session_username(request):
+            raise HTTPException(status_code=401, detail="auth required (login or set MORI_INGEST_TOKEN)")
+        from mori_soc.api.auth import _origin_allowed
+        origin = request.headers.get("origin", "")
+        if origin and not _origin_allowed(origin, request.headers.get("host", "")):
+            raise HTTPException(status_code=403, detail="CSRF: cross-origin state change blocked")
+        self.require_admin_or_security(request, detail="ingest via session requires admin/security")
 
     def require_admin_or_security(self, request: Any, *, detail: str) -> Optional[str]:
         """가장 흔한 게이트({admin, security}) 축약 — 증적·개인정보·위험 조회 계열 공용."""

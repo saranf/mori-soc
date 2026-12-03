@@ -59,15 +59,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         # 수집이 꺼져 있으면 민감한 로컬 계정 인벤토리를 아예 받지 않는다(fail-closed).
         if not _collection_enabled():
             raise HTTPException(status_code=403, detail="account collection is disabled by admin")
-        token_required = os.getenv("MORI_INGEST_TOKEN", "").strip()
-        if token_required:
-            auth = request.headers.get("authorization", "")
-            provided = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-mori-token", "").strip()
-            if provided != token_required:
-                raise HTTPException(status_code=401, detail="invalid ingest token")
-            return
-        if not (ctx.get_session_username and ctx.get_session_username(request)):
-            raise HTTPException(status_code=401, detail="ingest requires token or session")
+        ctx.require_ingest_auth(request)
 
     def _directory() -> list[dict[str, Any]]:
         """LDAP/AD directory accounts from the query store (ldap_sync), if any."""
