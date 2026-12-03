@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 - CI `tests`: 감사로그 해시체인 e2e 테스트의 fixture 시각을 실 기록기와 같은 UTC `Z` 형식으로(운영 체인은 정상 — `+00:00` 으로 넣은 fixture 만 TIMESTAMPTZ 왕복 후 해시가 달라졌다).
 - CI `headless`: Python 3.10 인 playwright jammy 컨테이너 대신 러너 + Python 3.12 (`pip install -e .` 가 `>=3.12` 에서 막히던 것).
 - CI `build`(Trivy): 이미지 빌드 때 `apt-get upgrade` — 베이스 이미지의 perl-base CRITICAL 3건(수정판 있음) 제거.
+  게이트가 SARIF 출력이라 `severity: CRITICAL` 이 무시되고 HIGH 이하 수정판(pip 내장 setuptools 등)에도 실패하던 것 → `limit-severities-for-sarif`.
 
 ### Added
 - `scripts/verify_evidence_bundle.py` — 내보낸 증적 ZIP 을 MORI 서버 없이 검증(파일 해시 · 추가 파일 · 키가 있으면 HMAC 서명). 종료코드 0 통과 / 1 변조 / 2 매니페스트 없음.

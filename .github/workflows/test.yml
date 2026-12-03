@@ -109,6 +109,8 @@ jobs:
           trivyignores: .trivyignore
           format: sarif
           output: trivy-results.sarif
+          # 없으면 SARIF 는 전 심각도로 스캔돼 HIGH 이하 수정판 하나만 있어도 게이트가 실패한다.
+          limit-severities-for-sarif: "true"
           exit-code: "1"
 
       # HIGH 는 경고(informational) + 결과 아티팩트 보존.
