@@ -51,9 +51,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
                 return True
         return False
 
-    def _actor(request: Request, claimed: Any) -> str:
-        """기록 행위자 — 로그인 세션이 있으면 세션 사용자(본문 *_by 위조 차단), 인증 off 면 본문값."""
-        return _get_session_username(request) or str(claimed or "").strip() or "unknown"
+    _actor = ctx.actor
 
     def _vuln_lookup(vuln_id: str) -> tuple[Any, str, str]:
         """vuln_id → (vuln_obj, hostname, cve_label) 반환. 없으면 (None, "", vuln_id)."""
@@ -224,7 +222,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         }
 
     @app.get("/vulnerabilities/{vuln_id}/risk", tags=["Vulnerabilities"])
-    def vuln_risk_get(vuln_id: str) -> Any:
+    def vuln_risk_get(vuln_id: str, request: Request) -> Any:
+        ctx.require_admin_or_security(request, detail="위험평가 열람은 admin/security 전용입니다.")
         vuln_obj, hostname, _cve = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
@@ -290,12 +289,13 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         return entry
 
     @app.get("/vulnerabilities/risk-summary", tags=["Vulnerabilities"])
-    def vuln_risk_summary(source: str = "") -> Any:
+    def vuln_risk_summary(request: Request, source: str = "") -> Any:
         """전체 취약점의 위험등급 집계 — 3×3 매트릭스 히트맵 + 등급별 카운트 + 목록.
 
         저장된 평가가 있으면 그 값을, 없으면 자동 제안값을 쓴다(assessed 플래그로 구분).
         matrix[r][c]: r = 영향도(상→0, 중→1, 하→2 행), c = 발생가능성(하→0, 중→1, 상→2 열).
         """
+        ctx.require_admin_or_security(request, detail="위험평가 열람은 admin/security 전용입니다.")
         store_ = get_query_service().store
         host_by_id = {h.host_id: h.hostname for h in store_.hosts}
         src = source.strip().lower()

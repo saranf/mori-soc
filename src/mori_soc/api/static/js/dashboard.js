@@ -2274,6 +2274,7 @@
 
     // 위험 요약 받기 — 받기 → 채우기 → (칸이 있으면) 그리기. 진행 중이면 같은 약속(B11). force = 저장 뒤 새로 받기
     function loadRiskMatrix(force) {
+      if (!_canAssessRisk()) return Promise.resolve();   // 위험평가는 admin·security 전용(서버도 403)
       if (_riskLoading && force !== true) return _riskLoading;
       const prev = _riskLoading;
       const p = (async () => {

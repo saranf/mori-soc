@@ -102,6 +102,10 @@ class StateRepository(ABC):
         """Upsert one evidence event (idempotent on ``event_id``)."""
         raise NotImplementedError
 
+    def run_exclusive(self, name: str, fn: Any) -> Any:
+        """여러 API 프로세스 중 하나만 ``fn()`` 실행 — 이미 누가 돌고 있으면 None. 기본(단일 프로세스)은 그냥 실행."""
+        return fn()
+
     # ── hash chain 공용: head 읽기 → build → append 를 원자적으로 ─────────────────
     def chained_append(self, chain: str, build: Any) -> dict[str, Any]:
         """chain('audit'|'governance')의 head 를 읽어 ``build(head)`` 로 만든 항목을 append 하고 반환.
@@ -133,6 +137,10 @@ class StateRepository(ABC):
 
     def load_evidence_approvals(self, control_id: str | None = None) -> list[dict[str, Any]]:
         return []
+
+    def load_evidence_approvals_for(self, control_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """여러 통제의 승인 이력(각 created_at DESC) — 통제마다 따로 묻지 않게 한 번에."""
+        return {cid: self.load_evidence_approvals(cid) for cid in control_ids}
 
     # ── gaps: 기술 Gap 워크플로(#5). 기본 no-op ────────────────────────────────
     def save_gap(self, gap_id: str, record: dict[str, Any]) -> None:

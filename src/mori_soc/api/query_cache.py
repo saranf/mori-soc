@@ -3,11 +3,11 @@
 프로덕션에서 ``get_query_service()`` 는 매 호출 ``repository.snapshot()`` 로 DB 전체를
 메모리로 로드한다(대시보드 1회에 여러 번). 실규모서 지연/부하가 크다.
 
-여기서는 **옵트인 짧은 TTL 캐시**를 제공한다. ``MORI_QUERY_CACHE_TTL`` 초 동안 동일
+여기서는 **짧은 TTL 캐시**를 제공한다. ``MORI_QUERY_CACHE_TTL`` 초(기본 10) 동안 동일
 스냅샷을 재사용해 버스트(대시보드 렌더의 N회 호출)를 1회로 흡수한다.
 
 안전(모리다움):
-* **기본 0 = 비활성 = 현행 동작**(매 호출 스냅샷). 운영자가 명시적으로 켤 때만 캐시.
+* 기본 10초 — 홈 화면 1회가 DB 전체 로드 ~6회였다. 수집 반영은 최대 10초 늦다. 0 이면 매 호출 스냅샷.
 * 캐시 대상은 **읽기 스냅샷**뿐 — UI 쓰기(자산 소유자·트리아지 등)는 별도 인메모리
   스토어라 read-after-write 에 영향 없음. 최대 staleness = TTL(대시보드엔 무해).
 * ``fixed service``(테스트/주입)면 캐시를 타지 않고 그대로 반환.
@@ -34,7 +34,7 @@ def make_service_getter(
 
     def _ttl() -> float:
         try:
-            return max(0.0, float(os.getenv(ttl_env, "0")))
+            return max(0.0, float(os.getenv(ttl_env, "10")))
         except (ValueError, TypeError):
             return 0.0
 
@@ -44,7 +44,7 @@ def make_service_getter(
         if service_factory is None:      # 팩토리 없음 — 기본 생성
             return create_default()
         ttl = _ttl()
-        if ttl <= 0:                     # 비활성(기본) — 현행: 매 호출 스냅샷
+        if ttl <= 0:                     # 비활성 — 매 호출 스냅샷
             return service_factory()
         now = clock()
         with lock:

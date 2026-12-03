@@ -19,6 +19,7 @@ from typing import Any
 _LIMITED = (
     ("/ingest/", "MORI_RATELIMIT_INGEST_MAX", 300),
     ("/auth/login", "MORI_RATELIMIT_LOGIN_MAX", 60),
+    ("/auth/signup-request", "MORI_RATELIMIT_SIGNUP_MAX", 10),
 )
 
 
@@ -43,7 +44,8 @@ def _max_body_bytes() -> int:
 
 def _limit_for(path: str) -> tuple[str, int] | None:
     for prefix, env_name, default in _LIMITED:
-        if path.startswith(prefix):
+        # '/' 로 끝나는 항목만 접두사 — '/auth/signup-request' 가 관리자용 '/auth/signup-requests/…' 를 먹지 않게.
+        if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
             try:
                 cap = max(1, int(os.environ.get(env_name, str(default))))
             except ValueError:
@@ -74,6 +76,13 @@ def build_rate_limit_middleware():
             max_bytes = _max_body_bytes()
             if max_bytes > 0:
                 cl = request.headers.get("content-length", "")
+                # 길이를 밝히지 않는 chunked 본문은 위 한도를 피해 끝없이 읽힌다(/ingest 는 인증 전에 본문을 파싱).
+                if not cl and "chunked" in request.headers.get("transfer-encoding", "").lower():
+                    return _Response(
+                        status_code=411,
+                        content='{"detail":"Content-Length required","code":"length_required","retryable":false}',
+                        media_type="application/json",
+                    )
                 if cl.isdigit() and int(cl) > max_bytes:
                     return _Response(
                         status_code=413,

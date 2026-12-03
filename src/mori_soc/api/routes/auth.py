@@ -170,11 +170,14 @@ def register_auth(ctx: RouteContext) -> None:
         승인제(approval): 요청만 접수하고, admin 승인 시 계정이 실제로 생성된다.
         `username` 은 로그인 아이디(승인 시 LDAP uid / 로컬 계정명으로 사용).
         """
-        username = str(payload.get("username", "")).strip()
-        name = str(payload.get("name", "")).strip()
-        email = str(payload.get("email", "")).strip()
+        # 무인증 공개 경로 — 필드 길이와 대기 건수에 상한(메모리 고갈 방지). 요청 수 제한은 ratelimit.
+        def _f(key: str, cap: int) -> str:
+            return str(payload.get(key, "")).strip()[:cap]
+        username, name, email = _f("username", 64), _f("name", 100), _f("email", 254)
         if not name or not email:
             raise HTTPException(status_code=400, detail="이름과 이메일은 필수입니다.")
+        if sum(1 for r in signup_requests if r.get("status") == "pending") >= 500:
+            raise HTTPException(status_code=429, detail="대기 중인 가입 요청이 너무 많습니다. 운영자에게 문의하세요.")
         if username and username in local_users:
             raise HTTPException(status_code=409, detail="이미 사용 중인 아이디입니다.")
         req = {
@@ -182,8 +185,8 @@ def register_auth(ctx: RouteContext) -> None:
             "username": username or email.split("@")[0],
             "name": name,
             "email": email,
-            "department": str(payload.get("department", "")).strip(),
-            "reason": str(payload.get("reason", "")).strip(),
+            "department": _f("department", 100),
+            "reason": _f("reason", 1000),
             "status": "pending",
             "created_at": _isoformat(datetime.now(tz=timezone.utc)),
             "reviewed_at": None,

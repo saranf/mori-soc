@@ -7,7 +7,7 @@ unpacking preamble (binding shared state + the ``get_query_service`` /
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -42,12 +42,20 @@ def register_alerts(ctx: RouteContext) -> None:
         return _get_session_username(request) or "unknown"
 
     @app.get("/alerts", tags=["Alerts"])
-    def alerts_list() -> dict[str, Any]:
+    def alerts_list(days: int = 7) -> dict[str, Any]:
         store = get_query_service().store
         hostnames = {host.host_id: host.hostname for host in store.hosts}
+        # 분류 화면은 30초마다 다시 부른다 — 전체 이력이 아니라 최근 N일(기본 7, 최대 90)과
+        # 아직 검토 중인 알림만 보낸다(수만 건이 쌓여도 응답 크기가 일정).
+        cutoff = datetime.now(tz=timezone.utc) - timedelta(days=max(1, min(int(days), 90)))
+
+        def _in_window(a: Any) -> bool:
+            ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
+            return ts >= cutoff or triage_store.get(a.alert_id, {}).get("status") == "reviewing"
+
         # code_review 는 통제 카탈로그/코드리뷰 증적에서 다루는 정적 코드 결함이라
         # 운영 경보(Zabbix·Wazuh 등) 중심의 Alert Triage 에는 노출하지 않는다.
-        ops_alerts = [a for a in store.alerts if getattr(a, "source", "") != "code_review"]
+        ops_alerts = [a for a in store.alerts if getattr(a, "source", "") != "code_review" and _in_window(a)]
         rows = _alert_detail_rows(ops_alerts, hostnames)
         for row in rows:
             row["triage"] = triage_store.get(row["alert_id"], {"status": "pending"})
@@ -55,6 +63,7 @@ def register_alerts(ctx: RouteContext) -> None:
 
     @app.patch("/alerts/{alert_id}/triage", tags=["Alerts"])
     def alert_triage_update(alert_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        ctx.require_tab(request, "triage", detail="알림 분류는 분류 탭 권한이 있는 사용자만 할 수 있습니다.")
         status = payload.get("status", "")
         valid_statuses = {"pending", "reviewing", "resolved"}
         if status not in valid_statuses:
@@ -65,8 +74,8 @@ def register_alerts(ctx: RouteContext) -> None:
         entry["analyst"] = payload.get("analyst", "")
         entry["note"] = payload.get("note", entry.get("note", ""))
         entry["updated_at"] = _isoformat(datetime.now(tz=timezone.utc))
-        # 변경자: payload의 actor → 세션 사용자 → "unknown"
-        changed_by = str(payload.get("actor", "")).strip() or _get_session_username(request) or "unknown"
+        # 변경자: 세션 사용자(본문 actor 위조 차단 — Zabbix ack 코멘트에도 남는다), 인증 off 면 본문값
+        changed_by = ctx.actor(request, payload.get("actor"))
         entry["changed_by"] = changed_by
         # history: 상태 변경 이력
         history = entry.setdefault("history", [])

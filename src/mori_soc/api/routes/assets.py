@@ -60,6 +60,12 @@ def register_assets(ctx: RouteContext) -> None:
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
         return cov
 
+    def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:
+        entry = {"log_id": str(uuid.uuid4()), "hostname": hostname, "field": field,
+                 "old_value": old_val, "new_value": new_val, "changed_by": changed_by, "changed_at": now_str}
+        asset_audit_log.append(entry)
+        _persist_asset_audit(entry)
+
     def _upsert_owner(payload: dict[str, Any], changed_by: str) -> dict[str, Any]:
         """자산 담당자 1건 upsert(변경 감사 포함). 단건 API·CSV import 공통 사용."""
         hostname = str(payload.get("hostname", "")).strip()
@@ -87,19 +93,15 @@ def register_assets(ctx: RouteContext) -> None:
         for field in ("owner", "category", "importance", "exception_until", "exception_reason"):
             old_val = old_entry.get(field, "")
             if entry[field] != old_val:
-                audit_entry = {
-                    "log_id": str(uuid.uuid4()), "hostname": hostname, "field": field,
-                    "old_value": old_val, "new_value": entry[field],
-                    "changed_by": changed_by, "changed_at": now_str,
-                }
-                asset_audit_log.append(audit_entry)
-                _persist_asset_audit(audit_entry)
+                _audit(hostname, field, old_val, entry[field], changed_by, now_str)
         asset_owners[hostname] = entry
         _persist_asset_owner(hostname)
         return entry
 
     @app.post("/assets/owners")
     def owners_upsert(payload: dict[str, Any], request: Request) -> Any:
+        # 중요도·예외기한은 위험 판정·조치 목록을 바꾼다 — 취약점 예외와 같은 권한(admin·security).
+        ctx.require_admin_or_security(request, detail="자산 담당자·중요도·예외 수정은 admin·security 전용입니다.")
         return _upsert_owner(payload, _get_session_username(request) or "unknown")
 
     # 자산 담당자 CSV 가져오기 — export(openCsvPreview)와 짝. 헤더는 한/영 별칭 허용.
@@ -157,10 +159,13 @@ def register_assets(ctx: RouteContext) -> None:
                 "warnings": warnings, "unknown_hosts": unknown_hosts}
 
     @app.delete("/assets/owners/{hostname}")
-    def owners_delete(hostname: str) -> Any:
+    def owners_delete(hostname: str, request: Request) -> Any:
+        ctx.require_admin_or_security(request, detail="자산 담당자 삭제는 admin·security 전용입니다.")
         if hostname not in asset_owners:
             raise HTTPException(status_code=404, detail="owner not found")
-        asset_owners.pop(hostname)
+        old = asset_owners.pop(hostname)
+        _audit(hostname, "deleted", str(old.get("owner", "")), "", _get_session_username(request) or "unknown",
+               _isoformat(datetime.now(tz=timezone.utc)))
         _delete_asset_owner(hostname)
         return {"deleted": hostname}
 

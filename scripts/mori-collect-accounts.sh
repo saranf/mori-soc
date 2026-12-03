@@ -138,17 +138,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 # ── MORI 로 전송 ────────────────────────────────────────────────────────────
-HTTP_CODE="$(printf '%s' "$PAYLOAD" | curl -s -o /tmp/mori-acct-resp.json -w '%{http_code}' \
+RESP="$(mktemp)"; trap 'rm -f "$RESP"' EXIT  # 고정 /tmp 경로는 root 실행 시 심볼릭 링크로 덮어쓰기 위험
+HTTP_CODE="$(printf '%s' "$PAYLOAD" | curl -s -o "$RESP" -w '%{http_code}' \
   -X POST "${INGEST_URL%/}/ingest/accounts?hostname=$(printf '%s' "$HOSTNAME_VAL" | sed 's/ /%20/g')" \
   -H "Authorization: Bearer ${INGEST_TOKEN}" \
   -H 'Content-Type: application/json' --data-binary @-)"
 
 if [ "$HTTP_CODE" = "200" ]; then
-  echo "MORI 전송 성공: $(cat /tmp/mori-acct-resp.json)"
+  echo "MORI 전송 성공: $(cat "$RESP")"
 elif [ "$HTTP_CODE" = "403" ]; then
   echo "전송 거부(403) — 어드민 콘솔에서 '계정 수집'이 꺼져 있습니다." >&2; exit 1
 else
-  echo "전송 실패(${HTTP_CODE}): $(cat /tmp/mori-acct-resp.json 2>/dev/null)" >&2; exit 1
+  echo "전송 실패(${HTTP_CODE}): $(cat "$RESP" 2>/dev/null)" >&2; exit 1
 fi
 
 # ── cron 등록 (매일 03:20) ──────────────────────────────────────────────────

@@ -9,6 +9,7 @@ preamble (binding the ``get_query_service`` helper + ``insecure_defaults`` from
 """
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -28,6 +29,8 @@ from mori_soc.api.templates import (
 )
 from mori_soc.api.templates._theme import theme_from_request
 from mori_soc.services.query_catalog import PHASE1_QUERY_CATALOG
+
+logger = logging.getLogger("mori_soc.api.pages")
 
 
 def register_pages(ctx: RouteContext) -> None:
@@ -83,11 +86,10 @@ def register_pages(ctx: RouteContext) -> None:
                                                                ctx=str(request.query_params.get("ctx", ""))), headers=_NO_STORE)
 
     @app.get("/health")
-    def health() -> dict[str, Any]:
-        try:
-            query_service = get_query_service()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"query service unavailable: {exc}") from exc
+    def health(request: Request) -> dict[str, Any]:
+        # 무인증 공개 경로 — 헬스체크(15초마다)에는 생존·DB 도달만. 약한 기본값 목록·DB 오류 원문·수집 현황은
+        # 정찰 정보이자 DB 전체 로드라 admin·security(또는 인증 off)에게만.
+        detailed = not ctx.auth_enabled or ctx.session_role(request) in ("admin", "security")
 
         # ── PostgreSQL ping (only if MORI_DATABASE_URL is configured) ────
         database_url = os.getenv("MORI_DATABASE_URL", "").strip()
@@ -101,9 +103,18 @@ def register_pages(ctx: RouteContext) -> None:
                     cur.fetchone()
                 db_status = {"configured": True, "reachable": True}
             except Exception as exc:
-                db_status = {"configured": True, "reachable": False, "error": str(exc)[:200]}
+                logger.warning("health: database unreachable: %s", exc)
+                db_status = {"configured": True, "reachable": False}
+                if detailed:
+                    db_status["error"] = str(exc)[:200]
         else:
             db_status = {"configured": False, "reachable": None}
+        if not detailed:
+            return {"status": "ok", "database": db_status}
+        try:
+            query_service = get_query_service()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"query service unavailable: {exc}") from exc
 
         # ── Source freshness summary (counts only — full detail at /dashboard/summary) ──
         coverage_summary: dict[str, int] = {"total": 0, "healthy": 0, "stale": 0, "error": 0, "unknown": 0}
@@ -150,8 +161,9 @@ def register_pages(ctx: RouteContext) -> None:
                 cur.execute("SELECT 1")
                 cur.fetchone()
         except Exception as exc:
+            logger.warning("health/ready: database not ready: %s", exc)
             raise HTTPException(status_code=503,
-                                detail={"detail": f"database not ready: {exc}",
+                                detail={"detail": "database not ready",
                                         "code": "source_unavailable", "retryable": True}) from exc
         return {"status": "ready", "database": {"configured": True, "reachable": True}}
 
