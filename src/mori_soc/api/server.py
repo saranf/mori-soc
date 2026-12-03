@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -591,6 +592,9 @@ def create_app(
     from mori_soc.api.metrics import Metrics, build_metrics_middleware
     _metrics = Metrics()
     app.add_middleware(build_metrics_middleware(_metrics))
+    # 보안 헤더(CSP · X-Frame-Options · nosniff · Referrer-Policy · HSTS) — 가장 바깥이라 401/302/오류 응답에도 붙는다.
+    from mori_soc.api.security_headers import SecurityHeadersMiddleware
+    app.add_middleware(SecurityHeadersMiddleware)
 
     # Triage: alert_id -> {status, analyst, note, updated_at}
     triage_store: dict[str, dict[str, Any]] = {}
@@ -656,6 +660,17 @@ def create_app(
         if _skey.startswith("ldaprole:") and _sval:  # 빈 값(삭제됨)은 건너뜀
             _luser = _skey[len("ldaprole:"):]
             local_users[_luser] = {"password": "", "role": _sval}
+    # 가입 승인으로 만든 로컬 계정 복원({password: scrypt 해시, role}). 내장 계정(admin · 데모)은 덮지 않는다.
+    for _skey, _sval in settings.items():
+        if _skey.startswith("localacct:") and _sval:
+            _luser = _skey[len("localacct:"):]
+            try:
+                _acct = json.loads(_sval)
+            except ValueError:
+                logger.warning("[auth] localacct:%s 값이 JSON 이 아님 — 건너뜀", _luser)
+                continue
+            if _luser not in local_users and isinstance(_acct, dict) and str(_acct.get("password", "")).startswith("scrypt$"):
+                local_users[_luser] = {"password": _acct["password"], "role": str(_acct.get("role") or "user")}
 
     # ── Demo seed (in-memory) ────────────────────────────────────────────────
     # triage_store / asset_owners / user_profiles 는 런타임 인메모리 저장소라 SQL 시드로

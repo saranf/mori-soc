@@ -3170,6 +3170,7 @@
         case 'ev-add': addEvidenceRecord(ctl); return true;
         case 'ev-auto': autoEvidence(ctl); return true;
         case 'ev-del': deleteEvidenceRecord(ctl, ds.ev || ''); return true;
+        case 'ev-appr': transitionEvidence(ctl, ds.target || ''); return true;
         case 'snap-run': runBulkSnapshot(); return true;
         case 'ev-seg': _cmpEvSeg(ds.view); return true;
         case 'sample-run': loadAuditSample(); return true;
@@ -4290,9 +4291,55 @@
         const d = await _ctlFetchDetail(id);
         if (modal.dataset.ctl !== id) return;                   // 그 사이 다른 통제를 열었으면 덮어쓰지 않는다
         _evRecordsInto(bodyEl, id, d.evidence_records || []);
+        await _evApprovalInto(bodyEl, id);
       } catch (e) {
         U.errorInto(bodyEl, tt('dash.ctl.err', '불러오지 못했습니다.') + ' — ' + String((e && e.message) || e), () => openEvidenceModal(id));
       }
+    }
+    // ── 증적 승인(#4) — 검토(admin·security) → 승인(admin). 직무분리를 켜면 검토자는 승인 못 함(서버가 막는다)
+    //   승인하면 그 시점 증적 내용 해시가 불변 스냅샷으로 남고, 증적이 바뀌면 다시 '검토 전'이 된다.
+    async function _evApprovalInto(bodyEl, id) {
+      const U = MoriUI;
+      const res = await fetch('/controls/evidence/' + encodeURIComponent(id) + '/approvals');
+      if (!res.ok || !bodyEl) return;                            // 권한 없음(admin·security 아님) — 칸을 그리지 않는다
+      const d = await res.json();
+      const st = d.current_status || 'draft', cid = escapeHtml(id);
+      const btn = (target, label, cls) => `<button type="button" class="ui-btn sm ${cls}" data-cmp="ev-appr" data-ctl="${cid}" data-target="${target}">${escapeHtml(label)}</button>`;
+      const role = _currentUserRole;
+      let acts = '';
+      if (st === 'draft' && ['admin', 'security'].includes(role)) acts += btn('reviewed', tt('dash.ctl.appr_review', '검토 완료로 표시'), '');
+      if (st === 'reviewed' && role === 'admin') acts += btn('approved', tt('dash.ctl.appr_approve', '승인'), 'primary');
+      if (st === 'reviewed' && ['admin', 'security'].includes(role)) acts += ' ' + btn('draft', tt('dash.ctl.appr_return', '반려 (다시 검토)'), 'ghost');
+      const hist = (d.approvals || []).slice(0, 5).map((a) => {
+        const who = a.status === 'approved' ? a.approver : (a.reviewer || a.actor);
+        return `<li><div class="meta">${escapeHtml(String(a.created_at || a.approved_at || a.reviewed_at || '').slice(0, 19).replace('T', ' '))} · ${escapeHtml(who || '-')}</div>`
+          + `<div>${U.statusBadge('ev_approval', a.status, { small: true })} <span class="mono sub" title="${escapeHtml(tt('dash.ctl.appr_hash_tip', '승인 당시 증적 내용 해시'))}">${escapeHtml(a.version || '')}</span>`
+          + (a.supersede_reason ? ` <span class="sub" title="${escapeHtml(tt('dash.ctl.appr_by_tip', '이 승인본을 대체한 새 승인본'))}">→ ${escapeHtml((String(a.supersede_reason).match(/[0-9a-f]{12}/) || [a.supersede_reason])[0])}</span>` : '') + '</div></li>';   // 서버 사유 글자('대체: <버전>')는 한국어 — 버전만
+      }).join('');
+      const sec = document.createElement('section');
+      sec.className = 'm-section';
+      sec.innerHTML = `<h3>${escapeHtml(tt('dash.ctl.appr_title', '증적 승인'))} ${U.statusBadge('ev_approval', st)}</h3>`
+        + `<p class="sub">${escapeHtml(tt('dash.ctl.appr_help', '검토 → 승인 순서입니다. 승인하면 지금 증적 내용의 해시가 바뀌지 않는 기록으로 남고, 이후 증적이 바뀌면 다시 \'검토 전\'이 됩니다. 이전 승인본은 지우지 않고 \'대체됨\'으로 남습니다.'))}</p>`
+        + (acts ? `<div class="ui-toolbar">${acts}<span id="appr_msg_${escapeHtml(_ctlKey(id))}" class="ui-msg" role="status"></span></div>` : '')
+        + (hist ? `<ul class="ui-timeline">${hist}</ul>` : U.empty(tt('dash.ctl.appr_none', '아직 검토 · 승인 기록이 없습니다.')));
+      const list = bodyEl.querySelector('.cmp-ev-list');   // 증적 목록 바로 아래 · 기록 폼 위 — 폼 밑에 묻히지 않게
+      if (list) list.after(sec); else bodyEl.prepend(sec);
+    }
+    async function transitionEvidence(id, target) {
+      id = String(id);
+      const U = MoriUI;
+      if (target === 'approved') {
+        const ok = await U.confirm({ title: tt('dash.ctl.appr_approve', '승인'),
+          body: tt('dash.ctl.appr_confirm', '지금 증적 내용을 승인본으로 고정할까요? 승인 기록은 지울 수 없습니다.') + ' — ' + id });
+        if (!ok) return;
+      }
+      const msg = document.getElementById('appr_msg_' + _ctlKey(id));
+      try {
+        const res = await fetch('/controls/evidence/' + encodeURIComponent(id) + '/transition', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }) });
+        if (!res.ok) throw await MoriUI.httpError(res);
+        _refreshControlDetail(id);
+      } catch (e) { _cmpMsg(msg, 'danger', tt('dash.ctl.save_fail', '저장 실패') + ' — ' + String((e && e.message) || e)); }   // 직무분리 · 권한 거부는 서버 문구 그대로
     }
     // 자동 스냅샷 본문에서 '[라벨] 요약' 집계줄만 뽑아 한 줄 요약으로 (글자만 — escape 는 부르는 쪽)
     function _evSummary(body) {

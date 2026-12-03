@@ -9,7 +9,9 @@ verbatim from the original ``create_app`` closures; only the unpacking preamble
 """
 from __future__ import annotations
 
+import json
 import os
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -19,6 +21,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from mori_soc.api.auth import (
     DEFAULT_ROLE_PERMISSIONS,
+    hash_password,
     ldap_add_user,
     parse_account_view_roles,
 )
@@ -85,6 +88,8 @@ def _clear_login_failures(username: str, ip: str) -> None:
 _SIGNUP_ROLES = {"admin", "security", "monitor", "auditor", "helpdesk", "user"}
 # LDAP 사용자 역할을 재시작 후에도 유지하기 위한 settings 키 접두사
 _LDAP_ROLE_PREFIX = "ldaprole:"
+# 가입 승인으로 만든 로컬 계정({password: scrypt 해시, role}) — settings 로 영속, 부팅 때 server.py 가 복원
+LOCAL_ACCOUNT_PREFIX = "localacct:"
 
 
 def register_auth(ctx: RouteContext) -> None:
@@ -124,7 +129,7 @@ def register_auth(ctx: RouteContext) -> None:
             _log_action(username, "LOGIN_FAIL", f"잘못된 비밀번호 ip={ip}")
             raise HTTPException(status_code=401, detail="아이디 또는 비밀번호가 올바르지 않습니다.")
         _clear_login_failures(username, ip)   # 성공 시 실패 카운터 리셋
-        token = str(uuid.uuid4())
+        token = secrets.token_urlsafe(32)   # 256비트 — 저장소엔 SHA-256 만 남는다(repositories)
         _role = local_users.get(username, {}).get("role", "user")
         _now = _isoformat(datetime.now(tz=timezone.utc))
         sessions[token] = {
@@ -241,7 +246,7 @@ def register_auth(ctx: RouteContext) -> None:
                 raise HTTPException(status_code=400, detail="가입 요청에 아이디가 없습니다.")
             if username in local_users:
                 raise HTTPException(status_code=409, detail="이미 존재하는 계정입니다.")
-            password = str(payload.get("password", "")).strip() or uuid.uuid4().hex[:12]
+            password = str(payload.get("password", "")).strip() or secrets.token_urlsafe(12)
             cfg = ctx.auth_config
 
             if cfg is not None and getattr(cfg, "ldap_enabled", False):
@@ -259,7 +264,11 @@ def register_auth(ctx: RouteContext) -> None:
                     ctx.persist_setting(_LDAP_ROLE_PREFIX + username, actor)
                 result["backend"] = "ldap"
             else:
-                local_users[username] = {"password": password, "role": role}
+                # 평문 대신 scrypt 해시만 들고, 재시작해도 계정이 남도록 settings 로 영속한다.
+                local_users[username] = {"password": hash_password(password), "role": role}
+                ctx.settings[LOCAL_ACCOUNT_PREFIX + username] = json.dumps(local_users[username])
+                if ctx.persist_setting:
+                    ctx.persist_setting(LOCAL_ACCOUNT_PREFIX + username, actor)
                 result["backend"] = "local"
 
             result["username"] = username

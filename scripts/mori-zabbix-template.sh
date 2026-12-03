@@ -12,7 +12,7 @@
 #
 # 요구: docker compose 스택 실행 중(zabbix-web). 자격증명은 mori-worker MORI_ZABBIX_* 재사용.
 set -euo pipefail
-WORKER="${MORI_WORKER_CONTAINER:-mori-soc-mori-worker-1}"
+WORKER="${MORI_WORKER_CONTAINER:-${COMPOSE_PROJECT_NAME:-mori-soc}-mori-worker-1}"
 ACTION="${1:-create}"
 
 docker exec -i -e MORI_TPL_ACTION="$ACTION" "$WORKER" python - <<'PY'

@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from mori_soc.api.payloads import _isoformat, _send_slack_message
+from mori_soc.api.payloads import _isoformat, _send_slack_message, webhook_url_problem
 from mori_soc.api.routes.context import ADMIN, RouteContext
 
 
@@ -32,10 +32,11 @@ def register_webhooks(ctx: RouteContext) -> None:
     def webhooks_add(payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name", "")).strip()
         url = str(payload.get("url", "")).strip()
-        # 예전 검사(slack 이거나 "http" 로 시작)는 사실상 아무 http 주소나 통과였다 → https 만.
-        # (Slack 고정은 하지 않는다 — 사내 Mattermost 등 호환 웹훅)
-        if not url.lower().startswith("https://") or len(url) <= len("https://"):   # 스킴은 대소문자 구분 없음(RFC 3986)
-            raise HTTPException(status_code=400, detail="url must be a valid https webhook URL")
+        # https 만 + 공인 주소만(사설망 · loopback · 메타데이터 차단). Slack 고정은 하지 않는다 —
+        # 사내 Mattermost 등 내부 웹훅은 MORI_WEBHOOK_ALLOWED_HOSTS 로 명시.
+        problem = webhook_url_problem(url)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
         entry: dict[str, Any] = {
             "id": str(uuid.uuid4()),
             "name": name or "Slack Webhook",

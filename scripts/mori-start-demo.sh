@@ -53,9 +53,10 @@ bash "$SCRIPT_DIR/mori-seed-sample-data.sh"
 #   Secure 라 curl 쿠키 저장소는 http://localhost 로 돌려보내지 않기 때문.
 #   데모 역할 계정(security·1234)은 데모 모드에만 있다 — 운영 모드에선 로그인 시도 자체를 하지 않는다
 #   (헛로그인은 실패 기록·계정 잠금 카운트만 남긴다).
+# .env 를 먼저 읽어야 MORI_API_PORT 가 반영된다 — 예전엔 순서가 반대라 늘 18000(다른 스택일 수 있음)에 로그인했다.
+[ -f .env ] && { set -a; . ./.env; set +a; }
 MORI_PORT="${MORI_API_PORT:-18000}"
 BASE="http://localhost:${MORI_PORT}"
-[ -f .env ] && { set -a; . ./.env; set +a; }
 _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 IS_DEMO=1
 case "$(_lc "${MORI_DEMO_MODE:-}")" in false|0|no|off) IS_DEMO=0 ;; esac

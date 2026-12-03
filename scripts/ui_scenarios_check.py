@@ -38,7 +38,7 @@
  21. 대시보드 홈 영어: 패널을 모두 켠 상태(GET /dashboard/preferences 응답만 바꿈)에서 KPI 글자 · th · 단계 표시 · 체크 이름 · 배지 ·
      섹션 제목 · 상태 줄에 한글 없음, 보조 표 3개(.ui-table) + 타임라인 + 수집기 배지, 요약 카드 → 상세 모달(.ui-modal) → Esc
  22. 콘솔 현황(7단계): KPI 7개(<button>) → 첫 KPI → 패널 #overview_modal 표 → ↓ 다음 카드 → Esc, 진단은 패널 `diag`, 온보딩 단계 5 · 지금 1 · 커넥터 표,
-     진단 펼침 → 수집기 표 5행 · collector:stale ≥1, 데이터 현황 첫 KPI ≠ 0(B2), GET /dashboard 요청 0번(B1), 요약 띠 · 타일 없음
+     진단 펼침 → 수집기 표 행 = source_coverage 수 · collector:stale ≥1, 데이터 현황 첫 KPI ≠ 0(B2), GET /dashboard 요청 0번(B1), 요약 띠 · 타일 없음
  23. 콘솔 설정(7단계): 하위 탭 4개(aria-selected · hidden · → 키), 카드 체크 7개 한국어(B9) · 가이드 체크 8개, 가이드 select 8개(B8) ·
      /guides/* 는 lang=ko(B7) · 고친 뒤 다른 가이드 → 확인 → Esc → 되돌림, webhook(GET 만 가짜) 주소 가림(D8) · XSS 없음 ·
      삭제 → 확인 → Esc → DELETE 없음, 질의 가이드 → 예시 → 모달 닫힘 · 질문 채움, window.alert/confirm/prompt 0번
@@ -196,7 +196,10 @@ class Session:
 
     def __init__(self, browser, lang: str = "ko", theme: str | None = None,
                  viewport: tuple[int, int] = (1440, 900)):
-        self.ctx = browser.new_context(viewport={"width": viewport[0], "height": viewport[1]}, locale="ko-KR")
+        # bypass_csp: playwright 의 wait_for_function(문자열 조건)은 페이지 안에서 eval 을 써서 CSP 에 막힌다.
+        # 앱 자체의 CSP 위반은 시나리오 64(csp) 가 CSP 를 켠 채로 따로 본다.
+        self.ctx = browser.new_context(viewport={"width": viewport[0], "height": viewport[1]}, locale="ko-KR",
+                                       bypass_csp=True)
         cookies = [{"name": "mori_lang", "value": lang, "domain": HOST, "path": "/"}]
         if theme:
             cookies.append({"name": "mori_theme", "value": theme, "domain": HOST, "path": "/"})
@@ -1709,12 +1712,14 @@ def scenario_console_overview(browser) -> None:
         page.wait_for_function("(t) => document.querySelector('#overview_modal .p-title').textContent !== t", arg=t1)
         page.keyboard.press("Escape")
         _wait_panel(page, "overview", False)
-        # 진단 — 오른쪽 패널 `diag` (여는 단추 · 독) — 수집기 표 5행 · 오래됨 배지 ≥1 (D3: source_coverage 한 번으로)
+        # 진단 — 오른쪽 패널 `diag` (여는 단추 · 독) — 수집기 표 행 = source_coverage 수 · 오래됨 배지 ≥1 (D3: source_coverage 한 번으로)
         page.click("#ov_diag_open")
         _wait_panel(page, "diag", True)
         _wait_grid(page, "#admin_source_freshness")
-        expect(_data_rows(page, "#admin_source_freshness").count() == 5,
-               f"#admin_source_freshness rows = {_data_rows(page, '#admin_source_freshness').count()}")
+        # 수집기 수는 고정값이 아니다(ldap 소스 추가로 6) — 화면 행 수 == GET /dashboard/summary 의 source_coverage 수
+        n_src = len(page.request.get(f"{BASE}/dashboard/summary").json().get("source_coverage") or [])
+        expect(n_src > 0 and _data_rows(page, "#admin_source_freshness").count() == n_src,
+               f"#admin_source_freshness rows = {_data_rows(page, '#admin_source_freshness').count()} (API {n_src})")
         expect(page.locator('#admin_source_freshness [data-status="collector:stale"]').count() >= 1, "no collector:stale badge")
         page.wait_for_selector("#phase2_health .ui-kpi")
         first = (page.locator("#phase2_health .ui-kpi .v").first.text_content() or "").strip()
@@ -4209,6 +4214,103 @@ SCENARIOS = [
     ("62 console mobile cards (phase B)", scenario_console_mobile),
     ("63 console read-only assets (phase B)", scenario_console_readonly_assets),
 ]
+
+
+# ── 64. CSP ─────────────────────────────────────────────
+_CSP_SPY = """window.__csp = []; document.addEventListener('securitypolicyviolation',
+  (e) => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline') + ' @' + e.sourceFile + ':' + e.lineNumber));"""
+
+
+def scenario_csp(browser) -> None:
+    """보안 헤더 CSP 를 켠 채(bypass 없음) /ui · /admin 모든 탭 · /docs 를 열어 securitypolicyviolation 0 건."""
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    try:
+        ctx.add_init_script(_CSP_SPY)
+        r = ctx.request.post(f"{BASE}/auth/login", data={"username": USER, "password": PASSWORD})
+        expect(r.ok, f"login failed: HTTP {r.status}")
+        page = ctx.new_page()
+        seen: list[str] = []
+        page.on("console", lambda m: seen.append(m.text) if "Content Security Policy" in m.text else None)
+        expect("frame-ancestors 'none'" in (page.goto(f"{BASE}/ui", wait_until="networkidle").headers
+                                            .get("content-security-policy") or ""), "/ui has no CSP header")
+        for tab in ("dashboard", "triage", "incidents", "assets", "compliance", "accounts", "guides"):
+            page.evaluate("(t) => switchTab(t)", tab)
+            page.wait_for_timeout(400)
+        seen += page.evaluate("window.__csp")
+        page.goto(f"{BASE}/admin", wait_until="networkidle")
+        for tab in ("overview", "remediation", "assets", "access", "logs", "settings"):
+            page.evaluate("(t) => switchAdminTab(t)", tab)
+            page.wait_for_timeout(400)
+        seen += page.evaluate("window.__csp")
+        page.goto(f"{BASE}/docs", wait_until="networkidle")
+        page.wait_for_selector(".swagger-ui .opblock-tag", timeout=15000)   # CDN 스크립트 · 스타일이 실제로 실행됨
+        seen += page.evaluate("window.__csp")
+        expect(not seen, "CSP violations: " + " | ".join(seen[:5]))
+    finally:
+        ctx.close()
+
+
+# ── 65. 증적 승인 화면 (쓰기는 page.route 가 로컬 응답) ──
+def _make_one_arg(body: str):
+    def _h(route) -> None:
+        route.fulfill(status=200, content_type="application/json", body=body)
+    return _h
+
+
+def _record_posts(posts: list):
+    """쓰기를 로컬에서 200 으로 받고 본문을 posts 에 쌓는 처리기(인자 하나)."""
+    def _h(route) -> None:
+        posts.append(json.loads(route.request.post_data or "{}"))
+        route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+    return _h
+
+
+def scenario_evidence_approval(browser) -> None:
+    """수기 증적 패널의 증적 승인 칸: 상태별 · 역할별 단추(security 는 승인 없음), [검토] → POST target=reviewed,
+    [승인] → 위험 확인 → POST target=approved, 대체됨 행은 서버 한국어 사유 대신 '→ 버전'."""
+    ctl = "2.11.3"
+    hist = [{"status": "superseded", "version": "aaaaaaaaaaaa", "actor": "admin", "approver": "admin",
+             "supersede_reason": "대체: bbbbbbbbbbbb", "created_at": "2026-12-01T00:00:00"}]
+    for role, st, want in (("security", "draft", ["reviewed"]), ("security", "reviewed", ["draft"]),
+                           ("admin", "reviewed", ["approved", "draft"]), ("admin", "approved", [])):
+        s = Session(browser, lang="en")
+        try:
+            page, posts = s.page, []
+            page.route(lambda u: urlsplit(u).path == "/auth/me", _fake_me(role, _ROLE_TABS.get(role) or _ROLE_TABS["security"]))   # admin 탭 = security 탭
+            body = json.dumps({"control_id": ctl, "current_status": st, "current": None, "approvals": hist})
+            page.route(lambda u: urlsplit(u).path.endswith(f"/controls/evidence/{ctl}/approvals"), _make_one_arg(body))
+            page.route(lambda u: urlsplit(u).path.endswith(f"/controls/evidence/{ctl}/transition"), _record_posts(posts))
+            s.local_writes = lambda req: req.url.endswith("/transition")
+            s.open_ui("#compliance")
+            page.wait_for_function(f"_currentUserRole === '{role}'")
+            page.evaluate("(id) => openEvidenceModal(id)", ctl)
+            sel = "#evidence_modal_body .m-section [data-status^='ev_approval:']"
+            page.wait_for_selector(sel)
+            got = page.eval_on_selector_all("#evidence_modal_body [data-cmp='ev-appr']", "els => els.map(e => e.dataset.target)")
+            expect(got == want, f"{role}/{st}: buttons {got} (expected {want})")
+            txt = page.text_content("#evidence_modal_body .cmp-ev-list + .m-section") or ""
+            expect("→ bbbbbbbbbbbb" in txt and not re.search("[가-힣]", txt), f"{role}/{st}: superseded row / hangul in EN: {txt[:120]!r}")
+            if "reviewed" in want:
+                page.click("[data-cmp='ev-appr'][data-target='reviewed']")
+                page.wait_for_timeout(300)
+                expect(posts == [{"target": "reviewed"}], f"review POST body = {posts}")
+            if "approved" in want:
+                page.click("[data-cmp='ev-appr'][data-target='approved']")
+                page.wait_for_selector("dialog.ui-modal[open]")
+                page.keyboard.press("Escape")                       # 취소 → 쓰기 없음
+                page.wait_for_timeout(200)
+                expect(posts == [], f"approve cancelled but POST sent: {posts}")
+                page.click("[data-cmp='ev-appr'][data-target='approved']")
+                page.click("dialog.ui-modal[open] .ui-btn.primary")
+                page.wait_for_timeout(300)
+                expect(posts == [{"target": "approved"}], f"approve POST body = {posts}")
+            s.assert_clean()
+        finally:
+            s.close()
+
+
+SCENARIOS.append(("64 csp (enforced)", scenario_csp))
+SCENARIOS.append(("65 evidence approval (mocked)", scenario_evidence_approval))
 
 
 def main() -> int:

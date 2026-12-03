@@ -62,7 +62,9 @@ def _origin_allowed(origin: str, host_header: str) -> bool:
     """Origin(scheme://host:port) 이 자기 자신·MORI_PUBLIC_URL·MORI_ALLOWED_ORIGINS 중 하나인가."""
     origin_host = _urlsplit(origin).netloc.lower()
     if not origin_host:
-        return True  # 파싱 불가한 Origin 은 판단보류(차단하지 않음)
+        # 'null'(sandbox iframe · data: · 일부 리다이렉트) 이나 파싱 불가 값은 교차 출처로 본다 —
+        # 예전엔 통과시켜 SameSite=Lax 하나에만 기대고 있었다.
+        return False
     if origin_host == (host_header or "").lower():
         return True  # 동일 출처
     allowed: set[str] = set()
@@ -244,6 +246,32 @@ def ldap_verify(
         return False
 
 
+_SCRYPT_PREFIX = "scrypt$"
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
+
+
+def hash_password(password: str) -> str:
+    """로컬 계정 비밀번호 → ``scrypt$<salt hex>$<hash hex>`` (평문은 저장 · 보관하지 않는다)."""
+    import hashlib
+    salt = os.urandom(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    return f"{_SCRYPT_PREFIX}{salt.hex()}${dk.hex()}"
+
+
+def check_password(stored: str, password: str) -> bool:
+    """scrypt 해시면 해시로, 아니면(env 로 받은 admin · 데모 계정) 상수 시간 비교."""
+    import hashlib
+    if stored.startswith(_SCRYPT_PREFIX):
+        try:
+            salt_hex, dk_hex = stored[len(_SCRYPT_PREFIX):].split("$", 1)
+            dk = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex),
+                                n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+        except ValueError:
+            return False
+        return hmac.compare_digest(dk.hex(), dk_hex)
+    return hmac.compare_digest(stored.encode(), password.encode())
+
+
 def verify_credentials(
     username: str,
     password: str,
@@ -270,8 +298,7 @@ def verify_credentials(
                 return True
         except Exception:
             pass
-    return user is not None and bool(user["password"]) and hmac.compare_digest(
-        str(user["password"]).encode(), str(password).encode())
+    return user is not None and bool(user["password"]) and check_password(str(user["password"]), str(password))
 
 
 def ldap_add_user(
@@ -392,6 +419,24 @@ def ldap_set_password(config: AuthConfig, uid: str, password: str) -> tuple[bool
         return False, str(exc)
 
 
+# 운영 모드(production_mode)에선 공개에서 빠지는 경로 — 전체 API 지도 · 내부 지표.
+# /metrics 는 로그인 세션 또는 Authorization: Bearer $MORI_METRICS_TOKEN (Prometheus bearer_token) 로 연다.
+PRODUCTION_PRIVATE_PATHS = {"/docs", "/openapi.json", "/redoc", "/metrics"}
+
+
+def _is_public_path(path: str) -> bool:
+    from mori_soc._env import production_mode
+    if production_mode() and (path in PRODUCTION_PRIVATE_PATHS or path.startswith("/redoc")):
+        return False
+    return path in AUTH_PUBLIC_PATHS or path.startswith(("/redoc", "/static", "/ingest/"))
+
+
+def _metrics_token_ok(request: Any) -> bool:
+    want = os.environ.get("MORI_METRICS_TOKEN", "").strip()
+    got = request.headers.get("authorization", "")
+    return bool(want) and hmac.compare_digest(got.encode(), f"Bearer {want}".encode())
+
+
 # Public paths that bypass the session-auth middleware.
 AUTH_PUBLIC_PATHS = {
     "/login", "/signup-request",
@@ -421,12 +466,7 @@ def build_session_auth_middleware(sessions: dict[str, dict[str, Any]]):
             # ``/ingest/*`` push 엔드포인트는 자체 토큰(MORI_INGEST_TOKEN) 또는 세션
             # 인증을 핸들러에서 직접 강제한다 → 세션 미들웨어는 우회해야 무세션 토큰
             # push(에이전트/CSOP)가 가능. (조회용 /evidence 는 우회하지 않고 RBAC 적용.)
-            if (
-                path in AUTH_PUBLIC_PATHS
-                or path.startswith("/redoc")
-                or path.startswith("/static")
-                or path.startswith("/ingest/")
-            ):
+            if _is_public_path(path) or (path == "/metrics" and _metrics_token_ok(request)):
                 return await call_next(request)
             token = request.cookies.get("mori_session", "")
             if token and token in sessions:
@@ -441,7 +481,8 @@ def build_session_auth_middleware(sessions: dict[str, dict[str, Any]]):
                     token = ""  # 만료 → 아래 미인증 경로로
             if token and token in sessions:
                 # CSRF: 쿠키 인증된 상태변경 요청에 '교차 출처' Origin 이 붙으면 차단한다.
-                # (Origin 이 없는 비브라우저/서버-서버 호출은 통과 — SameSite=Lax 와 이중방어.)
+                # (Origin 헤더가 아예 없는 비브라우저/서버-서버 호출은 통과 — SameSite=Lax 와 이중방어.
+                #  'null' 은 위 _origin_allowed 가 교차 출처로 막는다.)
                 if request.method in _CSRF_METHODS:
                     origin = request.headers.get("origin", "")
                     if origin and not _origin_allowed(origin, request.headers.get("host", "")):

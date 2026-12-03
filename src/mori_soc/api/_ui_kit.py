@@ -232,6 +232,13 @@ STATUS: dict[str, dict[str, tuple[str, str | None, str, str]]] = {
         "doa_accept": ("info", None, "기본 수용", "Auto-accepted"),      # 점수 ≤ DoA — 사람의 수용 결정이 아님
     },
     # ── 9단계: 심사 준비 (docs/redesign-georu-step9-spec.md §0-7) ──
+    "ev_approval": {  # 통제 증적 승인 상태 — 증적 패널 (/controls/evidence/{id}/approvals current_status · approvals[].status)
+        "draft": ("neutral", None, "검토 전", "Not reviewed"),
+        "reviewed": ("info", "status_clock", "검토 완료 · 승인 대기", "Reviewed · awaiting approval"),
+        "approved": ("success", None, "승인됨", "Approved"),
+        "superseded": ("neutral", None, "대체됨", "Superseded"),
+        "revoked": ("danger", None, "철회됨", "Revoked"),
+    },
     "catalog": {  # 통제 카탈로그 검토 상태 — 초안 꼬리표는 늘 보인다 (정직한 지표)
         "draft": ("warning", None, "초안", "Draft"),
         "reviewed": ("success", None, "검토 완료", "Reviewed"),

@@ -4,11 +4,16 @@ DB 없이 가짜 repo 로 write-through·관대 로드·가용성 write 를 검�
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import unittest
 from contextlib import contextmanager
 
 from mori_soc.api.session_store import PersistentSessionDict, build_session_store
+
+
+def h(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class FakeRepo:
@@ -36,6 +41,11 @@ class FakeRepo:
         self.deleted.append(token)
         self.store.pop(token, None)
 
+    def load_session(self, token):
+        if self._fail_load:
+            raise RuntimeError("db down")
+        return self.store.get(token)
+
 
 @contextmanager
 def env(**kv):
@@ -61,28 +71,32 @@ class PersistentSessionDictTest(unittest.TestCase):
         s = PersistentSessionDict(repo)
         s["tok1"] = {"username": "admin", "role": "admin"}
         self.assertIn("tok1", s)
-        self.assertIn("tok1", repo.saved)
-        self.assertEqual(repo.store["tok1"]["username"], "admin")
+        self.assertEqual(repo.saved, [h("tok1")])          # 저장소엔 해시만
+        self.assertNotIn("tok1", repo.store)
+        self.assertEqual(repo.store[h("tok1")]["username"], "admin")
 
     def test_pop_deletes_persisted(self) -> None:
-        repo = FakeRepo({"tok1": {"username": "u"}})
+        repo = FakeRepo({h("tok1"): {"username": "u"}})
         s = PersistentSessionDict(repo)
-        self.assertIn("tok1", s)                 # 초기 로드로 복원
+        self.assertIn("tok1", s)                 # 재기동 뒤: 쿠키 토큰의 해시로 복원
         s.pop("tok1", None)
         self.assertNotIn("tok1", s)
-        self.assertIn("tok1", repo.deleted)
+        self.assertIn(h("tok1"), repo.deleted)
 
     def test_del_deletes_persisted(self) -> None:
         repo = FakeRepo()
         s = PersistentSessionDict(repo)
         s["t"] = {"username": "u"}
         del s["t"]
-        self.assertIn("t", repo.deleted)
+        self.assertIn(h("t"), repo.deleted)
 
-    def test_loads_existing_on_init(self) -> None:
-        repo = FakeRepo({"a": {"username": "x"}, "b": {"username": "y"}})
+    def test_stored_hash_is_not_a_usable_cookie(self) -> None:
+        # DB 가 새어 해시를 알아도 그 값을 쿠키로 넣으면 세션이 아니다.
+        repo = FakeRepo({h("a"): {"username": "x"}})
         s = PersistentSessionDict(repo)
-        self.assertEqual(set(s.keys()), {"a", "b"})
+        self.assertEqual(len(s), 0)              # 부팅 때 미리 올리지 않음
+        self.assertNotIn(h("a"), s)
+        self.assertIn("a", s)
 
     def test_tolerant_load_when_table_missing(self) -> None:
         # 최초 부팅: load 실패해도 크래시 없이 빈 상태로 시작.
@@ -98,7 +112,7 @@ class PersistentSessionDictTest(unittest.TestCase):
         s = PersistentSessionDict(repo)
         s["t"] = {"username": "u"}
         self.assertIn("t", s)              # 메모리엔 남음
-        self.assertNotIn("t", repo.saved)  # 영속은 실패
+        self.assertNotIn(h("t"), repo.saved)  # 영속은 실패
 
 
 class BuildSessionStoreTest(unittest.TestCase):

@@ -13,7 +13,7 @@
 #       mori-worker 컨테이너의 MORI_ZABBIX_* 환경변수를 재사용한다.
 set -euo pipefail
 
-WORKER="${MORI_WORKER_CONTAINER:-mori-soc-mori-worker-1}"
+WORKER="${MORI_WORKER_CONTAINER:-${COMPOSE_PROJECT_NAME:-mori-soc}-mori-worker-1}"   # 다른 compose 프로젝트로 띄운 데모가 남의 worker 를 건드리지 않게
 ACTION="${1:-create}"
 
 docker exec -i -e MORI_DEMO_ACTION="$ACTION" "$WORKER" python - <<'PY'
