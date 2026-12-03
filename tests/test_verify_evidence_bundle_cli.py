@@ -1,0 +1,80 @@
+"""scripts/verify_evidence_bundle.py — 내보낸 증적 ZIP 을 서버 없이 검증하는 CLI."""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import pathlib
+import tempfile
+import unittest
+import zipfile
+from unittest.mock import patch
+
+from mori_soc.services.evidence_bundle import write_bundle_with_manifest
+
+_SPEC = importlib.util.spec_from_file_location(
+    "verify_evidence_bundle",
+    pathlib.Path(__file__).resolve().parent.parent / "scripts" / "verify_evidence_bundle.py",
+)
+cli = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(cli)
+
+
+class VerifyBundleCliTests(unittest.TestCase):
+    def _zip(self, files: dict[str, bytes], secret: str = "", tamper: dict[str, bytes] | None = None) -> str:
+        path = os.path.join(self._dir.name, "b.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            write_bundle_with_manifest(zf, files, generated_at="2026-12-03T00:00:00Z", secret=secret)
+        if tamper:  # 매니페스트는 그대로 두고 내용만 바꿔 새 ZIP 으로
+            with zipfile.ZipFile(path) as src:
+                items = {n: src.read(n) for n in src.namelist()}
+            items.update(tamper)
+            with zipfile.ZipFile(path, "w") as zf:
+                for n, d in items.items():
+                    zf.writestr(n, d)
+        return path
+
+    def _run(self, path: str, key: str = "") -> tuple[int, str]:
+        out = io.StringIO()
+        with patch.dict(os.environ, {"MORI_EVIDENCE_SIGNING_KEY": key}), contextlib.redirect_stdout(out):
+            code = cli.main(["x", path])
+        return code, out.getvalue()
+
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+
+    def test_untouched_signed_bundle_passes(self) -> None:
+        code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k"), key="k")
+        self.assertEqual(code, 0)
+        self.assertIn("signature    OK", out)
+
+    def test_modified_file_fails(self) -> None:
+        code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k", tamper={"a.pdf": b"B"}), key="k")
+        self.assertEqual(code, 1)
+        self.assertIn("a.pdf", out)
+
+    def test_added_file_fails(self) -> None:
+        code, _ = self._run(self._zip({"a.pdf": b"A"}, tamper={"extra.pdf": b"X"}))
+        self.assertEqual(code, 1)
+
+    def test_wrong_key_fails(self) -> None:
+        code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k"), key="other")
+        self.assertEqual(code, 1)
+        self.assertIn("signature    FAIL", out)
+
+    def test_no_key_checks_hashes_only(self) -> None:
+        code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k"))
+        self.assertEqual(code, 0)
+        self.assertIn("not checked", out)
+
+    def test_missing_manifest_exit_2(self) -> None:
+        path = os.path.join(self._dir.name, "plain.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("a.pdf", b"A")
+        self.assertEqual(self._run(path)[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

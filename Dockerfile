@@ -12,7 +12,9 @@ COPY schema ./schema
 COPY scripts ./scripts
 
 # 한글 폰트 (PDF 증적 리포트 렌더링용 — fonts-nanum NanumGothic)
+# upgrade: 베이스 이미지 태그가 데비안 보안패치(예: perl-base CRITICAL)보다 늦게 갱신돼 Trivy 게이트가 막힘.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends fonts-nanum \
     && rm -rf /var/lib/apt/lists/*
 

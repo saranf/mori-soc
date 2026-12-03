@@ -1,4 +1,4 @@
-# MORI — a self-hosted Control-to-Evidence Operating System
+# MORI — turn operational alerts into audit evidence you can verify
 
 > Repo name is `mori-soc`; the product is **MORI**. The centre of gravity is control & evidence, not a SOC console.
 
@@ -18,16 +18,23 @@ It sits **read-only on top of your existing** **Zabbix · FleetDM · Wazuh · Tr
 
 > **Core in one line** — **operational signal → human decision → control evidence.** Everything else (monitoring, vulnerabilities, incidents, privacy, code review) is a source or a vertical feeding that spine.
 
-**The one flow MORI is built around** (everything below is in service of this):
+### What MORI does, in one flow
 
-```
-source → collect → human decision → control → evidence approval → audit package
-```
+Everything else on this page supports these four steps:
 
-1. **Collect** technical signals (Zabbix/Fleet/Trivy/code scans push structured results — MORI never reads your code)
-2. **Record** the human decision (triage, confirm/exception, owner sign-off)
-3. **Preserve** it as versioned, hash-chained control evidence (approve → immutable snapshot)
-4. **Reproduce** what was true at any audit date (as-of replay + signed evidence bundle)
+| # | Step | Where | What is recorded |
+|---|---|---|---|
+| 1 | **A Zabbix alert arrives** | worker polls Zabbix → `/ui#triage` | the alert, read-only from Zabbix |
+| 2 | **The owner decides** | triage panel: pending → reviewing → resolved + note | who · when · what · why, appended to the hash-chained audit log (`GET /admin/audit-log/verify`) |
+| 3 | **The control evidence is approved** | Audit readiness tab → evidence draft → reviewed → approved | an immutable snapshot (content hash + PDF SHA-256); a new approval supersedes the old one and never deletes it |
+| 4 | **The auditor checks the bundle** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`; edit any file in the ZIP and it prints `FAIL` + the file name (no MORI server needed) |
+
+<!-- Demo GIF slot: capture steps 1–4 against the sample-data demo only (./scripts/mori-start-demo.sh, admin/1234). -->
+
+```bash
+# step 4, on the auditor's machine (with MORI_EVIDENCE_SIGNING_KEY set, the HMAC signature is checked too)
+PYTHONPATH=src python scripts/verify_evidence_bundle.py evidence-bundle.zip
+```
 
 Three representative walk-throughs: **operational alert → decision → evidence** · **code PII → human confirmation → privacy package** · **control version change → evidence impact**. The rest — monitoring, vulnerabilities, incidents, **privacy / code-review / account governance are verticals (expansion modules)** hanging off this spine, not the headline.
 

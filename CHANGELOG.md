@@ -9,6 +9,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-03 — CI 복구 · 첫 화면 흐름 · 증적 번들 검증 CLI
+
+### Fixed
+- CI `tests`: 감사로그 해시체인 e2e 테스트의 fixture 시각을 실 기록기와 같은 UTC `Z` 형식으로(운영 체인은 정상 — `+00:00` 으로 넣은 fixture 만 TIMESTAMPTZ 왕복 후 해시가 달라졌다).
+- CI `headless`: Python 3.10 인 playwright jammy 컨테이너 대신 러너 + Python 3.12 (`pip install -e .` 가 `>=3.12` 에서 막히던 것).
+- CI `build`(Trivy): 이미지 빌드 때 `apt-get upgrade` — 베이스 이미지의 perl-base CRITICAL 3건(수정판 있음) 제거.
+
+### Added
+- `scripts/verify_evidence_bundle.py` — 내보낸 증적 ZIP 을 MORI 서버 없이 검증(파일 해시 · 추가 파일 · 키가 있으면 HMAC 서명). 종료코드 0 통과 / 1 변조 / 2 매니페스트 없음.
+
+### Docs
+- README(EN/KO) 첫 화면: 큰 제품명 · 추상 흐름 대신 "Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 번들 검증" 4단계 표(어디서 · 무엇이 남는지). 데모 GIF 자리는 주석으로 남김.
+
 ## [Unreleased] — 2026-12-03 — 2차 점검 수정 (보안 · 성능)
 
 ### Security

@@ -136,7 +136,9 @@ class MigrationE2ETests(unittest.TestCase):
         repo.apply_schema()
         prev = "GENESIS"
         for i in range(1, 4):
-            e = {"seq": i, "ts": f"2026-01-01T00:00:0{i}+00:00", "username": "u",
+            # ts 는 실 기록기(server._log_action → payloads._isoformat)와 같은 UTC 'Z' 형식이어야 한다.
+            # '+00:00' 으로 넣으면 TIMESTAMPTZ 왕복 후 'Z' 로 돌아와 해시가 달라진다.
+            e = {"seq": i, "ts": f"2026-01-01T00:00:0{i}Z", "username": "u",
                  "action": "LOGIN", "detail": f"d{i}", "prev_hash": prev}
             e["hash"] = _audit_entry_hash(prev, e)
             repo.append_audit_event(e)
