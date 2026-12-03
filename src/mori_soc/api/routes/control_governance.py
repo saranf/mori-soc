@@ -8,6 +8,7 @@ OrganizationControl / ScopeSnapshot / AssuranceCycle 의 CRUD + 버전 불변.
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -120,22 +121,25 @@ def register_control_governance(ctx: RouteContext) -> None:
             return "update"
         return "create"
 
+    _event_lock = threading.Lock()
+
     def _save(kind: str, rec: dict[str, Any], actor: str, action: str) -> dict[str, Any]:
         repo = _repo()
         if repo is not None:
             repo.save_governance(kind, rec["id"], rec)
             # append-only 이벤트 원장에 기록(hash chain) — projection 저장과 짝. 실패는 드러낸다.
-            try:
-                prev = repo.latest_governance_event()
-                prev_hash = prev["hash"] if prev else "GENESIS"
-                revision = len(repo.load_governance_events(kind, rec["id"])) + 1
-                ev = build_governance_event(
-                    prev_hash, kind=kind, entity_id=rec["id"], revision=revision,
-                    event_type=_event_type(action), actor=actor, occurred_at=_now(),
-                    payload=dict(rec))
-                repo.append_governance_event(ev)
-            except Exception:  # pragma: no cover - 이벤트 기록 실패가 projection 저장을 막지 않음
-                _log.warning("[governance] event append failed for %s:%s", kind, rec.get("id"))
+            # head 읽기~append 직렬화 — 스레드는 _event_lock, 프로세스 간은 저장소(advisory lock)가 맡는다.
+            def _build(prev: dict[str, Any] | None) -> dict[str, Any]:
+                revision = len(repo.load_governance_events(kind, rec["id"], limit=None)) + 1
+                return build_governance_event(
+                    prev["hash"] if prev else "GENESIS", kind=kind, entity_id=rec["id"], revision=revision,
+                    event_type=_event_type(action), actor=actor, occurred_at=_now(), payload=dict(rec))
+
+            with _event_lock:
+                try:
+                    repo.chained_append("governance", _build)
+                except Exception:  # pragma: no cover - 이벤트 기록 실패가 projection 저장을 막지 않음
+                    _log.warning("[governance] event append failed for %s:%s", kind, rec.get("id"))
         if ctx.log_action:
             ctx.log_action(actor, action, rec["id"])
         return rec
@@ -165,11 +169,17 @@ def register_control_governance(ctx: RouteContext) -> None:
             if _find(KIND_FRAMEWORK_VERSION, fv["id"]) is None:
                 _save(KIND_FRAMEWORK_VERSION, fv, actor, "GOV_VERSION_CREATE")
                 created["framework_versions"] += 1
+        skipped_immutable: list[str] = []
         for cdef in plan["control_definitions"]:
             if _find(KIND_CONTROL_DEF, cdef["id"]) is None:
+                # 활성·폐기 버전은 불변 — create_control 과 같은 규칙(재import 로 몰래 추가 금지).
+                version = _find(KIND_FRAMEWORK_VERSION, cdef.get("framework_version_id", ""))
+                if version is not None and not is_mutable_version(version):
+                    skipped_immutable.append(cdef["id"])
+                    continue
                 _save(KIND_CONTROL_DEF, cdef, actor, "GOV_CONTROL_CREATE")
                 created["control_definitions"] += 1
-        return {"imported": created,
+        return {"imported": created, "skipped_immutable": skipped_immutable,
                 "totals": {"frameworks": len(plan["frameworks"]),
                            "framework_versions": len(plan["framework_versions"]),
                            "control_definitions": len(plan["control_definitions"])}}
@@ -617,7 +627,7 @@ def register_control_governance(ctx: RouteContext) -> None:
         """거버넌스 변경 이벤트(append-only). kind·entity_id 로 필터. seq 오름차순."""
         _require(request)
         repo = _repo()
-        events = repo.load_governance_events(kind, entity_id) if repo is not None else []
+        events = repo.load_governance_events(kind, entity_id, limit=None) if repo is not None else []
         return {"events": events, "count": len(events)}
 
     @app.get("/governance/events/verify", tags=["Governance"])
@@ -625,5 +635,5 @@ def register_control_governance(ctx: RouteContext) -> None:
         """전체 이벤트 원장의 hash chain 무결성 검증(변조·삭제·재배열 감지)."""
         _require(request)
         repo = _repo()
-        events = repo.load_governance_events() if repo is not None else []
+        events = repo.load_governance_events(limit=None) if repo is not None else []
         return verify_governance_chain(events)

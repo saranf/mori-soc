@@ -3,12 +3,24 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .state_base import StateRepository
 
 _log = logging.getLogger("mori_soc.state")
+_SCHEMA_LOCK_KEY = 0x4D4F5249_5343  # 'MORISC' — 부팅 스키마 적용 직렬화용 advisory lock 키
+# hash chain append 직렬화용 advisory lock 키(체인별) — API 를 여러 프로세스로 띄워도 같은 prev_hash 금지.
+_CHAIN_LOCK_KEYS = {"audit": 0x4D4F5249_4155, "governance": 0x4D4F5249_4756}
+
+
+def _utc_z(value: datetime | None) -> str | None:
+    """TIMESTAMPTZ → 해시 계산 때와 같은 UTC 'Z' 문자열(payloads._isoformat 과 동일 형식).
+
+    .isoformat() 은 '+00:00'(또는 세션 TZ 오프셋)을 내서 해시체인 재계산이 항상 어긋난다.
+    """
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if value else None
 
 # migration 메타(#6): 어떤 스키마 파일이 언제·성공여부·checksum 으로 적용됐는지 기록.
 # SQL 파일 내용이 바뀌면 checksum 이 달라져 드리프트를 감지할 수 있다.
@@ -57,8 +69,9 @@ def _schema_fail_fast() -> bool:
         return True
     if explicit in ("0", "false", "no", "off"):
         return False
-    # 미설정 → 운영 모드(MORI_DEMO_MODE=false)면 fail-fast, 데모면 관대.
-    return os.getenv("MORI_DEMO_MODE", "").strip().lower() in ("false", "0", "no", "off")
+    # 미설정 → 운영 모드(MORI_DEMO_MODE=false 또는 MORI_PROFILE=production)면 fail-fast, 데모면 관대.
+    from mori_soc._env import production_mode
+    return production_mode()
 
 
 class PostgresStateRepository(StateRepository):
@@ -88,6 +101,17 @@ class PostgresStateRepository(StateRepository):
         데이터를 손상시키지 않는다. fail-fast(운영 기본)면 실패 시 부팅을 중단해 불완전한
         DB 상태로 서비스가 정상처럼 뜨는 것을 막는다.
         """
+        # API 복제본 여럿이 동시에 부팅하면 CREATE ... IF NOT EXISTS 끼리 pg_type 유니크 충돌이 난다
+        # (fail-fast 면 부팅 중단) — 세션 advisory lock 으로 한 프로세스씩 적용한다.
+        with self._connect() as lock_conn:
+            lock_conn.autocommit = True
+            lock_conn.execute("SELECT pg_advisory_lock(%s)", (_SCHEMA_LOCK_KEY,))
+            try:
+                self._apply_schema_unlocked()
+            finally:
+                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (_SCHEMA_LOCK_KEY,))
+
+    def _apply_schema_unlocked(self) -> None:
         schema_dir = _schema_dir()
         if schema_dir is None:
             _log.warning("[schema] no schema dir found; skipping auto-apply")
@@ -520,10 +544,16 @@ class PostgresStateRepository(StateRepository):
                 " SELECT * FROM ui_audit_log ORDER BY seq DESC LIMIT %s) t ORDER BY seq ASC",
                 (max(1, int(limit)),))
             return [
-                {"seq": r[0], "ts": r[1].isoformat() if r[1] else None, "username": r[2],
+                {"seq": r[0], "ts": _utc_z(r[1]), "username": r[2],
                  "action": r[3], "detail": r[4], "prev_hash": r[5], "hash": r[6]}
                 for r in cur.fetchall()
             ]
+
+    def chained_append(self, chain: str, build: Any) -> dict[str, Any]:
+        # 트랜잭션 수명 advisory lock 을 쥔 채 head 읽기·append(각자 커밋) → 다른 프로세스는 lock 에서 대기.
+        with self._connect() as lock_conn:
+            lock_conn.execute("SELECT pg_advisory_xact_lock(%s)", (_CHAIN_LOCK_KEYS[chain],))
+            return super().chained_append(chain, build)
 
     def latest_audit_event(self) -> dict[str, Any] | None:
         with self._connect() as conn, conn.cursor() as cur:
@@ -545,8 +575,10 @@ class PostgresStateRepository(StateRepository):
                 " version, status, reviewer, approver, reviewed_at, approved_at, pdf_sha256,"
                 " prev_approval_id, supersede_reason, actor, created_at) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
+                # 승인 스냅샷은 불변 — 기존 행에 허용되는 유일한 변경은 approved→superseded 표시뿐이다.
                 "ON CONFLICT (approval_id) DO UPDATE SET status = EXCLUDED.status, "
-                "supersede_reason = EXCLUDED.supersede_reason",
+                "supersede_reason = EXCLUDED.supersede_reason "
+                "WHERE ui_evidence_approvals.status = 'approved' AND EXCLUDED.status = 'superseded'",
                 (approval_id, record.get("control_id"), record.get("evidence_id"),
                  record.get("content_hash"), record.get("version"), record.get("status"),
                  record.get("reviewer"), record.get("approver"), _ts(record.get("reviewed_at")),
@@ -677,6 +709,18 @@ class PostgresStateRepository(StateRepository):
     def delete_session(self, token: str) -> None:
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("DELETE FROM ui_sessions WHERE token = %s", (token,))
+
+    def load_session(self, token: str) -> dict[str, Any] | None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT record FROM ui_sessions WHERE token = %s "
+                "AND (expires_at IS NULL OR expires_at > now())", (token,))
+            row = cur.fetchone()
+            return (dict(row[0]) if row[0] else {}) if row else None
+
+    def delete_user_sessions(self, username: str) -> None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM ui_sessions WHERE username = %s", (username,))
 
     def delete_expired_sessions(self, now_iso: str) -> int:
         with self._connect() as conn, conn.cursor() as cur:
@@ -1050,7 +1094,8 @@ class PostgresStateRepository(StateRepository):
                  entry.get("prev_hash"), entry.get("hash")))
 
     def load_governance_events(self, kind: str | None = None, entity_id: str | None = None,
-                               limit: int = 2000) -> list[dict[str, Any]]:
+                               limit: int | None = 2000) -> list[dict[str, Any]]:
+        """limit=None → 전체(LIMIT NULL). 체인 검증·revision 계산은 전체가 필요하다."""
         clauses, params = [], []
         if kind is not None:
             clauses.append("kind = %s")
@@ -1068,7 +1113,8 @@ class PostgresStateRepository(StateRepository):
             for r in cur.fetchall():
                 d = dict(zip(self._GOV_EVENT_COLS, r, strict=False))
                 if d.get("occurred_at") is not None and hasattr(d["occurred_at"], "isoformat"):
-                    d["occurred_at"] = d["occurred_at"].isoformat()
+                    # 해시는 UTC '+00:00' 로 계산됨 — 세션 TZ(예: Asia/Seoul)로 읽으면 검증이 항상 깨진다.
+                    d["occurred_at"] = d["occurred_at"].astimezone(timezone.utc).isoformat()
                 out.append(d)
             return out
 
@@ -1082,7 +1128,7 @@ class PostgresStateRepository(StateRepository):
                 return None
             d = dict(zip(self._GOV_EVENT_COLS, r, strict=False))
             if d.get("occurred_at") is not None and hasattr(d["occurred_at"], "isoformat"):
-                d["occurred_at"] = d["occurred_at"].isoformat()
+                d["occurred_at"] = d["occurred_at"].astimezone(timezone.utc).isoformat()
             return d
 
 

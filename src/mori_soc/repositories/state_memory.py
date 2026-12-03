@@ -178,13 +178,13 @@ class InMemoryStateRepository(StateRepository):
         self._governance_events.append(copy.deepcopy(entry))
 
     def load_governance_events(self, kind: str | None = None, entity_id: str | None = None,
-                               limit: int = 2000) -> list[dict[str, Any]]:
+                               limit: int | None = 2000) -> list[dict[str, Any]]:
         evs = self._governance_events
         if kind is not None:
             evs = [e for e in evs if e.get("kind") == kind]
         if entity_id is not None:
             evs = [e for e in evs if e.get("entity_id") == entity_id]
-        return [copy.deepcopy(e) for e in evs[-limit:]]
+        return [copy.deepcopy(e) for e in (evs if limit is None else evs[-limit:])]
 
     def latest_governance_event(self) -> dict[str, Any] | None:
         return copy.deepcopy(self._governance_events[-1]) if self._governance_events else None

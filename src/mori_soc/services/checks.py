@@ -24,6 +24,7 @@ from mori_soc.services.control_governance import (
     INTERPRETATION_TYPES,
     _slug,
     content_hash,
+    replay_history,
 )
 
 __all__ = [
@@ -478,12 +479,6 @@ def check_assessment_as_of(ca: dict[str, Any], as_of_ts: str) -> dict[str, Any]:
 
     `cycle_control_as_of` 와 같은 규칙 — 이력 순서대로 재생하되 as_of 이후는 보지 않는다.
     """
-    state = {"evidence_status": "missing", "assessment_status": "not_assessed",
-             "applicability": "pending_assessment", "assignee": "", "reviewer": ""}
-    for h in ca.get("history") or []:
-        if str(h.get("ts") or "") > as_of_ts:
-            break
-        for k, v in (h.get("changed") or {}).items():
-            state[k] = v
-    state["as_of"] = as_of_ts
-    return state
+    return replay_history(ca.get("history"), as_of_ts, {
+        "evidence_status": "missing", "assessment_status": "not_assessed",
+        "applicability": "pending_assessment", "assignee": "", "reviewer": ""})
