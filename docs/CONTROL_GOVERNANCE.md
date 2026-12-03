@@ -17,6 +17,10 @@ MORI 를 "ISMS-P 체크리스트"가 아니라 **기준 버전·조직 통제·�
   섞지 않는다(ControlDefinition.interpretations).
 - **증적 상태 ≠ 통제 평가 상태**: `evidence_status`(missing…approved) 와
   `assessment_status`(not_assessed…effective)는 별도 필드. 증적 approved 여도 평가 effective 아님.
+  `POST /governance/cycle-controls/{id}/update` 는 reviewed·approved·superseded 를 거부(400) — 이 셋은
+  증적 승인 워크플로(`/controls/evidence/{id}/transition`)로만. 평가 판단의 근거 `evidence_set_hash` 는
+  요청값을 무시하고 서버가 계산하며, 직무분리(SoD)를 켜면 담당자·증적 상태를 올린 사람은 판단할 수 없다(409).
+  이벤트 원장 기록이 실패하면 projection 도 저장하지 않고 503.
 - **자동 승계 금지**: 새 운영주기는 담당자·적용성·매핑만 승계하고 평가·승인·과거증적은 초기화.
 - **AI 는 후보만**: diff·매핑·영향은 후보 제안, 사람이 확정(모리다움).
 

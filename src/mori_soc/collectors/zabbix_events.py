@@ -51,6 +51,7 @@ class ZabbixEventCollector(BaseCollector):
         # 지금 Zabbix 에서 열린 문제 eventid 전체(목록이 limit 에 안 걸려 완전할 때만). 여기 없는
         # 기존 미해결 알림은 worker 공백 동안 해결된 것 — 수집 후 resolved 로 닫는다.
         self.open_event_ids: set[str] | None = None
+        self.sync_note: str | None = None  # 수집 상태 메시지에 덧붙일 사유(예: 마감 건너뜀)
 
     @property
     def source_name(self) -> str:
@@ -104,10 +105,17 @@ class ZabbixEventCollector(BaseCollector):
             },
             auth=auth,
         )
-        if len(problems) < self._problem_limit:
+        self.open_event_ids = None
+        self.sync_note = None
+        # 호스트가 0대면 권한·필터 문제일 수 있다 — 빈 문제 목록을 '전부 해결'로 믿지 않는다.
+        if hosts and len(problems) < self._problem_limit:
             self.open_event_ids = {str(p.get("eventid")) for p in problems
                                    if str(p.get("r_eventid") or "0") in ("", "0") and p.get("eventid") is not None}
+        elif not hosts:
+            self.sync_note = "호스트 0대 — 열린 알림 정리(resolved 마감) 건너뜀"
+            _log.warning("zabbix host.get 0건 — 열린 알림 정리(resolved 마감)를 이번 주기엔 건너뜀")
         else:
+            self.sync_note = f"problem.get limit={self._problem_limit} 도달 — 열린 알림 정리 건너뜀"
             _log.warning("zabbix problem.get hit limit=%d — 열린 알림 정리(resolved 마감)를 이번 주기엔 건너뜀",
                          self._problem_limit)
         trigger_hosts = self._fetch_trigger_hosts(problems, auth=auth)

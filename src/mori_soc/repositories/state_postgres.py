@@ -577,7 +577,8 @@ class PostgresStateRepository(StateRepository):
     # ── evidence_approvals: 증적 승인 스냅샷(불변, #4) ─────────────────────────
     _APPROVAL_COLS = ("approval_id", "control_id", "evidence_id", "content_hash", "version",
                       "status", "reviewer", "approver", "reviewed_at", "approved_at",
-                      "pdf_sha256", "prev_approval_id", "supersede_reason", "actor", "created_at")
+                      "pdf_sha256", "prev_approval_id", "supersede_reason", "actor", "created_at",
+                      "evidence_snapshot")
 
     def save_evidence_approval(self, approval_id: str, record: dict[str, Any]) -> None:
         def _ts(v: Any) -> Any:
@@ -586,8 +587,8 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 "INSERT INTO ui_evidence_approvals (approval_id, control_id, evidence_id, content_hash,"
                 " version, status, reviewer, approver, reviewed_at, approved_at, pdf_sha256,"
-                " prev_approval_id, supersede_reason, actor, created_at) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
+                " prev_approval_id, supersede_reason, actor, created_at, evidence_snapshot) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s) "
                 # 승인 스냅샷은 불변 — 기존 행에 허용되는 유일한 변경은 approved→superseded 표시뿐이다.
                 "ON CONFLICT (approval_id) DO UPDATE SET status = EXCLUDED.status, "
                 "supersede_reason = EXCLUDED.supersede_reason "
@@ -596,7 +597,8 @@ class PostgresStateRepository(StateRepository):
                  record.get("content_hash"), record.get("version"), record.get("status"),
                  record.get("reviewer"), record.get("approver"), _ts(record.get("reviewed_at")),
                  _ts(record.get("approved_at")), record.get("pdf_sha256"),
-                 record.get("prev_approval_id"), record.get("supersede_reason"), record.get("actor")))
+                 record.get("prev_approval_id"), record.get("supersede_reason"), record.get("actor"),
+                 record.get("evidence_snapshot")))
 
     # ── gaps: 기술 Gap 워크플로(#5) ───────────────────────────────────────────
     _GAP_COLS = ("gap_id", "source", "control_id", "key", "title", "detail", "status",
@@ -652,13 +654,13 @@ class PostgresStateRepository(StateRepository):
                 cur.execute(
                     "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                     "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                    "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                    "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                     "WHERE control_id = %s ORDER BY created_at DESC", (control_id,))
             else:
                 cur.execute(
                     "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                     "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                    "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                    "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                     "ORDER BY created_at DESC LIMIT 500")
             rows = cur.fetchall()
         return [self._approval_row(r) for r in rows]
@@ -678,7 +680,7 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 "SELECT approval_id, control_id, evidence_id, content_hash, version, status, "
                 "reviewer, approver, reviewed_at, approved_at, pdf_sha256, prev_approval_id, "
-                "supersede_reason, actor, created_at FROM ui_evidence_approvals "
+                "supersede_reason, actor, created_at, evidence_snapshot FROM ui_evidence_approvals "
                 "WHERE control_id = ANY(%s) ORDER BY created_at DESC", (list(control_ids),))
             for r in cur.fetchall():
                 d = self._approval_row(r)

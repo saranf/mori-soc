@@ -11,6 +11,7 @@ closures; only the unpacking preamble (binding shared stores + the
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -22,6 +23,9 @@ from mori_soc.api.payloads import _assets_csv, _isoformat, build_assets_payload
 from mori_soc.api.routes.context import RouteContext
 
 logger = logging.getLogger("mori_soc.api")
+
+_REFRESH_COOLDOWN_S = 30.0
+_last_refresh: dict[str, float] = {}  # source -> monotonic 시각(동기 폴링 연타 방지)
 
 
 def register_assets(ctx: RouteContext) -> None:
@@ -202,6 +206,11 @@ def register_assets(ctx: RouteContext) -> None:
         valid_sources = {"zabbix", "fleet", "wazuh", "trivy"}
         if source not in valid_sources:
             raise HTTPException(status_code=400, detail=f"source must be one of: {', '.join(sorted(valid_sources))}")
+        ctx.require_tab(request, "assets", detail="수집 새로고침은 자산 탭 권한이 있는 사용자만 할 수 있습니다.")
+        now = time.monotonic()
+        if now - _last_refresh.get(source, -_REFRESH_COOLDOWN_S) < _REFRESH_COOLDOWN_S:
+            raise HTTPException(status_code=429, detail=f"{source} 수집은 {int(_REFRESH_COOLDOWN_S)}초에 한 번만 요청할 수 있습니다.")
+        _last_refresh[source] = now
 
         from mori_soc.pollers.fleet import FleetPoller
         from mori_soc.pollers.trivy import TrivyPoller
@@ -227,8 +236,8 @@ def register_assets(ctx: RouteContext) -> None:
             logger.info("[on-demand] %s refresh triggered by %s — %s", source, username, result.status)
             return {"status": result.status, "source": source, "message": result.message or "completed"}
         except Exception as exc:
-            logger.error("[on-demand] %s refresh failed: %s", source, exc)
-            return {"status": "error", "source": source, "message": str(exc)}
+            logger.exception("[on-demand] %s refresh failed", source)  # 원문(내부 주소·자격 등)은 로그에만
+            return {"status": "error", "source": source, "message": ""}  # 화면은 status(error) 로 표시
 
 
 __all__ = ["register_assets"]

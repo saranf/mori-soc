@@ -349,7 +349,7 @@ class ControlGovernanceRouteTests(unittest.TestCase):
         cc = c.post("/governance/cycle-controls",
                     json={"cycle_id": "cyc", "control_ref": "isms-p:2023:2.9.4"}).json()
         c.post(f"/governance/cycle-controls/{cc['id']}/update", json={"evidence_status": "available"})
-        c.post(f"/governance/cycle-controls/{cc['id']}/update", json={"evidence_status": "approved"})
+        c.post(f"/governance/cycle-controls/{cc['id']}/update", json={"evidence_status": "partial"})
         evs = c.get("/governance/events",
                     params={"kind": "cycle_control", "entity_id": cc["id"]}).json()["events"]
         # create + update + update = revision 1,2,3 모두 원장에 보존
@@ -421,23 +421,26 @@ class ControlGovernanceRouteTests(unittest.TestCase):
         # 잘못된 상태값 거부
         self.assertEqual(c.post(f"/governance/cycle-controls/{cc_id}/update",
                                 json={"evidence_status": "bogus"}).status_code, 400)
-        # 증적 approved 갱신 → 평가는 그대로 not_assessed
+        # approved 는 증적 승인 워크플로 전용 — 직접 설정 거부(400)
+        self.assertEqual(c.post(f"/governance/cycle-controls/{cc_id}/update",
+                                json={"evidence_status": "approved"}).status_code, 400)
+        # 증적 available 갱신 → 평가는 그대로 not_assessed
         up = c.post(f"/governance/cycle-controls/{cc_id}/update",
-                    json={"evidence_status": "approved"}).json()
-        self.assertEqual(up["evidence_status"], "approved")
+                    json={"evidence_status": "available"}).json()
+        self.assertEqual(up["evidence_status"], "available")
         self.assertEqual(up["assessment_status"], "not_assessed")
         # no-op 갱신(같은 값) → history 안 늘어남(S1f)
         before = len(c.get(f"/governance/assurance-cycles/isms-p-2026/controls"
                            ).json()["cycle_controls"][0]["history"])
         noop = c.post(f"/governance/cycle-controls/{cc_id}/update",
-                      json={"evidence_status": "approved"}).json()
+                      json={"evidence_status": "available"}).json()
         self.assertTrue(noop["_no_op"])
         after = len(c.get(f"/governance/assurance-cycles/isms-p-2026/controls"
                           ).json()["cycle_controls"][0]["history"])
         self.assertEqual(before, after)
         # as-of 재현
         aof = c.get(f"/governance/cycle-controls/{cc_id}/as-of").json()
-        self.assertEqual(aof["evidence_status"], "approved")
+        self.assertEqual(aof["evidence_status"], "available")
 
     def test_version_compare_and_cycle_migration(self) -> None:
         c = self._client()

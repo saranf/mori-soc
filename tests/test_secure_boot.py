@@ -24,6 +24,18 @@ class SecureBootUnitTests(unittest.TestCase):
             with patch.dict(os.environ, {"MORI_DEMO_MODE": val}, clear=False):
                 self.assertEqual(_production_mode(), expected, val)
 
+    def test_bundled_only_placeholders_do_not_block_api_boot(self) -> None:
+        # mori-api 는 .env 전체를 받는다 — API 가 쓰지 않는 번들 비밀(.env.example placeholder)로 부팅 거부 금지.
+        from mori_soc.api.server import _warn_insecure_defaults
+        env = {"ZABBIX_DB_PASSWORD": "change_this_x", "FLEET_DB_ROOT_PASSWORD": "change_this_x",
+               "FLEET_SERVER_PRIVATE_KEY": "generate_with_x", "LDAP_ADMIN_PASSWORD": "change_this_x",
+               "MORI_LDAP_BIND_PASSWORD": "change_this_x", "MORI_LDAP_ENABLED": "false",
+               "MORI_DB_PASSWORD": "real-pw", "MORI_ADMIN_PASSWORD": "Str0ng!", "MORI_AUTH_ENABLED": "true"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(_warn_insecure_defaults(), [])
+        with patch.dict(os.environ, {**env, "MORI_LDAP_ENABLED": "true"}):
+            self.assertIn("MORI_LDAP_BIND_PASSWORD", _warn_insecure_defaults())  # LDAP 를 쓰면 그 비밀은 본다
+
     def test_enforce_raises_in_production_without_auth(self) -> None:
         with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": ""}, clear=False):
             with self.assertRaises(RuntimeError):

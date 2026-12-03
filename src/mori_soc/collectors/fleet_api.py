@@ -141,13 +141,24 @@ class FleetApiCollector(BaseCollector):
         self.scanned_scopes: dict[tuple[tuple[str, str | None], ...], set[str]] = {}
 
         self._no_cvss = 0
+        self.sync_note = None
+        detail_failed = 0
         records: list[CollectorRecord] = []
         for host in hosts:
             if not isinstance(host, dict):
                 continue
             records.append(self._host_record(host, collected_at))
             if self._include_software or self._include_accounts:
-                records.extend(self._detail_records(host, collected_at))
+                # 한 호스트 상세 오류로 전체 주기를 실패시키지 않는다 — 그 호스트만 건너뜀(범위 미등록 → 마감도 안 함).
+                try:
+                    records.extend(self._detail_records(host, collected_at))
+                except RuntimeError as exc:
+                    detail_failed += 1
+                    logger.warning("[fleet] 호스트 %s 상세 조회 실패 — 이번 주기 건너뜀: %s", host.get("id"), exc)
+        if detail_failed:
+            if detail_failed == len(hosts):
+                raise RuntimeError(f"Fleet host detail failed for all {detail_failed} host(s)")
+            self.sync_note = f"상세 조회 실패 {detail_failed}대 건너뜀"
 
         # 안내: Fleet 무료판은 cvss_score 를 주지 않아 심각도를 매길 수 없다 → 전부 info 로
         # 적재되고 "미조치 Critical/High" 집계에 잡히지 않는다. 취약점 판단은 Trivy 를 기준으로.

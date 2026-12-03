@@ -77,18 +77,22 @@ def register_audit(ctx: RouteContext) -> None:
         DB 영속 로그가 있으면 그 전체 체인을, 없으면 인메모리 최근 창을 검증한다.
         """
         from mori_soc.api.server import verify_audit_chain
+        limit = 100000
         entries = action_audit_log
         source = "memory"
         repo = getattr(ctx, "state_repo", None)
         if repo is not None:
             try:
-                persisted = repo.load_audit_events(limit=100000)
+                persisted = repo.load_audit_events(limit=limit)
                 if persisted:
                     entries, source = persisted, "db"
             except Exception:
                 pass
-        result = verify_audit_chain(entries)
+        # DB 전체를 불러왔으면(limit 미만) 첫 항목이 GENESIS·seq 1 이어야 한다(가장 오래된 행 삭제 감지).
+        result = verify_audit_chain(entries, full=source == "db" and len(entries) < limit)
         result["source"] = source
+        # 영속 실패로 아직 체인에 못 들어간 항목 수 — 0 이 아니면 DB 장애로 기록이 보류 중이다.
+        result["unpersisted"] = len(getattr(app.state, "audit_pending", None) or [])
         return result
 
     def _ev(ts, actor, category, action, target, detail, source) -> dict[str, Any]:

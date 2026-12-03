@@ -33,9 +33,22 @@ class TrivyCollector(BaseCollector):
     def collect(self) -> Iterable[CollectorRecord]:
         for index, report in enumerate(self._reports):
             yield from self.collect_report(report, raw_ref_prefix=f"trivy:inline:{index}")
+        for path, report in self._latest_file_reports():
+            yield from self.collect_report(report, raw_ref_prefix=f"trivy:file:{path}")
+
+    def _latest_file_reports(self) -> list[tuple[str, dict[str, Any]]]:
+        """(ArtifactName, hostname) 마다 CreatedAt 이 가장 최신인 리포트만 — 옛 리포트가 고쳐진 취약점을 다시 열지 않게."""
+        latest: dict[object, tuple[datetime, str, dict[str, Any]]] = {}
         for path in self._report_paths:
             with open(path, "r", encoding="utf-8") as handle:
-                yield from self.collect_report(json.load(handle), raw_ref_prefix=f"trivy:file:{path}")
+                report = json.load(handle)
+            if not isinstance(report, dict):
+                raise ValueError("Trivy report must be a JSON object")
+            created = self._extract_timestamp(report)
+            key = (self._string_value(report.get("ArtifactName")), self._hostname)
+            if key not in latest or created > latest[key][0]:
+                latest[key] = (created, path, report)
+        return [(path, report) for _, path, report in latest.values()]
 
     def collect_report(self, report: dict[str, Any], *, raw_ref_prefix: str = "trivy") -> list[CollectorRecord]:
         if not isinstance(report, dict):
@@ -77,8 +90,10 @@ class TrivyCollector(BaseCollector):
                         payload=payload,
                     )
                 )
-        self.scanned_scopes.setdefault((("artifact_name", artifact_name), ("hostname", self._hostname)), set()).update(
-            self._make_id(r) for r in records)
+        # 호스트가 지정되지 않은 스캔은 hostname=NULL 범위가 다른 호스트 행까지 덮는다 — 마감 근거로 쓰지 않는다.
+        if self._hostname or self._host_aliases:
+            self.scanned_scopes.setdefault((("artifact_name", artifact_name), ("hostname", self._hostname)), set()).update(
+                self._make_id(r) for r in records)
         return records
 
     def normalize(self, record: CollectorRecord) -> Iterable[NormalizedEnvelope]:
@@ -150,15 +165,18 @@ class TrivyCollector(BaseCollector):
 
     def _external_id(self, payload: dict[str, Any]) -> str:
         # 스캔 시각·리포트 내 위치는 넣지 않는다 — 같은 취약점은 매 스캔 같은 id(중복 행 방지).
+        # hostname 이 없으면 첫 alias 로 호스트를 구분하고, PkgPath 로 같은 CVE 의 다른 설치 경로를 구분한다.
         parts = (
-            self._string_value(payload.get("hostname")),
+            self._string_value(payload.get("hostname")) or (self._host_aliases[0] if self._host_aliases else None),
             self._string_value(payload.get("artifact_name")),
             self._string_value(payload.get("target")),
             self._string_value(payload.get("PkgName")),
             self._string_value(payload.get("InstalledVersion")),
             self._string_value(payload.get("VulnerabilityID")),
         )
-        return "|".join(part or "" for part in parts)
+        key = "|".join(part or "" for part in parts)
+        pkg_path = self._string_value(payload.get("PkgPath"))
+        return f"{key}|{pkg_path}" if pkg_path else key  # PkgPath 없는 기존 id 는 그대로 유지
 
     def _make_id(self, record: CollectorRecord) -> str:
         digest = hashlib.sha1(f"trivy|{record.external_id}".encode("utf-8")).hexdigest()

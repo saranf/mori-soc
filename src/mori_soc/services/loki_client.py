@@ -115,6 +115,7 @@ def access_log_summary(target_days: int, now: datetime | None = None, *,
     window = target_days + 60  # 목표 + 여유
     start_ns = end_ns - int(window * 86400 * 1e9)
     qr = f"{base}/loki/api/v1/query_range"
+    # 건수는 end 한 점에서 [window] 전체를 센다(start=end). step=window 로 [start,end] 를 훑으면 점이 둘이라 이중 집계.
     out = _empty()
     try:
         oldest_ns = parse_query_range(_http_get_json(
@@ -122,10 +123,10 @@ def access_log_summary(target_days: int, now: datetime | None = None, *,
                  "direction": "forward", "limit": "1"}, timeout))["oldest_ns"]
         accepted = parse_query_range(_http_get_json(
             qr, {"query": f'count_over_time({sel} |= "{_ACCEPTED}" [{window}d])',
-                 "start": str(start_ns), "end": str(end_ns), "step": f"{window}d"}, timeout))["count"]
+                 "start": str(end_ns), "end": str(end_ns), "step": f"{window}d"}, timeout))["count"]
         failed = parse_query_range(_http_get_json(
             qr, {"query": f'count_over_time({sel} |= "{_FAILED}" [{window}d])',
-                 "start": str(start_ns), "end": str(end_ns), "step": f"{window}d"}, timeout))["count"]
+                 "start": str(end_ns), "end": str(end_ns), "step": f"{window}d"}, timeout))["count"]
         out = {"available": True, "count": accepted + failed, "accepted": accepted,
                "failed": failed, "oldest": None, "span_days": None}
         if oldest_ns:

@@ -49,7 +49,7 @@ MORI 스택 버전: **4.14.4**.
 
 ```bash
 rm -rf config/wazuh_indexer_ssl_certs && mkdir -p config/wazuh_indexer_ssl_certs
-docker compose -f generate-indexer-certs.yml run --rm generator   # 인덱서 TLS 인증서 생성
+docker compose --profile wazuh run --rm generate-indexer-certs    # 인덱서 TLS 인증서 생성(up 시에도 자동·멱등)
 docker compose --profile wazuh up -d                              # (또는 전체 번들: --profile bundled)
 docker compose ps wazuh.manager wazuh.indexer wazuh.dashboard      # 3개 Up 확인
 # Dashboard: 기본 https://127.0.0.1:${WAZUH_DASHBOARD_PORT:-8443} (localhost 바인딩 —
@@ -151,5 +151,5 @@ Trivy(취약점)       ┘
 | 메모리 많이 먹음 | indexer(OpenSearch)는 무겁습니다. 데모/소형에선 JVM 힙·리소스 제한 권장 |
 
 > Wazuh 3대(manager/indexer/dashboard)는 **인증서 기반 상호 TLS** 로 묶여 있어, MORI 스택에서는
-> `generate-indexer-certs.yml` 로 인증서를 먼저 생성합니다(배포 문서 참조). 운영에선 기본 비밀번호를
+> compose 의 `generate-indexer-certs` 서비스로 인증서를 먼저 생성합니다(배포 문서 참조). 운영에선 기본 비밀번호를
 > 반드시 교체하세요.

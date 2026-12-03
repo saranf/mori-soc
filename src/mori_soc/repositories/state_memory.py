@@ -34,6 +34,7 @@ class InMemoryStateRepository(StateRepository):
         self._personal_data_flow: dict[str, dict[str, Any]] = {}
         self._governance: dict[str, dict[str, dict[str, Any]]] = {}  # kind -> id -> record
         self._governance_events: list[dict[str, Any]] = []           # append-only 이벤트 원장
+        self._evidence_approvals: dict[str, dict[str, Any]] = {}     # 증적 승인 스냅샷(불변)
 
     # ── user_profiles ──────────────────────────────────────────────────────────
     def load_user_profiles(self) -> dict[str, dict[str, Any]]:
@@ -152,6 +153,23 @@ class InMemoryStateRepository(StateRepository):
 
     def delete_control_evidence(self, evidence_id: str) -> None:
         self._control_evidence.pop(evidence_id, None)
+
+    # ── evidence_approvals (증적 승인 스냅샷, 불변) ───────────────────────────────
+    def save_evidence_approval(self, approval_id: str, record: dict[str, Any]) -> None:
+        cur = self._evidence_approvals.get(approval_id)
+        if cur is None:
+            self._evidence_approvals[approval_id] = copy.deepcopy(record)
+        elif cur.get("status") == "approved" and record.get("status") == "superseded":
+            # Postgres 와 같은 규칙: 기존 행에 허용되는 유일한 변경은 approved→superseded 표시뿐.
+            cur["status"] = "superseded"
+            cur["supersede_reason"] = record.get("supersede_reason")
+
+    def load_evidence_approvals(self, control_id: str | None = None) -> list[dict[str, Any]]:
+        rows = [r for r in reversed(list(self._evidence_approvals.values()))
+                if control_id is None or r.get("control_id") == control_id]
+        # created_at DESC(같은 시각이면 나중에 저장한 것이 먼저 — 안정 정렬)
+        rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+        return [copy.deepcopy(r) for r in (rows if control_id else rows[:500])]
 
     # ── personal_data_flow (개인정보 처리흐름표) ─────────────────────────────────
     def load_personal_data_flow(self) -> dict[str, dict[str, Any]]:

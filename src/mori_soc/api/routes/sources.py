@@ -53,6 +53,22 @@ def _is_replayed(oidc_claims: dict[str, Any] | None) -> bool:
 
 # GitHub OIDC JWKS(공개키) 프로세스 캐시 — kid 회전 시에만 재조회.
 _OIDC_JWKS_CACHE: dict[str, Any] = {}
+_OIDC_JWKS_REFETCH_S = 60.0
+_OIDC_JWKS_LAST_FETCH: list[float] = []  # [monotonic] — 마지막 조회 시도(미인증 요청이 GitHub 조회를 연타하지 못하게)
+
+
+def _oidc_refresh_jwks(fetch: Any) -> bool:
+    """JWKS 를 다시 받는다 — 60초에 한 번까지. 새로 받는 데 성공했을 때만 캐시를 바꾼다(실패 시 옛 키 유지)."""
+    import time as _time
+
+    now = _time.monotonic()
+    if _OIDC_JWKS_LAST_FETCH and now - _OIDC_JWKS_LAST_FETCH[0] < _OIDC_JWKS_REFETCH_S:
+        return False
+    _OIDC_JWKS_LAST_FETCH[:] = [now]
+    fresh = fetch()
+    _OIDC_JWKS_CACHE.clear()
+    _OIDC_JWKS_CACHE.update(fresh)
+    return True
 
 
 def _max_findings() -> int:
@@ -155,12 +171,12 @@ def register_sources(ctx: RouteContext) -> None:
 
         try:
             if not _OIDC_JWKS_CACHE.get("keys"):
-                _OIDC_JWKS_CACHE.clear(); _OIDC_JWKS_CACHE.update(fetch_github_jwks())
+                _oidc_refresh_jwks(fetch_github_jwks)
             try:
                 return _run(_OIDC_JWKS_CACHE)
             except OidcError as exc:
-                if "no JWKS key" in str(exc):  # kid 회전 → 1회 재조회 후 재시도
-                    _OIDC_JWKS_CACHE.clear(); _OIDC_JWKS_CACHE.update(fetch_github_jwks())
+                # kid 회전 → 재조회 후 재시도(단, 60초에 한 번 — 모르는 kid 로 조회를 연타하지 못하게)
+                if "no JWKS key" in str(exc) and _oidc_refresh_jwks(fetch_github_jwks):
                     return _run(_OIDC_JWKS_CACHE)
                 raise
         except OidcError as exc:

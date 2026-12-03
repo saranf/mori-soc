@@ -14,19 +14,9 @@ services:
       POSTGRES_DB: ${MORI_DB_NAME:-mori_soc}
       POSTGRES_USER: ${MORI_DB_USER:-mori}
       POSTGRES_PASSWORD: ${MORI_DB_PASSWORD:-mori}
+    # 스키마는 mori-api 가 부팅 때마다 schema/*.sql 전부를 순서대로 멱등 적용한다(initdb 마운트 불필요).
     volumes:
       - mori-postgres-data:/var/lib/postgresql/data
-      - ./schema/001_phase1_initial.sql:/docker-entrypoint-initdb.d/001_phase1_initial.sql:ro
-      - ./schema/002_phase2_compliance_identity.sql:/docker-entrypoint-initdb.d/002_phase2_compliance_identity.sql:ro
-      - ./schema/003_phase2_ui_operational_state.sql:/docker-entrypoint-initdb.d/003_phase2_ui_operational_state.sql:ro
-      - ./schema/004_risk_register.sql:/docker-entrypoint-initdb.d/004_risk_register.sql:ro
-      - ./schema/005_alert_resolved.sql:/docker-entrypoint-initdb.d/005_alert_resolved.sql:ro
-      - ./schema/006_evidence_events.sql:/docker-entrypoint-initdb.d/006_evidence_events.sql:ro
-      - ./schema/007_controls.sql:/docker-entrypoint-initdb.d/007_controls.sql:ro
-      - ./schema/008_settings.sql:/docker-entrypoint-initdb.d/008_settings.sql:ro
-      - ./schema/009_control_status.sql:/docker-entrypoint-initdb.d/009_control_status.sql:ro
-      - ./schema/010_accounts.sql:/docker-entrypoint-initdb.d/010_accounts.sql:ro
-      - ./schema/011_catalog_edits.sql:/docker-entrypoint-initdb.d/011_catalog_edits.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
@@ -122,8 +112,13 @@ services:
       MORI_LDAP_BIND_PW: ${MORI_LDAP_BIND_PW:-${MORI_LDAP_BIND_PASSWORD:-${LDAP_ADMIN_PASSWORD:-admin}}}
       MORI_LDAP_BASE_DN: ${MORI_LDAP_BASE_DN:-ou=users,dc=mori,dc=local}
       MORI_LDAP_USER_ATTR: ${MORI_LDAP_USER_ATTR:-uid}
+      # mori-caddy 뒤에서 실제 클라이언트 IP(X-Forwarded-For)를 받기 위해 프록시를 신뢰한다(로그인 잠금·감사 IP).
+      # shortcut: Docker 기본 브리지 대역 전체를 신뢰 — 같은 대역의 다른 컨테이너도 XFF 를 위조할 수 있다.
+      #   정확히 좁히려면 `docker network inspect <프로젝트>_soc` 의 Subnet 을 .env 에 지정.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
     ports:
-      - "${MORI_API_PORT:-18000}:8000"
+      # https 프로필(mori-caddy)을 쓰면 MORI_API_BIND=127.0.0.1 로 TLS 우회 경로를 닫는다.
+      - "${MORI_API_BIND:-0.0.0.0}:${MORI_API_PORT:-18000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
       interval: 15s
@@ -159,8 +154,11 @@ services:
     restart: unless-stopped
     # 브라운필드: 소스 연결은 .env(URL/creds)로만 결정. 번들 zabbix-web 에 의존하지
     # 않는다(외부 Zabbix 를 가리킬 수 있어야 함) → 폴러는 매 주기 재시도한다.
+    # 스키마는 mori-api 부팅 시 적용된다 — api 가 healthy 가 된 뒤에 수집을 시작한다.
     depends_on:
       soc-postgres:
+        condition: service_healthy
+      mori-api:
         condition: service_healthy
     command: ["python", "-m", "mori_soc.worker"]
     env_file:
@@ -197,6 +195,8 @@ services:
     depends_on:
       soc-postgres:
         condition: service_healthy
+      mori-api:
+        condition: service_healthy
     command: ["python", "-m", "mori_soc.pollers.zabbix"]
     env_file:
       - path: .env
@@ -223,6 +223,8 @@ services:
     depends_on:
       soc-postgres:
         condition: service_healthy
+      mori-api:
+        condition: service_healthy
     command: ["python", "-m", "mori_soc.pollers.trivy"]
     env_file:
       - path: .env
@@ -242,6 +244,8 @@ services:
     restart: unless-stopped
     depends_on:
       soc-postgres:
+        condition: service_healthy
+      mori-api:
         condition: service_healthy
     command: ["python", "-m", "mori_soc.pollers.ldap_sync"]
     env_file:
@@ -287,7 +291,8 @@ services:
       GF_AUTH_LDAP_CONFIG_FILE: /etc/grafana/ldap.toml
       GF_AUTH_LDAP_ALLOW_SIGN_UP: "true"
     ports:
-      - "${GRAFANA_PORT:-13000}:3000"
+      # 기본 관리자 비밀번호(1234)로 외부 노출되지 않게 로컬 바인딩. GRAFANA_ADMIN_PASSWORD 변경 후 GRAFANA_BIND=0.0.0.0 로 공개.
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-13000}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -521,17 +526,20 @@ services:
       - "1514:1514"
       - "1515:1515"
       - "514:514/udp"
-      - "55000:55000"
+      # 관리 API — 대시보드는 내부망(wazuh.manager)으로 접근하므로 호스트 공개 불필요.
+      - "127.0.0.1:55000:55000"
     environment:
       INDEXER_URL: https://wazuh.indexer:9200
       INDEXER_USERNAME: admin
-      INDEXER_PASSWORD: SecretPassword
+      # 바꾸면 config/wazuh_indexer/internal_users.yml(admin 해시)도 같이 바꿔야 한다.
+      INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD:-SecretPassword}
       FILEBEAT_SSL_VERIFICATION_MODE: full
       SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/wazuh/root-ca-manager.pem
       SSL_CERTIFICATE: /etc/ssl/wazuh/wazuh.manager.pem
       SSL_KEY: /etc/ssl/wazuh/wazuh.manager-key.pem
       API_USERNAME: wazuh-wui
-      API_PASSWORD: MyS3cr37P450r.*-
+      # 바꾸면 config/wazuh_dashboard/wazuh.yml 의 password 도 같이 바꿔야 한다(대시보드는 그 파일을 읽는다).
+      API_PASSWORD: ${WAZUH_API_PASSWORD:-MyS3cr37P450r.*-}
     volumes:
       - wazuh-api-configuration:/var/ossec/api/configuration
       - wazuh-etc:/var/ossec/etc
@@ -580,12 +588,12 @@ services:
         condition: service_started
     environment:
       INDEXER_USERNAME: admin
-      INDEXER_PASSWORD: SecretPassword
+      INDEXER_PASSWORD: ${WAZUH_INDEXER_PASSWORD:-SecretPassword}
       WAZUH_API_URL: https://wazuh.manager
       DASHBOARD_USERNAME: kibanaserver
       DASHBOARD_PASSWORD: kibanaserver
       API_USERNAME: wazuh-wui
-      API_PASSWORD: MyS3cr37P450r.*-
+      API_PASSWORD: ${WAZUH_API_PASSWORD:-MyS3cr37P450r.*-}
     ports:
       - "127.0.0.1:${WAZUH_DASHBOARD_PORT:-8443}:5601"
     volumes:
