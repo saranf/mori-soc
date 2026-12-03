@@ -408,6 +408,7 @@ _ATAB_LOGS_HTML = """    <!-- ── Tab: Audit·Logs (자산 변경 이력 + �
             </div>
             <button id="ulog_reload" type="button" class="ui-btn ghost" data-i18n="admin.s.btn.refresh">새로고침</button>
           </div>
+          <div id="ulog_chain"></div>
           <div id="ulog_notice"></div>
           <div id="ulog_list"></div>
         </section>
