@@ -29,7 +29,9 @@ Everything else on this page supports these four steps:
 | 3 | **The control evidence is approved** | API `POST /controls/evidence/{control}/transition` (reviewed → approved; with separation of duties on, the reviewer cannot approve; no screen yet) | an immutable snapshot of the server-computed content hash; a new approval supersedes the old one and never deletes it |
 | 4 | **The auditor checks the bundle** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`; edit any file in the ZIP and it prints `FAIL` + the file name (no MORI server needed) |
 
-<!-- Demo GIF slot: capture steps 1–4 against the sample-data demo only (./scripts/mori-start-demo.sh, admin/1234). -->
+![Zabbix alert → owner decision → evidence approval → offline bundle verification](docs/demo/mori-flow-en.gif)
+
+<sub>Recorded on the sample-data demo by `scripts/capture_flow_gif.py` — real requests and real CLI output, nothing staged.</sub>
 
 ```bash
 # step 4, on the auditor's machine (with MORI_EVIDENCE_SIGNING_KEY set, the HMAC signature is checked too)

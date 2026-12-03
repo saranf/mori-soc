@@ -29,7 +29,9 @@
 | 3 | **통제 증적 승인** | API `POST /controls/evidence/{통제}/transition` (검토 → 승인, 직무분리를 켜면 검토자는 승인 불가, 화면은 아직 없음) | 서버가 계산한 내용 해시의 불변 스냅샷. 새 승인은 이전 승인본을 대체할 뿐 지우지 않음 |
 | 4 | **심사원이 번들 검증** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`. ZIP 안 파일을 하나라도 고치면 `FAIL` + 파일 이름 (MORI 서버 없이) |
 
-<!-- 데모 GIF 자리: 1~4단계를 샘플 데이터 데모(./scripts/mori-start-demo.sh, admin/1234)에서만 캡처. -->
+![Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 서버 없이 번들 검증](docs/demo/mori-flow-ko.gif)
+
+<sub>샘플 데이터 데모에서 `scripts/capture_flow_gif.py` 로 찍었습니다 — 실제 요청 · 실제 CLI 출력, 꾸민 화면 없음.</sub>
 
 ```bash
 # 4단계 — 심사원 PC 에서 (MORI_EVIDENCE_SIGNING_KEY 가 있으면 HMAC 서명까지 확인)

@@ -17,11 +17,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 - CI `build`(Trivy): 이미지 빌드 때 `apt-get upgrade` — 베이스 이미지의 perl-base CRITICAL 3건(수정판 있음) 제거.
   게이트가 SARIF 출력이라 `severity: CRITICAL` 이 무시되고 HIGH 이하 수정판(pip 내장 setuptools 등)에도 실패하던 것 → `limit-severities-for-sarif`.
 
+### Fixed (compose)
+- `docker-compose.yml` 이 `MORI_EVIDENCE_SIGNING_KEY` 를 mori-api 로 넘기지 않아 compose 배포에선 증적 ZIP 서명이 늘 꺼져 있었다 → 전달 + `.env.example` 에 항목 추가.
+
 ### Added
+- `scripts/capture_flow_gif.py` — 샘플 데모에서 4단계 흐름을 실제로 돌려 `docs/demo/mori-flow-{ko,en}.gif` 생성(README 첫 화면).
 - `scripts/verify_evidence_bundle.py` — 내보낸 증적 ZIP 을 MORI 서버 없이 검증(파일 해시 · 추가 파일 · 키가 있으면 HMAC 서명). 종료코드 0 통과 / 1 변조 / 2 매니페스트 없음.
 
 ### Docs
-- README(EN/KO) 첫 화면: 큰 제품명 · 추상 흐름 대신 "Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 번들 검증" 4단계 표(어디서 · 무엇이 남는지). 데모 GIF 자리는 주석으로 남김.
+- README(EN/KO) 첫 화면: 큰 제품명 · 추상 흐름 대신 "Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 번들 검증" 4단계 표(어디서 · 무엇이 남는지). 데모 GIF 포함.
 
 ## [Unreleased] — 2026-12-03 — 2차 점검 수정 (보안 · 성능)
 

@@ -84,6 +84,9 @@ services:
       MORI_QUERY_CACHE_TTL: ${MORI_QUERY_CACHE_TTL:-10}
       # Trivy 원격 인제스트 토큰 — 설정 시 에이전트/CSOP가 세션 없이 Bearer/X-MORI-Token 로 push
       MORI_INGEST_TOKEN: ${MORI_INGEST_TOKEN:-}
+      # 증적 ZIP 서명 키 — 비우면 번들은 해시만(signed:false). 전에는 컨테이너로 전달되지 않아 서명이 늘 꺼져 있었다
+      MORI_EVIDENCE_SIGNING_KEY: ${MORI_EVIDENCE_SIGNING_KEY:-}
+      MORI_EVIDENCE_SIGNING_KEY_ID: ${MORI_EVIDENCE_SIGNING_KEY_ID:-default}
       # 데모 임팩트용 인메모리 시드(triage/asset owners/user profiles) — 운영에선 0으로 비활성화
       MORI_DEMO_SEED: ${MORI_DEMO_SEED:-1}
       MORI_GRAFANA_URL: ${MORI_GRAFANA_URL:-${GRAFANA_URL:-http://localhost:13000}}
