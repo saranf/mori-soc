@@ -31,6 +31,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 - 운영 체크리스트대로 설정해도 번들 전용 비밀번호(ZABBIX/FLEET/LDAP_ADMIN) 기본값 때문에 API 가 부팅 거부되던 것 — API 가 쓰는 비밀만 검사.
 - 배포: rsync 가 서버 `backups/` 를 지우던 것, 새 코드를 빌드하지 않던 것, 삭제된 인증서 생성 파일을 호출하던 것. 복원 스크립트가 실패해도 "완료"라고 하던 것(단일 트랜잭션·실패 시 중단), 백업이 실패하면 반쪽 파일을 남기던 것.
 - 워커·폴러가 스키마 적용 전에 뜨던 것(mori-api healthy 이후 시작), 쓰지 않는 initdb 마운트 제거. `mori-run-workers.sh cycle/status` 고장, 데모 스크립트가 워커를 다시 빌드하지 않던 것. 쓰지 않는 JS 함수 2개 삭제.
+- 마이그레이션: 이미 같은 내용으로 성공한 파일은 부팅 때 다시 실행하지 않는다. 예전엔 매 부팅 전부 재실행해서, LDAP 동기화가 한 번 돈 DB 에서 012 가 CHECK 제약을 다시 좁히다 실패 → 운영 모드(fail-fast)는 재시작 시 부팅이 멈췄다.
 - 경보 스냅샷은 미해결 + 최근 `MORI_ALERT_WINDOW_DAYS`(기본 90일) 해결분만 메모리에 올린다(전체 이력은 DB 에 그대로).
 - CSP 가 `/redoc` 을 깨뜨리던 문제("Something went wrong"): ReDoc 의 blob 워커(`worker-src 'self' blob:`) · Google Fonts · 로고를 허용. UI 시나리오 64 가 `/redoc` 렌더도 확인.
 - README 3단계(증적 승인 화면 경로)가 main 에 빠져 있던 것 반영 — PR #12 가 이미 병합된 #11 브랜치로 들어갔다.

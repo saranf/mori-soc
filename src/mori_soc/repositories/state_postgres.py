@@ -133,11 +133,16 @@ class PostgresStateRepository(StateRepository):
                 )
             _log.warning("[schema] 마이그레이션 드리프트 감지(데모라 계속): %s", detail)
         failed: list[str] = []
+        done = self._succeeded_migrations()
         for f in sorted(schema_dir.glob("*.sql")):
             sql = f.read_text(encoding="utf-8")
             if not sql.strip():
                 continue
             checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+            # 이미 같은 내용으로 성공한 파일은 다시 돌리지 않는다 — 예전엔 매 부팅 전부 재실행해서, 뒤 파일이 넓힌
+            # CHECK 제약을 앞 파일(012)이 다시 좁히다 기존 행(source='ldap')에 걸려 운영 부팅이 멈췄다.
+            if done.get(f.name) == checksum:
+                continue
             try:
                 with self._connect() as conn, conn.cursor() as cur:
                     cur.execute(sql)
@@ -235,6 +240,16 @@ class PostgresStateRepository(StateRepository):
             if old is not None and old != current:
                 drift.append((f.name, old, current))
         return drift
+
+    def _succeeded_migrations(self) -> dict[str, str]:
+        """성공 기록된 {파일명: checksum}. 조회 실패면 빈 dict(= 전부 적용 — 예전 동작)."""
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute("SELECT version, checksum FROM schema_migrations WHERE success = true")
+                return {r[0]: r[1] for r in cur.fetchall()}
+        except Exception:  # noqa: BLE001 - 기록 테이블 문제는 적용 자체를 막지 않는다
+            _log.warning("[schema] 적용 이력 조회 실패 — 모든 파일을 다시 적용", exc_info=True)
+            return {}
 
     def _ensure_migrations_table(self) -> None:
         try:
