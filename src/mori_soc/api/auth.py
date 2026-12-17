@@ -82,6 +82,12 @@ try:
         ALL as _LDAP_ALL,
     )
     from ldap3 import (
+        MODIFY_ADD as _LDAP_MODIFY_ADD,
+    )
+    from ldap3 import (
+        MODIFY_DELETE as _LDAP_MODIFY_DELETE,
+    )
+    from ldap3 import (
         MODIFY_REPLACE as _LDAP_MODIFY_REPLACE,
     )
     from ldap3 import (
@@ -100,6 +106,8 @@ except ImportError:  # pragma: no cover - exercised by runtime guard tests
     _LDAP_ALL = None
     _LDAP_SUBTREE = None
     _LDAP_MODIFY_REPLACE = None
+    _LDAP_MODIFY_ADD = None
+    _LDAP_MODIFY_DELETE = None
     LDAP3_AVAILABLE = False
 
 
@@ -417,6 +425,99 @@ def ldap_set_password(config: AuthConfig, uid: str, password: str) -> tuple[bool
         return True, ""
     except Exception as exc:  # pragma: no cover
         return False, str(exc)
+
+
+# ── 서비스 그룹 (groupOfNames) ──────────────────────────────────────────────────
+# 같은 LDAP 을 보는 다른 서비스(Zabbix JIT 등)는 그룹 멤버십으로 권한을 정한다. 어드민 콘솔에서
+# 사용자별 그룹을 직접 바꿀 수 있게 목록·변경 함수를 둔다. 그룹 위치는 MORI_LDAP_GROUP_BASE_DN,
+# 없으면 사용자 OU 의 부모 아래 ou=groups (ou=users,dc=mori,dc=local → ou=groups,dc=mori,dc=local).
+
+def ldap_group_base_dn(config: AuthConfig) -> str:
+    explicit = os.getenv("MORI_LDAP_GROUP_BASE_DN", "").strip()
+    if explicit:
+        return explicit
+    base = (config.ldap_base_dn or "").strip()
+    parent = base.split(",", 1)[1].strip() if "," in base else base
+    return f"ou=groups,{parent}" if parent else ""
+
+
+def _dn_key(dn: str) -> str:
+    return ",".join(part.strip().lower() for part in str(dn).split(","))
+
+
+def _user_dn(config: AuthConfig, uid: str) -> str:
+    return f"{config.ldap_user_attr}={uid},{config.ldap_base_dn}"
+
+
+def ldap_list_groups(config: AuthConfig) -> tuple[list[dict[str, Any]], str]:
+    """그룹 목록 [{cn, description, dn, members:[dn…]}]. Returns (groups, error)."""
+    base = ldap_group_base_dn(config)
+    if not base:
+        return [], "group base DN 을 정할 수 없음 (MORI_LDAP_GROUP_BASE_DN)"
+    conn, err = _ldap_admin_conn(config)
+    if conn is None:
+        return [], err
+    try:
+        conn.search(base, "(objectClass=groupOfNames)", search_scope=_LDAP_SUBTREE,
+                    attributes=["cn", "description", "member"])
+        out: list[dict[str, Any]] = []
+        for e in conn.entries:
+            a = e.entry_attributes_as_dict
+            cn = (a.get("cn") or [""])[0]
+            desc = (a.get("description") or [""])[0]
+            out.append({"cn": str(cn), "description": str(desc), "dn": str(e.entry_dn),
+                        "members": [str(m) for m in (a.get("member") or [])]})
+        out.sort(key=lambda g: g["cn"])
+        return out, ""
+    except Exception as exc:  # pragma: no cover - network/dir errors
+        return [], str(exc)
+
+
+def ldap_user_groups(config: AuthConfig, uid: str, groups: list[dict[str, Any]]) -> list[str]:
+    """``groups``(ldap_list_groups 결과) 중 ``uid`` 가 속한 그룹 cn 목록."""
+    key = _dn_key(_user_dn(config, uid))
+    return [g["cn"] for g in groups if any(_dn_key(m) == key for m in g.get("members", []))]
+
+
+def ldap_set_user_groups(config: AuthConfig, uid: str, wanted: list[str]) -> tuple[list[str], str]:
+    """``uid`` 의 그룹 멤버십을 ``wanted``(cn 목록)로 맞춘다. Returns (현재 그룹 cn 목록, error).
+
+    groupOfNames 는 member 가 최소 1개여야 해서, 마지막 멤버를 빼야 하면 바인드 계정을
+    자리표시 멤버로 먼저 넣는다(다른 서비스 권한엔 영향 없음 — 사람 계정이 아님).
+    """
+    if not ldap_uid_ok(uid):
+        return [], "invalid uid"
+    if _LDAP_MODIFY_ADD is None or _LDAP_MODIFY_DELETE is None:
+        return [], "ldap3 unavailable"
+    groups, err = ldap_list_groups(config)
+    if err:
+        return [], err
+    known = {g["cn"]: g for g in groups}
+    unknown = sorted(set(wanted) - set(known))
+    if unknown:
+        return [], "unknown group: " + ", ".join(unknown)
+    conn, err = _ldap_admin_conn(config)
+    if conn is None:
+        return [], err
+    user_dn = _user_dn(config, uid)
+    key = _dn_key(user_dn)
+    try:
+        for cn, g in known.items():
+            members = g.get("members", [])
+            has = any(_dn_key(m) == key for m in members)
+            if cn in wanted and not has:
+                if not conn.modify(g["dn"], {"member": [(_LDAP_MODIFY_ADD, [user_dn])]}):
+                    return [], f"{cn}: " + str(conn.result.get("description", conn.result))
+            elif cn not in wanted and has:
+                mine = [m for m in members if _dn_key(m) == key]
+                if len(members) - len(mine) == 0 and config.ldap_bind_dn:
+                    conn.modify(g["dn"], {"member": [(_LDAP_MODIFY_ADD, [config.ldap_bind_dn])]})
+                if not conn.modify(g["dn"], {"member": [(_LDAP_MODIFY_DELETE, mine)]}):
+                    return [], f"{cn}: " + str(conn.result.get("description", conn.result))
+    except Exception as exc:  # pragma: no cover - network/dir errors
+        return [], str(exc)
+    after, err = ldap_list_groups(config)
+    return (ldap_user_groups(config, uid, after) if not err else sorted(wanted)), ""
 
 
 # 운영 모드(production_mode)에선 공개에서 빠지는 경로 — 전체 API 지도 · 내부 지표.

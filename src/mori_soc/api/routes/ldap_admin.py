@@ -15,8 +15,12 @@ from fastapi import HTTPException, Request
 from mori_soc.api.auth import (
     ldap_add_user,
     ldap_delete_user,
+    ldap_group_base_dn,
+    ldap_list_groups,
     ldap_list_users,
     ldap_set_password,
+    ldap_set_user_groups,
+    ldap_user_groups,
 )
 from mori_soc.api.routes.context import RouteContext
 
@@ -79,9 +83,38 @@ def register_ldap_admin(ctx: RouteContext) -> None:
         users, err = ldap_list_users(cfg)
         if err:
             raise HTTPException(status_code=502, detail=f"LDAP 조회 실패: {err}")
+        groups, _gerr = ldap_list_groups(cfg)   # 그룹 조회 실패는 사용자 목록을 막지 않는다
         for u in users:
             u["role"] = _role_of(u.get("uid", ""))
+            u["groups"] = ldap_user_groups(cfg, u.get("uid", ""), groups) if not _gerr else []
         return {"users": users, "total": len(users)}
+
+    @app.get("/admin/ldap/groups", tags=["Admin"])
+    def ldap_groups(request: Request) -> dict[str, Any]:
+        """서비스 그룹(groupOfNames) 목록 — 같은 LDAP 을 보는 서비스(Zabbix JIT 등)의 권한 단위. admin 전용."""
+        _require_admin(request)
+        cfg = _cfg()
+        groups, err = ldap_list_groups(cfg)
+        if err:
+            raise HTTPException(status_code=502, detail=f"LDAP 그룹 조회 실패: {err}")
+        return {"base_dn": ldap_group_base_dn(cfg),
+                "groups": [{"cn": g["cn"], "description": g["description"]} for g in groups]}
+
+    @app.post("/admin/ldap/users/{uid}/groups", tags=["Admin"])
+    def ldap_user_set_groups(uid: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """LDAP 사용자의 서비스 그룹 멤버십을 {groups:[cn…]} 으로 맞춘다. admin 전용."""
+        actor = _require_admin(request)
+        cfg = _cfg()
+        wanted = payload.get("groups")
+        if not isinstance(wanted, list) or not all(isinstance(g, str) for g in wanted):
+            raise HTTPException(status_code=400, detail="groups 는 그룹 이름(cn) 목록이어야 합니다.")
+        current, err = ldap_set_user_groups(cfg, uid, sorted({g.strip() for g in wanted if g.strip()}))
+        if err:
+            code = 400 if err.startswith(("unknown group", "invalid uid")) else 502
+            raise HTTPException(status_code=code, detail=f"LDAP 그룹 변경 실패: {err}")
+        if ctx.log_action:
+            ctx.log_action(actor or "unknown", "LDAP_USER_SET_GROUPS", f"{uid} → {', '.join(current) or '(없음)'}")
+        return {"uid": uid, "groups": current, "ok": True}
 
     @app.post("/admin/ldap/users", tags=["Admin"])
     def ldap_user_add(payload: dict[str, Any], request: Request) -> dict[str, Any]:
