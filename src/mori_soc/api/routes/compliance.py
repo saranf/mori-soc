@@ -302,7 +302,7 @@ def register_compliance(ctx: RouteContext) -> None:
         unmapped = 0
         access_uncovered = 0
         try:
-            cross = build_crosscheck_payload(svc)
+            cross = build_crosscheck_payload(svc, account_hosts=list((ctx.host_accounts or {}).keys()))
             for chk in cross.get("checks", []) or []:
                 if chk.get("id") == "source_coverage":
                     unmapped = int(chk.get("uncovered_hosts", 0) or 0)
@@ -764,7 +764,7 @@ def register_compliance(ctx: RouteContext) -> None:
             unmapped = 0
             access_uncovered = 0
             try:
-                cross = build_crosscheck_payload(get_query_service())
+                cross = build_crosscheck_payload(get_query_service(), account_hosts=list((ctx.host_accounts or {}).keys()))
                 for chk in cross.get("checks", []) or []:
                     if chk.get("id") == "source_coverage":
                         unmapped = int(chk.get("uncovered_hosts", 0) or 0)
@@ -1735,7 +1735,7 @@ def register_compliance(ctx: RouteContext) -> None:
     def compliance_crosscheck() -> dict[str, Any]:
         """소스 간 교차 검증 데이터."""
         try:
-            return build_crosscheck_payload(get_query_service())
+            return build_crosscheck_payload(get_query_service(), account_hosts=list((ctx.host_accounts or {}).keys()))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"crosscheck unavailable: {exc}") from exc
 

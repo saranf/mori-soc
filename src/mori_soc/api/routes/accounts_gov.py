@@ -131,6 +131,14 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         approved = [a for a in account_approvals.values() if a.get("status", "approved") == "approved"]
         result = reconcile(host_accounts, _directory(), approved,
                           now=now, dormant_days=_dormant_days())
+        # 계정 호스트가 자산(Zabbix/Fleet)과 이름으로 연결되는지 — 화면에 "자산 미연결" 표시(B16)
+        try:
+            from mori_soc.api.payloads import asset_name_keys
+            known = asset_name_keys(ctx.get_query_service().store)
+        except Exception:
+            known = None
+        for row in result.get("accounts", []):
+            row["asset_linked"] = None if known is None else str(row.get("host_key", "")).strip().lower() in known
         result["ip_list"] = _ip_list()
         result["dormant_days"] = _dormant_days()
         return result

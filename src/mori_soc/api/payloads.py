@@ -343,8 +343,21 @@ def access_record_coverage_sets(server_ids: "set[str]", log_source_ids: "set[str
     return s & ls, s - ls
 
 
-def build_crosscheck_payload(service: QueryService) -> dict[str, Any]:
-    """소스 간 교차 검증 데이터를 생성한다."""
+def asset_name_keys(store: InMemoryQueryStore) -> set[str]:
+    """자산을 가리키는 이름들(호스트명·host_id·소스 별칭, 소문자) — 계정 수집 호스트↔자산 대사용(B16)."""
+    keys = {str(h.hostname).strip().lower() for h in store.hosts if h.hostname}
+    keys |= {str(h.host_id).strip().lower() for h in store.hosts}
+    all_ids = {h.host_id for h in store.hosts}
+    keys |= {str(a.alias_value).strip().lower() for a in store.host_aliases if a.host_id in all_ids and a.alias_value}
+    return keys
+
+
+def build_crosscheck_payload(service: QueryService, account_hosts: Any = None) -> dict[str, Any]:
+    """소스 간 교차 검증 데이터를 생성한다.
+
+    account_hosts: 계정 수집(/ingest/accounts·Fleet)으로 들어온 호스트 키들. 어떤 자산과도 이름이 맞지
+    않으면 '미매핑 자산'에 포함한다(B16 — 예전엔 계정이 자산과 연결되지 않아도 미매핑 0).
+    """
     store = service.store
     now = datetime.now(tz=timezone.utc)
 
@@ -370,6 +383,8 @@ def build_crosscheck_payload(service: QueryService) -> dict[str, Any]:
     for ids in source_host_ids.values():
         any_source |= ids
     no_source = all_host_ids - any_source
+    known_names = asset_name_keys(store)
+    account_unmapped = sorted({str(h) for h in (account_hosts or []) if str(h).strip().lower() not in known_names})
 
     # 3) Vuln hosts vs recent observation hosts (30d)
     since_30d = now - timedelta(days=30)
@@ -420,10 +435,14 @@ def build_crosscheck_payload(service: QueryService) -> dict[str, Any]:
                 "description": "모든 수집 소스에서 한 번도 관측되지 않은 자산을 찾습니다.",
                 "total_hosts": len(all_host_ids),
                 "covered_hosts": len(any_source),
-                "uncovered_hosts": len(no_source),
+                "uncovered_hosts": len(no_source) + len(account_unmapped),
+                # 계정 수집 호스트 중 자산과 연결 안 된 것(호스트명이 Zabbix/Fleet 자산명과 다름) — B16
+                "account_unmapped_count": len(account_unmapped),
+                "account_unmapped": account_unmapped[:50],
                 "all_hosts": sorted([_host_row(h) for h in all_host_ids], key=lambda x: x["hostname"])[:200],
                 "covered": sorted([_host_row(h) for h in any_source], key=lambda x: x["hostname"])[:200],
-                "uncovered": sorted([_host_row(h) for h in no_source], key=lambda x: x["hostname"])[:50],
+                "uncovered": (sorted([_host_row(h) for h in no_source], key=lambda x: x["hostname"])
+                              + [{"host_id": h, "hostname": h, "sources": ["accounts"]} for h in account_unmapped])[:50],
             },
             {
                 "id": "access_record_coverage",

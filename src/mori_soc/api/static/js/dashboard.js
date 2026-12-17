@@ -5433,7 +5433,8 @@
       const U = MoriUI;
       const dd = _accData.dormant_days || 90;
       return [
-        { key: 'host_key', label: tt('dash.acc.col.host','호스트'), sortable: true, render: (a) => `<strong>${escapeHtml(a.host_key)}</strong>` },
+        { key: 'host_key', label: tt('dash.acc.col.host','호스트'), sortable: true, render: (a) => `<strong>${escapeHtml(a.host_key)}</strong>`
+          + (a.asset_linked === false ? ' ' + MoriUI.statusBadge('collector', 'unknown', { small: true, label: tt('dash.acc.unlinked', '자산 미연결') }) : '') },
         { key: 'host_type', label: tt('dash.acc.col.type','유형'), sortable: true,
           render: (a) => U.chip(a.host_type === 'pc' ? tt('dash.acc.f.pc','PC') : tt('dash.acc.f.server','서버')) },
         { key: 'username', label: tt('dash.acc.col.user','계정'), sortable: true,
