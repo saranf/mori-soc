@@ -1,5 +1,7 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": true,
   "graphTooltip": 1,
   "links": [],
@@ -7,17 +9,30 @@
     {
       "type": "text",
       "title": "MORI SOC Overview",
-      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 0},
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "options": {
         "mode": "markdown",
-        "content": "# MORI SOC-lite\n\n- Main Portal: `http://mori.example.com:37854`\n- Grafana: `http://mori.example.com:13000`\n- FleetDM: `http://mori.example.com:1337`\n- Zabbix Web: `http://mori.example.com:18081`\n- Wazuh Dashboard: `https://127.0.0.1:8443`\n\n이 MVP 대시보드는 **Loki + Fleet 로그 기반 한눈 보드**입니다.\n맥북 등록 후 Fleet에서 Live query 1회를 실행하면 아래 패널이 바로 살아납니다."
+        "content": "# MORI SOC-lite\n\n| 서비스 | 바로가기 |\n|---|---|\n| MORI 포털 | [@@MORI_UI_URL@@](@@MORI_UI_URL@@) |\n| 운영 현황 대시보드 (MORI DB) | [MORI 운영 현황](/d/mori-ops) |\n| Zabbix | [@@ZABBIX_URL@@](@@ZABBIX_URL@@) |\n| FleetDM | [@@FLEET_URL@@](@@FLEET_URL@@) |\n| Wazuh | [@@WAZUH_URL@@](@@WAZUH_URL@@) |\n\n이 보드는 **Loki 로그 기반**입니다. 호스트 로그는 fluent-bit(`observability` 프로필)이 `/var/log` 를 보내고,\nFleet 로그는 osquery **예약 쿼리·정책 결과가 생길 때** 채워집니다(등록만으로는 비어 있을 수 있음).\n자산·경보·취약점·수집 상태는 **MORI 운영 현황** 대시보드에서 봅니다."
       }
     },
     {
       "type": "stat",
       "title": "Host log events (15m)",
-      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 7},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "sum(count_over_time({job=\"fluent-bit\"}[15m]))",
@@ -27,16 +42,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 1},
-              {"color": "red", "value": 500}
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
             ]
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -45,15 +72,29 @@
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
-        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "value_and_name"
       }
     },
     {
       "type": "stat",
       "title": "Fleet status events (15m)",
-      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 7},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "sum(count_over_time({job=\"fleetdm\",log_type=\"status\"}[15m]))",
@@ -63,16 +104,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "blue", "value": null},
-              {"color": "green", "value": 1},
-              {"color": "orange", "value": 20}
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "orange",
+                "value": 20
+              }
             ]
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -81,15 +134,29 @@
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
-        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "value_and_name"
       }
     },
     {
       "type": "stat",
       "title": "Fleet result events (15m)",
-      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 7},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "sum(count_over_time({job=\"fleetdm\",log_type=\"result\"}[15m]))",
@@ -99,16 +166,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "gray", "value": null},
-              {"color": "green", "value": 1},
-              {"color": "orange", "value": 20}
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              },
+              {
+                "color": "orange",
+                "value": 20
+              }
             ]
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -117,15 +196,29 @@
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
-        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "value_and_name"
       }
     },
     {
       "type": "stat",
       "title": "Fleet signal healthy?",
-      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 7},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 7
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "sum(count_over_time({job=\"fleetdm\"}[15m]))",
@@ -135,17 +228,33 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "thresholds"},
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [
-            {"options": {"0": {"text": "No recent signal"}}, "type": "value"}
+            {
+              "options": {
+                "0": {
+                  "text": "No recent signal"
+                }
+              },
+              "type": "value"
+            }
           ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              {"color": "red", "value": null},
-              {"color": "green", "value": 1}
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
             ]
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -154,15 +263,29 @@
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
-        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "value_and_name"
       }
     },
     {
       "type": "timeseries",
       "title": "Security telemetry volume",
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 11},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "sum(count_over_time({job=\"fluent-bit\"}[5m]))",
@@ -185,29 +308,49 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "color": {"mode": "palette-classic"},
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "axisCenteredZero": false,
             "drawStyle": "line",
             "fillOpacity": 8,
             "lineWidth": 2,
             "showPoints": "never",
-            "stacking": {"group": "A", "mode": "none"}
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            }
           },
           "mappings": []
         },
         "overrides": []
       },
       "options": {
-        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
-        "tooltip": {"mode": "single", "sort": "none"}
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       }
     },
     {
       "type": "logs",
       "title": "Recent host logs",
-      "gridPos": {"h": 12, "w": 8, "x": 0, "y": 19},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 12,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "{job=\"fluent-bit\"}",
@@ -229,8 +372,16 @@
     {
       "type": "logs",
       "title": "Fleet status logs",
-      "gridPos": {"h": 12, "w": 8, "x": 8, "y": 19},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 12,
+        "w": 8,
+        "x": 8,
+        "y": 19
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "{job=\"fleetdm\",log_type=\"status\"}",
@@ -252,8 +403,16 @@
     {
       "type": "logs",
       "title": "Fleet osquery results",
-      "gridPos": {"h": 12, "w": 8, "x": 16, "y": 19},
-      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {
+        "h": 12,
+        "w": 8,
+        "x": 16,
+        "y": 19
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
       "targets": [
         {
           "expr": "{job=\"fleetdm\",log_type=\"result\"}",
@@ -276,10 +435,22 @@
   "refresh": "30s",
   "schemaVersion": 39,
   "style": "dark",
-  "tags": ["mori", "soc-lite", "overview", "loki", "fleet"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "mori",
+    "soc-lite",
+    "overview",
+    "loki",
+    "fleet"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "timezone": "browser",
   "title": "MORI SOC Overview",
-  "version": 3
+  "version": 3,
+  "uid": "mori-overview"
 }

@@ -289,12 +289,23 @@ services:
       # ldap.toml 의 바인드 계정 — MORI 와 같은 LDAP 바인드 계정을 쓴다 (비밀번호 우선순위도 mori-api 와 동일)
       GRAFANA_LDAP_BIND_DN: ${MORI_LDAP_BIND_DN:-cn=admin,dc=mori,dc=local}
       GRAFANA_LDAP_BIND_PASSWORD: ${MORI_LDAP_BIND_PW:-${MORI_LDAP_BIND_PASSWORD:-${LDAP_ADMIN_PASSWORD:-}}}
+      # 대시보드 링크(render-dashboards.sh 가 템플릿에 채움) — MORI 의 소스 딥링크 설정을 그대로 쓴다
+      MORI_UI_URL: ${MORI_UI_URL:-http://localhost:18000}
+      MORI_GRAFANA_LINK_ZABBIX: ${MORI_ZABBIX_UI_URL:-http://localhost:18081}
+      MORI_GRAFANA_LINK_FLEET: ${MORI_FLEET_UI_URL:-http://localhost:1337}
+      MORI_GRAFANA_LINK_WAZUH: ${MORI_WAZUH_UI_URL:-https://localhost:8443}
+      # MORI DB 데이터소스(읽기 전용 grafana_ro) — scripts/grafana-db-readonly.sh
+      MORI_GRAFANA_DB_NAME: ${MORI_DB_NAME:-mori_soc}
+      MORI_GRAFANA_DB_RO_PASSWORD: ${GRAFANA_DB_RO_PASSWORD:-}
+    entrypoint: ["/bin/sh", "/etc/grafana/render-dashboards.sh"]
     ports:
       - "${GRAFANA_PORT:-13000}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/ldap.toml:/etc/grafana/ldap.toml:ro
+      - ./config/grafana/dashboards:/etc/grafana/dashboard-templates:ro
+      - ./config/grafana/render-dashboards.sh:/etc/grafana/render-dashboards.sh:ro
     networks: [soc]
 
   loki:

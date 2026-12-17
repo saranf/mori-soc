@@ -1,0 +1,798 @@
+{
+  "uid": "mori-ops",
+  "title": "MORI 운영 현황",
+  "tags": [
+    "mori",
+    "soc-lite",
+    "ops"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "1m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "MORI SOC Overview (로그)",
+      "type": "link",
+      "url": "/d/mori-overview",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "모니터링 호스트",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM hosts"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "온라인",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 3,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE status = 'online') AS value FROM hosts"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "미해결 경보",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM alerts WHERE resolved_at IS NULL"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Critical 취약점",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM vulnerabilities WHERE resolved_at IS NULL AND severity = 'critical'"
+        }
+      ],
+      "description": "미조치(resolved_at 없음) 기준",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "High 취약점",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM vulnerabilities WHERE resolved_at IS NULL AND severity = 'high'"
+        }
+      ],
+      "description": "미조치 기준",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "오픈 인시던트",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM ui_incidents WHERE coalesce(status,'') NOT IN ('closed','resolved','종료','해결')"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "LDAP 계정",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM directory_accounts"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 8,
+      "type": "text",
+      "title": "바로가기",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [],
+      "options": {
+        "mode": "markdown",
+        "content": "[MORI 포털](@@MORI_UI_URL@@)  \n[Zabbix](@@ZABBIX_URL@@)  \n[Fleet](@@FLEET_URL@@)  \n[Wazuh](@@WAZUH_URL@@)"
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "호스트 상태",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 14,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT h.hostname AS \"호스트\", h.status AS \"상태\", h.last_seen_at AS \"마지막 수집\",\n  (SELECT count(*) FROM alerts a WHERE a.host_id = h.host_id AND a.resolved_at IS NULL) AS \"미해결 경보\",\n  (SELECT count(*) FROM vulnerabilities v WHERE v.host_id = h.host_id AND v.resolved_at IS NULL AND v.severity='critical') AS \"Critical\",\n  (SELECT count(*) FROM vulnerabilities v WHERE v.host_id = h.host_id AND v.resolved_at IS NULL AND v.severity='high') AS \"High\",\n  (SELECT count(*) FROM vulnerabilities v WHERE v.host_id = h.host_id AND v.resolved_at IS NULL AND v.severity='medium') AS \"Medium\"\n FROM hosts h ORDER BY h.hostname"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "상태"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "online": {
+                        "color": "green",
+                        "text": "온라인"
+                      },
+                      "offline": {
+                        "color": "red",
+                        "text": "오프라인"
+                      },
+                      "unknown": {
+                        "color": "yellow",
+                        "text": "알 수 없음"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "데이터 소스 수집 상태",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT source AS \"소스\", status AS \"상태\", last_success_at AS \"마지막 성공\",\n  round(extract(epoch FROM (now() - last_success_at)) / 60) AS \"경과(분)\", records_collected AS \"수집 건수\", message AS \"메시지\"\n FROM source_syncs ORDER BY source"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "상태"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": {
+                        "color": "green",
+                        "text": "정상"
+                      },
+                      "error": {
+                        "color": "red",
+                        "text": "오류"
+                      },
+                      "running": {
+                        "color": "blue",
+                        "text": "진행 중"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "경보 추이 (시간별, 소스별)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('hour', observed_at) AS time, source AS metric, count(*) AS value\n FROM alerts WHERE $__timeFilter(observed_at) GROUP BY 1, 2 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "bargauge",
+      "title": "미해결 경보 심각도",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 11,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT severity AS \"심각도\", count(*) AS \"건수\" FROM alerts WHERE resolved_at IS NULL\n GROUP BY 1 ORDER BY array_position(ARRAY['critical','high','medium','low','info'], severity)"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": true,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "미해결 경보 (최대 100건)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT a.observed_at AS \"발생\", a.source AS \"소스\", a.severity AS \"심각도\",\n  coalesce(h.hostname, a.host_id, '-') AS \"호스트\", coalesce(a.rule_name, a.message) AS \"내용\", coalesce(t.status, 'new') AS \"트리아지\"\n FROM alerts a LEFT JOIN hosts h ON h.host_id = a.host_id LEFT JOIN ui_triage_state t ON t.alert_id = a.alert_id\n WHERE a.resolved_at IS NULL\n ORDER BY array_position(ARRAY['critical','high','medium','low','info'], a.severity), a.observed_at DESC LIMIT 100"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Critical 취약점 (미조치)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT v.cve AS \"CVE\", v.package_name AS \"패키지\", v.installed_version AS \"설치 버전\",\n  coalesce(nullif(v.fixed_version,''), '-') AS \"수정 버전\", coalesce(h.hostname, v.host_id) AS \"호스트\", v.detected_at AS \"탐지\"\n FROM vulnerabilities v LEFT JOIN hosts h ON h.host_id = v.host_id\n WHERE v.resolved_at IS NULL AND v.severity = 'critical' ORDER BY v.cve LIMIT 200"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "취약점 수정 가능 여부 (미조치)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "mori-db"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 29,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "mori-db"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT severity AS \"심각도\", count(*) FILTER (WHERE coalesce(fixed_version,'') <> '') AS \"수정 버전 있음\",\n  count(*) FILTER (WHERE coalesce(fixed_version,'') = '') AS \"수정 버전 없음\"\n FROM vulnerabilities WHERE resolved_at IS NULL GROUP BY 1\n ORDER BY array_position(ARRAY['critical','high','medium','low','info'], severity)"
+        }
+      ]
+    }
+  ]
+}
