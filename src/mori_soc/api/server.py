@@ -152,18 +152,9 @@ _production_mode = production_mode
 
 
 def _https_ok() -> bool:
-    """HTTPS 로 노출되는가(또는 TLS 종단 프록시 뒤인가).
-
-    MORI_PUBLIC_URL 이 https · MORI_COOKIE_SECURE=true · MORI_BEHIND_TLS_PROXY=true 중
-    하나면 참(리버스 프록시가 TLS 를 종단하는 정상 배포를 잘못 막지 않기 위함).
-    """
-    if os.getenv("MORI_PUBLIC_URL", "").strip().lower().startswith("https://"):
-        return True
-    if os.getenv("MORI_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes", "on"):
-        return True
-    if os.getenv("MORI_BEHIND_TLS_PROXY", "").strip().lower() in ("1", "true", "yes", "on"):
-        return True
-    return False
+    """HTTPS 로 노출되는가 — 판정은 ``mori_soc._env.https_ok`` 하나(쿠키 Secure 와 공용, B2)."""
+    from mori_soc._env import https_ok
+    return https_ok()
 
 
 def _enforce_secure_boot(auth_enabled: bool, insecure_defaults: list[str] | None = None) -> None:

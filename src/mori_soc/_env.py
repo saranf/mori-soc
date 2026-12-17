@@ -25,6 +25,18 @@ def production_mode() -> bool:
     return os.getenv("MORI_DEMO_MODE", "").strip().lower() in ("false", "0", "no", "off") or strict_profile()
 
 
+def https_ok() -> bool:
+    """HTTPS 로 노출되는가(또는 TLS 종단 프록시 뒤인가) — 단일 판정.
+
+    MORI_PUBLIC_URL 이 https · MORI_COOKIE_SECURE=true · MORI_BEHIND_TLS_PROXY=true 중 하나면 참.
+    운영 경고(server._https_ok)와 세션 쿠키 Secure(routes/auth._cookie_secure)가 같은 기준을 쓴다(B2):
+    예전엔 쿠키 쪽이 BEHIND_TLS_PROXY 를 보지 않아, 경고는 사라졌는데 쿠키엔 Secure 가 안 붙었다.
+    """
+    if os.getenv("MORI_PUBLIC_URL", "").strip().lower().startswith("https://"):
+        return True
+    return env_flag("MORI_COOKIE_SECURE") or env_flag("MORI_BEHIND_TLS_PROXY")
+
+
 def env_flag(name: str, default: bool = False) -> bool:
     """환경변수를 bool 로 해석. 미설정 시 default. (1/true/yes/on → True)"""
     value = os.getenv(name)

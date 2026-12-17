@@ -33,10 +33,12 @@ from mori_soc.api.templates._theme import theme_from_request
 
 
 def _cookie_secure() -> bool:
-    """세션 쿠키 Secure 속성 여부 — HTTPS(MORI_PUBLIC_URL) 면 자동, 또는 명시 강제."""
-    if os.environ.get("MORI_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes", "on"):
-        return True
-    return os.environ.get("MORI_PUBLIC_URL", "").strip().lower().startswith("https://")
+    """세션 쿠키 Secure 속성 여부 — HTTPS 판정(_env.https_ok)과 같은 기준(B2).
+
+    MORI_PUBLIC_URL=https · MORI_COOKIE_SECURE=true · MORI_BEHIND_TLS_PROXY=true 중 하나면 Secure.
+    """
+    from mori_soc._env import https_ok
+    return https_ok()
 
 
 # ── 로그인 브루트포스 완화(#14) — (username, ip) 별 최근 실패 타임스탬프 ────────────
