@@ -273,15 +273,8 @@ def register_compliance(ctx: RouteContext) -> None:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
 
-    @app.get("/dashboard/evidence-gaps", tags=["Compliance"])
-    def dashboard_evidence_gaps(request: Request) -> dict[str, Any]:
-        """'오늘의 작업 큐' — 증적으로 이어지지 않은 미조치 항목 카운트.
-
-        MORI 의 '증적 층' 정체성을 대시보드에 노출한다. 위험성 평가와 동일하게
-        admin·security 롤 전용(인프라·헬프데스크는 조치 현황만). PDCA 집계
-        (build_pdca_payload)를 재사용하고, 예외 만료 임박은 vuln_actions 에서 계산.
-        """
-        _require_ev(request)
+    def _evidence_gaps_payload() -> tuple[dict[str, Any], dict[str, Any], Any]:
+        """증적 공백 집계 (응답, pdca, 서비스) — /dashboard/evidence-gaps 와 /onboarding/readiness 공용(B7)."""
         try:
             svc = get_query_service()   # PDCA·대사 두 계산이 같은 스냅샷을 쓴다(따로 받으면 DB 전체 로드 2회)
             pdca = build_pdca_payload(svc, vuln_actions=vuln_actions, alert_triage=triage_store)
@@ -339,9 +332,49 @@ def register_compliance(ctx: RouteContext) -> None:
             ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
             if ts >= week_ago and str((triage_store.get(a.alert_id) or {}).get("status", "pending")) == "pending":
                 untriaged_all += 1
-        return {"generated_at": pdca.get("generated_at"), "gaps": gaps, "untriaged_alerts_all": untriaged_all,
+        resp = {"generated_at": pdca.get("generated_at"), "gaps": gaps, "untriaged_alerts_all": untriaged_all,
                 "total": gaps["vuln_pending"] + gaps["untriaged_alerts"] + gaps["code_review_pending"]
                 + gaps["control_pending"] + unmapped + access_uncovered}
+        return resp, pdca, svc
+
+    @app.get("/dashboard/evidence-gaps", tags=["Compliance"])
+    def dashboard_evidence_gaps(request: Request) -> dict[str, Any]:
+        """'오늘의 작업 큐' — 증적으로 이어지지 않은 미조치 항목 카운트.
+
+        MORI 의 '증적 층' 정체성을 대시보드에 노출한다. 위험성 평가와 동일하게
+        admin·security 롤 전용(인프라·헬프데스크는 조치 현황만). PDCA 집계
+        (build_pdca_payload)를 재사용하고, 예외 만료 임박은 vuln_actions 에서 계산.
+        """
+        _require_ev(request)
+        return _evidence_gaps_payload()[0]
+
+    @app.get("/onboarding/readiness", tags=["Onboarding"])
+    def onboarding_readiness(request: Request) -> dict[str, Any]:
+        """심사 준비 진행도(대시보드) — 5단계 판정을 서버에서(B7). 예전엔 dashboard.js 가 직접 판정해 테스트 불가.
+
+        sources: 호스트를 보고 중인 소스 ≥1 · owners: 담당자 없는 서버·PC 0대(B8 — 예전엔 소스 미매핑 수로
+        판정) · controls: 통제 점검 결과 ≥1 · gaps: 증적 공백 0 · report: 공백 0 이고 점검 실패·경고 0.
+        """
+        _require_ev(request)
+        from mori_soc.api.payloads import _source_coverage, hosts_without_owner, is_scan_artifact
+        gaps_resp, pdca, svc = _evidence_gaps_payload()
+        store = svc.store
+        reporting = sum(1 for r in _source_coverage(store) if r["host_count"] > 0)
+        assets = [h for h in store.hosts if not is_scan_artifact(str(h.hostname or ""))]
+        no_owner = hosts_without_owner(store, asset_owners)
+        sc = pdca.get("status_counts", {}) or {}
+        total_checks = int(pdca.get("total_checks", 0) or 0)
+        weak = int(sc.get("fail", 0) or 0) + int(sc.get("warning", 0) or 0)
+        gap_total = int(gaps_resp.get("total", 0) or 0)
+        steps = [
+            {"id": "sources", "done": reporting > 0, "count": reporting},
+            {"id": "owners", "done": bool(assets) and not no_owner, "count": len(no_owner)},
+            {"id": "controls", "done": total_checks > 0, "count": total_checks},
+            {"id": "gaps", "done": gap_total == 0, "count": gap_total},
+            {"id": "report", "done": gap_total == 0 and weak == 0, "count": weak},
+        ]
+        return {"steps": steps, "done": sum(1 for s in steps if s["done"]), "total": len(steps),
+                "assets": len(assets), "hosts_without_owner": no_owner}
 
     @app.get("/controls/tree", tags=["Compliance"])
     def controls_tree(request: Request) -> dict[str, Any]:

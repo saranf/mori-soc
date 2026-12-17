@@ -52,12 +52,17 @@ def register_assets(ctx: RouteContext) -> None:
             DEFAULT_SCOPE_TAGS,
             compute_scope_coverage,
         )
+        from mori_soc.api.payloads import hosts_without_owner
+        store = None
         try:
-            monitored = [str(h.hostname) for h in get_query_service().store.hosts if h.hostname]
+            store = get_query_service().store
+            monitored = [str(h.hostname) for h in store.hosts if h.hostname]
         except Exception:
             monitored = []
         cov = compute_scope_coverage(asset_owners.values(), monitored)
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
+        # "담당자 없음" KPI 는 등록 자산이 아니라 수집된 전체 자산 기준(B8)
+        cov["assets_without_owner"] = len(hosts_without_owner(store, asset_owners)) if store is not None else 0
         return cov
 
     def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:

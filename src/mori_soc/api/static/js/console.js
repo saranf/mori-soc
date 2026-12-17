@@ -374,7 +374,7 @@
             title: tt('onboarding.step.' + s.id, _L(s, 'label')),
             state: s.done ? 'done' : (cl.next_step === s.id ? 'now' : 'todo'),
             attrs: `data-onb-go="${esc(s.action || '')}" title="${esc(goHint)}"`,
-          })), { label: tt('onboarding.title', '실사용 시작 · 온보딩') }));
+          })), { label: tt('onboarding.title', '도입 체크리스트 (한 번 해보기)') }));
       // 알림 — HTTPS 미구성(운영 모드) · 배포 점검(브라우저 딥링크가 localhost 를 가리키면 원격서 깨짐)
       const alerts = [];
       if (status.production_mode && status.https_ok === false) {
@@ -972,7 +972,8 @@
         const pct = (c) => (!c.assets ? 'none' : c.coverage_pct >= 90 ? 'good' : c.coverage_pct >= 60 ? 'partial' : 'poor');
         const is = d.in_scope || {};
         _ownKnownTags = d.known_tags || [];
-        const noOwner = _ownersCache.filter((o) => !o.owner).length;
+        // 수집된 전체 자산 기준(B8) — 서버 값이 없을 때만(구버전 응답) 등록 목록으로
+        const noOwner = typeof d.assets_without_owner === 'number' ? d.assets_without_owner : _ownersCache.filter((o) => !o.owner).length;
         box.innerHTML = U.kpis([                       // 4장 모두 아이콘 (review 2-11 — 예전엔 첫 장만)
             { label: tt('admin.own.kpi.total','등록 자산'), value: d.total_assets ?? 0, icon: 'infra_server' },
             { label: tt('admin.dyn.scope_cov','인증범위 커버리지'), value: is.assets ? is.coverage_pct : '-', unit: is.assets ? '%' : '',

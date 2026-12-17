@@ -457,24 +457,28 @@
       // 데이터가 아예 없으면(첫 방문) 헤더 숨김 — 첫 방문 안내 카드가 대신 뜬다
       if (hosts === 0 && srcReporting === 0 && (o.ingested_records ?? 0) === 0) { hide(); return; }
 
-      const [gapData, pdca] = await Promise.all([_fetchGaps(), _fetchHeadPdca()]);   // B10: 작업 큐와 같은 공백 응답
-      const gaps = (gapData && gapData.gaps) || {};
-      const gapTotal = _gapTotal(gapData);                           // B1: 서버 합계
-      const unmapped = Number(gaps.unmapped_assets || 0);
-
-      let totalChecks = 0, weak = 0;
-      if (pdca) { const sc = pdca.status_counts || {}; totalChecks = pdca.total_checks || 0; weak = (sc.fail||0)+(sc.warning||0); }
+      // ── 심사 준비 진행도 — 판정은 서버(/onboarding/readiness, B7). 예전엔 여기서 직접 판정해 테스트가 안 됐고
+      //    "담당자 지정"이 소스 미매핑 수로 완료 판정됐다(B8) ──
+      let rd = null;
+      try { const r = await fetch('/onboarding/readiness'); if (r.ok) rd = await r.json(); } catch (e) { rd = null; }
+      if (!rd || !Array.isArray(rd.steps)) { hide(); return; }
+      const byId = Object.fromEntries(rd.steps.map((x) => [x.id, x]));
+      const st = (id) => byId[id] || { done: false, count: 0 };
 
       // ── 상태 띠 — Phase B 홈 위계: 띠의 타일(증적 공백 · 심사 준비)은 히어로의 KPI 한 줄로 합쳤다(renderSecurityHero). 띠는 숨긴 채 둔다(요소 · id 유지) ──
       stripSec.classList.add('hidden');
 
-      // ── 셋업 진행 레일 (실데이터 판정) — 각 스텝 클릭 시 해당 화면으로 이동 ──
       const steps = [
-        { t: tt('dash.setup.s1','소스 연결'), tab: 'assets', done: srcReporting > 0, s: srcReporting > 0 ? tt('dash.setup.s1d', '소스 {n}개 연결', { n: srcReporting }) : tt('dash.setup.s1t','수집 소스 연결 필요') },
-        { t: tt('dash.setup.s2','담당자 지정'), tab: 'assets', done: hosts > 0 && unmapped === 0, s: unmapped > 0 ? tt('dash.setup.s2t', '미매핑 {n}건', { n: unmapped }) : tt('dash.setup.s2d','자산 매핑 완료') },
-        { t: tt('dash.setup.s3','통제 확인'), tab: 'compliance', done: totalChecks > 0, s: totalChecks > 0 ? tt('dash.setup.s3d', '{n}개 점검', { n: totalChecks }) : tt('dash.setup.s3t','통제 카탈로그 확인') },
-        { t: tt('dash.setup.s4','공백 조치'), tab: 'compliance', done: gapTotal === 0, s: gapTotal > 0 ? tt('dash.setup.s4t', '{n}건 남음', { n: gapTotal }) : tt('dash.setup.s4d','증적 공백 없음') },
-        { t: tt('dash.setup.s5','심사 리포트'), tab: 'compliance', done: gapTotal === 0 && weak === 0, s: (gapTotal === 0 && weak === 0) ? tt('dash.setup.s5d','내려받기 가능') : tt('dash.setup.s5t','공백 0건에 열림') },
+        { t: tt('dash.setup.s1','소스 연결'), c: tt('dash.setup.c1', '호스트를 보고 중인 수집 소스가 1개 이상'), tab: 'assets', done: st('sources').done,
+          s: st('sources').done ? tt('dash.setup.s1d', '소스 {n}개 연결', { n: st('sources').count }) : tt('dash.setup.s1t','수집 소스 연결 필요') },
+        { t: tt('dash.setup.s2','담당자 지정'), c: tt('dash.setup.c2', '수집된 서버·PC 모두에 담당자 지정'), tab: 'assets', done: st('owners').done,
+          s: st('owners').count > 0 ? tt('dash.setup.s2_none', '담당자 없음 {n}대', { n: st('owners').count }) : tt('dash.setup.s2_ok', '담당자 지정 완료') },
+        { t: tt('dash.setup.s3','통제 확인'), c: tt('dash.setup.c3', '통제 점검 결과(통과/실패 판정)가 1건 이상'), tab: 'compliance', done: st('controls').done,
+          s: st('controls').done ? tt('dash.setup.s3d', '{n}개 점검', { n: st('controls').count }) : tt('dash.setup.s3t','통제 카탈로그 확인') },
+        { t: tt('dash.setup.s4','공백 조치'), c: tt('dash.setup.c4', '오늘의 작업 큐(증적 공백) 합계 0'), tab: 'compliance', done: st('gaps').done,
+          s: st('gaps').count > 0 ? tt('dash.setup.s4t', '{n}건 남음', { n: st('gaps').count }) : tt('dash.setup.s4d','증적 공백 없음') },
+        { t: tt('dash.setup.s5','심사 리포트'), c: tt('dash.setup.c5', '증적 공백 0 이고 점검 실패·경고 0'), tab: 'compliance', done: st('report').done,
+          s: st('report').done ? tt('dash.setup.s5d','내려받기 가능') : tt('dash.setup.s5t','공백 0건에 열림') },
       ];
       let nowSet = false;
       const doneCount = steps.filter((s) => s.done).length;
@@ -485,8 +489,10 @@
           let state = 'todo';
           if (st.done) state = 'done'; else if (!nowSet) { state = 'now'; nowSet = true; }
           const go = _gotoAttr(st.tab);
-          return { title: st.t, sub: st.s, state, attrs: go ? `${go} title="${escapeHtml(st.t + ' — ' + goHint)}"` : '' };
-        }), { label: tt('dash.setup.title', '셋업 진행') });
+          // 판정 기준을 툴팁에(B7) — 무엇이 되면 완료인지 화면에서 바로 보인다
+          const tip = `${st.t} — ${st.c}` + (go ? ` · ${goHint}` : '');
+          return { title: st.t, sub: st.s, state, attrs: (go ? `${go} ` : '') + `title="${escapeHtml(tip)}"` };
+        }), { label: tt('dash.setup.title', '심사 준비 진행도') });
         railBody.classList.toggle('hidden', doneCount === steps.length);   // D2: 다 끝나면 머리줄만
       }
       const pctEl = document.getElementById('mori_setup_pct'), noteEl = document.getElementById('mori_setup_note');
