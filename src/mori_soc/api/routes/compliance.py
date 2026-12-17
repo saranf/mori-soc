@@ -1685,7 +1685,7 @@ def register_compliance(ctx: RouteContext) -> None:
             "entity_id": "대상",
             "status": "상태",
             "owner": "담당자",
-            "checked_at": "점검일시",
+            "checked_at": "점검일시(UTC)",
             "remediation_due_at": "조치기한",
             "overdue": "기한초과",
             "note": "비고",

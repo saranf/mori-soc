@@ -2922,7 +2922,7 @@
             if (sevVal === 'high' && !(r.high > 0)) return false;
             if (sevVal === 'medium' && !(r.medium > 0)) return false;
             if (dateFrom || dateTo) {
-              const det = r.latest_detected_at ? r.latest_detected_at.substring(0, 10) : '';
+              const det = r.latest_detected_at ? MoriUI.fmtTime(r.latest_detected_at).slice(0, 10) : '';   // 현지 날짜(B11)
               if (!det) return false;
               if (dateFrom && det < dateFrom) return false;
               if (dateTo && det > dateTo) return false;
@@ -3661,7 +3661,7 @@
       titleEl.textContent = g.title || guideId;
       if (updatedEl) {
         updatedEl.innerHTML = g.updated_at
-          ? escapeHtml(tt('dash.dyn.guide_updated_prefix', '수정: ') + String(g.updated_at).slice(0, 10))
+          ? escapeHtml(tt('dash.dyn.guide_updated_prefix', '수정: ') + MoriUI.fmtTime(g.updated_at).slice(0, 10))
           : (U.chip(tt('dash.guide.default', '기본 내용')));
       }
       if (noticeEl) {
@@ -4142,7 +4142,7 @@
       }
       const cur = rs.status || '미정';
       const opts = _CTL_STATUSES.map((s) => `<option value="${escapeHtml(s)}"${cur === s ? ' selected' : ''}>${escapeHtml(U.statusLabel('control', s))}</option>`).join('');
-      const upd = rs.updated_at ? ` <span class="sub">${escapeHtml(tt('dash.ctl.updated', '수정'))}: ${escapeHtml(String(rs.updated_at).slice(0, 10))} · ${escapeHtml(rs.updated_by || '')}</span>` : '';
+      const upd = rs.updated_at ? ` <span class="sub">${escapeHtml(tt('dash.ctl.updated', '수정'))}: ${escapeHtml(MoriUI.fmtTime(rs.updated_at).slice(0, 10))} · ${escapeHtml(rs.updated_by || '')}</span>` : '';
       const field = (p, label, ctrl) => `<div class="field"><label for="cst_${p}_${k}">${escapeHtml(label)}</label>${ctrl}</div>`;
       const inp = (p, v, type) => `<input type="${type || 'text'}" id="cst_${p}_${k}" value="${escapeHtml(v || '')}" />`;
       return `<section class="cmp-ctl-part cmp-ctl-form"><h5>${escapeHtml(tt('dash.ctl.status_edit', '이행 상태 편집'))}${upd}</h5>`
@@ -4319,7 +4319,7 @@
       if (st === 'reviewed' && ['admin', 'security'].includes(role)) acts += ' ' + btn('draft', tt('dash.ctl.appr_return', '반려 (다시 검토)'), 'ghost');
       const hist = (d.approvals || []).slice(0, 5).map((a) => {
         const who = a.status === 'approved' ? a.approver : (a.reviewer || a.actor);
-        return `<li><div class="meta">${escapeHtml(String(a.created_at || a.approved_at || a.reviewed_at || '').slice(0, 19).replace('T', ' '))} · ${escapeHtml(who || '-')}</div>`
+        return `<li><div class="meta">${escapeHtml(MoriUI.fmtTime(a.created_at || a.approved_at || a.reviewed_at || ''))} · ${escapeHtml(who || '-')}</div>`
           + `<div>${U.statusBadge('ev_approval', a.status, { small: true })} <span class="mono sub" title="${escapeHtml(tt('dash.ctl.appr_hash_tip', '승인 당시 증적 내용 해시'))}">${escapeHtml(a.version || '')}</span>`
           + (a.supersede_reason ? ` <span class="sub" title="${escapeHtml(tt('dash.ctl.appr_by_tip', '이 승인본을 대체한 새 승인본'))}">→ ${escapeHtml((String(a.supersede_reason).match(/[0-9a-f]{12}/) || [a.supersede_reason])[0])}</span>` : '') + '</div></li>';   // 서버 사유 글자('대체: <버전>')는 한국어 — 버전만
       }).join('');
@@ -4744,7 +4744,7 @@
             render: (r) => pre([r.third_party ? tt('dash.pf.third', '제3자') + ': ' + r.third_party : '', r.overseas ? tt('dash.pf.overseas', '국외') + ': ' + r.overseas : ''].filter(Boolean).join('\n')) },
           { key: 'review_status', label: tt('dash.pf.f_review', '담당자·확인'), sortable: true, render: (r) => {
             const ok = r.review_status === 'confirmed';
-            const who = [r.reviewed_by, (r.reviewed_at || '').slice(0, 10)].filter(Boolean).join(' ');
+            const who = [r.reviewed_by, r.reviewed_at ? MoriUI.fmtTime(r.reviewed_at).slice(0, 10) : ''].filter(Boolean).join(' ');
             return `<div class="cmp-pf-review"><input type="text" value="${escapeHtml(r.assignee || '')}" data-cmp="pf-review" data-id="${escapeHtml(r.id)}"`
               + ` aria-label="${escapeHtml(U.t('dash.pf.assignee_for', '담당자: {item}', { item: r.item || tt('dash.pf.no_item', '(미기재)') }))}" placeholder="${escapeHtml(tt('dash.pf.r_assignee', '담당자'))}">`
               + U.statusBadge('flowreview', ok ? 'confirmed' : 'pending', { small: true, title: who })
@@ -5086,7 +5086,8 @@
         });
         const _nondet = evs.some((e) => { const s = (e.envelope || {}).input_signature; return s && _sigFc[s] && _sigFc[s].size > 1; });
         const noteEl = _nondet ? U.alert('warning', tt('dash.ctl.scan_nondet_note', '※ AI(Claude) 스캔은 같은 커밋이어도 실행마다 findings 가 달라질 수 있어요(LLM 비결정성). 무료(Semgrep)는 결정적이에요. 무엇이 달라졌는지는 "변경 비교"로 확인하세요.')) : '';
-        const when = (e) => String(e.received_at || (e.envelope || {}).scan_time || '').slice(0, 16).replace('T', ' ');
+        // ISO 문자열을 잘라 쓰면 UTC 가 그대로 보여 다른 화면(브라우저 현지 시각)과 9시간 어긋났다(B11)
+        const when = (e) => MoriUI.fmtTime(e.received_at || (e.envelope || {}).scan_time || '');
         const delBtn = (e) => (e.id ? `<button type="button" class="ui-btn sm ghost danger-text" data-cmp="scan-del" data-id="${escapeHtml(e.id)}" aria-label="${escapeHtml(tt('dash.ctl.scan_del', '이력 삭제') + ': ' + when(e))}">${escapeHtml(tt('dash.ctl.del', '삭제'))}</button>` : '');
         const _row = (e) => {
           const env = e.envelope || {};

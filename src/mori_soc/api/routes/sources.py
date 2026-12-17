@@ -699,7 +699,7 @@ def register_sources(ctx: RouteContext) -> None:
         rows.sort(key=lambda r: (_sev_rank.get(str(r["severity"]), 9), str(r["file"]), str(r["line"])))
         header_map = {"repo": "레포", "commit": "커밋", "file": "파일", "line": "라인",
                       "severity": "심각도", "rule": "룰", "title": "제목", "message": "메시지",
-                      "verified": "검증", "detected_at": "탐지시각"}
+                      "verified": "검증", "detected_at": "탐지시각(UTC)"}
         return csv_streaming_response(rows, header_map, "mori-code-review-findings")
 
     # ── 과거 스캔 소급 승격 — 자동승격 도입 전 스캔을 통제 증적으로 backfill ──────────
