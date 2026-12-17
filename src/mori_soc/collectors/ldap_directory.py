@@ -94,7 +94,9 @@ class LdapDirectoryCollector(BaseCollector):
 
         # --- Users ---
         conn.search(self._base_dn, self._user_filter, search_scope=LDAP_SUBTREE, attributes=user_attrs)
+        user_dns: set[str] = set()
         for entry in conn.entries:
+            user_dns.add(self._dn_key(str(entry.entry_dn)))
             payload = self._entry_to_dict(entry)
             username = self._username(payload) or str(entry.entry_dn)
             records.append(CollectorRecord(
@@ -110,6 +112,9 @@ class LdapDirectoryCollector(BaseCollector):
         conn.search(self._base_dn, self._group_filter, search_scope=LDAP_SUBTREE, attributes=group_attrs)
         for entry in conn.entries:
             payload = self._entry_to_dict(entry)
+            # 수집한 계정만 멤버로 남긴다 — groupOfNames 자리표시 멤버(cn=admin 바인드 계정 등)나
+            # 검색 범위 밖 DN 을 계정으로 연결하면 account_observations FK 위반으로 주기 전체가 실패했다.
+            payload["member"] = self._known_members(payload.get("member"), user_dns)
             group_name = payload.get("cn") or str(entry.entry_dn)
             records.append(CollectorRecord(
                 source=self.source_name,
@@ -285,6 +290,16 @@ class LdapDirectoryCollector(BaseCollector):
             if part.upper().startswith("CN="):
                 return part[3:]
         return dn
+
+    @staticmethod
+    def _dn_key(dn: str) -> str:
+        return ",".join(part.strip().lower() for part in str(dn).split(","))
+
+    @classmethod
+    def _known_members(cls, members: Any, user_dns: set[str]) -> list[str]:
+        if isinstance(members, str):
+            members = [members]
+        return [m for m in (members or []) if isinstance(m, str) and cls._dn_key(m) in user_dns]
 
     @staticmethod
     def _member_name_from_dn(dn: str) -> str:

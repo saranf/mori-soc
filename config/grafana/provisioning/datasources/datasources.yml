@@ -8,3 +8,21 @@ datasources:
     url: http://loki:3100
     isDefault: true
     editable: false
+
+  # MORI DB — 자산·경보·취약점·수집 상태 (MORI 운영 현황 대시보드). 읽기 전용 계정 grafana_ro:
+  #   scripts/grafana-db-readonly.sh 로 만들고 비밀번호는 .env 의 GRAFANA_DB_RO_PASSWORD.
+  - name: MORI DB
+    uid: mori-db
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: soc-postgres:5432
+    user: grafana_ro
+    editable: false
+    jsonData:
+      database: $MORI_GRAFANA_DB_NAME
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: $MORI_GRAFANA_DB_RO_PASSWORD
