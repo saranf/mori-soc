@@ -44,6 +44,40 @@ _CONTROL_STATUSES = {"미정", "이행", "부분이행", "미이행", "해당없
 ANTHROPIC_KEY_SETTING = "anthropic_api_key"
 
 
+
+# ── 증적 정직성(B3) ─────────────────────────────────────────────────────────────
+# 증적 소스가 없거나 draft 인 통제(예: 1.1.1 경영진 참여)에 호스트 목록 스냅샷을 찍으면, 관리 통제가
+# 서버 목록만으로 '증적 있음'이 된다. 일괄 스냅샷은 이런 통제를 건너뛰고(scope 와 무관), 이미 생긴
+# 기록은 지우지 않고 source="reference"(참고 기록)로 재분류해 증적 집계에서 뺀다(감사 원장 불변).
+RECLASSIFIED_SOURCE = "reference"
+
+
+def counts_as_evidence(rec: dict[str, Any]) -> bool:
+    """증적 개수·신선도·월별 변경·번들·온보딩에 세는 기록인가 — 참고 기록(재분류)은 제외."""
+    return str(rec.get("source") or "") != RECLASSIFIED_SOURCE
+
+
+def snapshot_eligible(control: dict[str, Any]) -> bool:
+    """일괄 스냅샷 대상 — 증적 소스가 있고 draft 가 아닌 통제만."""
+    return bool(control.get("evidence_sources")) and str(control.get("status") or "").lower() != "draft"
+
+
+def bulk_snapshot_targets(catalog: dict[str, Any]) -> list[str]:
+    return [str(c["id"]) for c in catalog.get("controls", []) if c.get("id") and snapshot_eligible(c)]
+
+
+def unmapped_snapshot_records(evidence: dict[str, dict[str, Any]], catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    """증적 소스 없는·draft 통제에 찍힌 자동 스냅샷(source=auto) — 재분류 대상."""
+    by_id = {str(c.get("id")): c for c in catalog.get("controls", []) if c.get("id")}
+    out = []
+    for rec in evidence.values():
+        if str(rec.get("source") or "") != "auto":
+            continue
+        ctrl = by_id.get(str(rec.get("control_id") or ""))
+        if ctrl is None or not snapshot_eligible(ctrl):
+            out.append(rec)
+    return sorted(out, key=lambda r: (str(r.get("control_id")), str(r.get("created_at"))))
+
 def register_compliance(ctx: RouteContext) -> None:
     app = ctx.app
     get_query_service = ctx.get_query_service
@@ -95,7 +129,8 @@ def register_compliance(ctx: RouteContext) -> None:
         return merge_edits(governed or base, ctx.catalog_edits or {})
 
     def _evidence_for(control_id: str) -> list[dict[str, Any]]:
-        return [r for r in (ctx.control_evidence or {}).values() if r.get("control_id") == control_id]
+        return [r for r in (ctx.control_evidence or {}).values()
+                if r.get("control_id") == control_id and counts_as_evidence(r)]
 
     def _evidence_document(control_id: str, user: str, host_lists: dict | None = None,
                            metrics: dict | None = None,
@@ -230,6 +265,10 @@ def register_compliance(ctx: RouteContext) -> None:
             )
             payload["pending_truncated"] = len(payload["pending_remediations"]) > 500
             payload["pending_remediations"] = payload["pending_remediations"][:500]
+            # 통제 점검(control_check_results)과 통제 증적(control_evidence)은 별개 — 점검이 0 이어도
+            # 증적이 연결된 통제 수를 따로 실어 "데이터 없음"으로 오해하지 않게(B18). 참고 기록은 제외.
+            payload["controls_with_evidence"] = len({str(r.get("control_id")) for r in (ctx.control_evidence or {}).values()
+                                                     if r.get("control_id") and counts_as_evidence(r)})
             return payload
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
@@ -322,7 +361,8 @@ def register_compliance(ctx: RouteContext) -> None:
         """
         import hashlib as _h
         if recs is None:
-            recs = [v for v in ctx.control_evidence.values() if str(v.get("control_id")) == control_id]
+            recs = [v for v in ctx.control_evidence.values()
+                    if str(v.get("control_id")) == control_id and counts_as_evidence(v)]
         if not recs:
             return False, ""
         parts = sorted(str(r.get("content_hash") or r.get("id") or "") for r in recs)
@@ -370,7 +410,7 @@ def register_compliance(ctx: RouteContext) -> None:
         by_control: dict[str, list[dict[str, Any]]] = {}
         for rec in (ctx.control_evidence or {}).values():
             cid = str(rec.get("control_id") or "")
-            if cid:
+            if cid and counts_as_evidence(rec):
                 by_control.setdefault(cid, []).append(rec)
 
         out: list[dict[str, Any]] = []
@@ -555,7 +595,7 @@ def register_compliance(ctx: RouteContext) -> None:
         repo = ctx.state_repo
         approvals = repo.load_evidence_approvals(None) if repo is not None else []
         gaps = repo.load_gaps() if repo is not None else []
-        evidence = list((ctx.control_evidence or {}).values())
+        evidence = [r for r in (ctx.control_evidence or {}).values() if counts_as_evidence(r)]
         rep = build_evidence_change_report(start, end, evidence=evidence,
                                            approvals=approvals, gaps=gaps)
         rep["month"] = month
@@ -1012,6 +1052,8 @@ def register_compliance(ctx: RouteContext) -> None:
         metrics = _source_metrics(limit=200)
         ev_by_control: dict[str, int] = {}
         for r in (ctx.control_evidence or {}).values():
+            if not counts_as_evidence(r):
+                continue
             ev_by_control[r.get("control_id", "")] = ev_by_control.get(r.get("control_id", ""), 0) + 1
         want_all = str(scope).strip() == "all"
         index_rows = [["control_id", "title_ko", "framework", "assets", "records"]]
@@ -1418,12 +1460,8 @@ def register_compliance(ctx: RouteContext) -> None:
         metrics = _source_metrics(limit=200)
         host_lists = _evidence_host_lists()
         count = 0
-        for c in catalog.get("controls", []):
-            cid = c.get("id")
-            if not cid:
-                continue
-            if scope == "mapped" and not (c.get("evidence_sources")):
-                continue
+        # scope 와 무관하게 증적 소스 없는·draft 통제는 건너뛴다(B3). "all" 은 이제 "mapped" 와 같은 대상.
+        for cid in bulk_snapshot_targets(catalog):
             detail = build_control_detail(cid, gaps=gaps, metrics=metrics, catalog=catalog)
             if detail is None:
                 continue
@@ -1435,6 +1473,29 @@ def register_compliance(ctx: RouteContext) -> None:
         if ctx.log_action:
             ctx.log_action(user or "system", "EVIDENCE_SNAPSHOT_BULK", f"{kind}: {count}건 ({scope})")
         return count
+
+    @app.post("/controls/evidence/reclassify-unmapped", tags=["Compliance"])
+    def reclassify_unmapped_snapshots(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """증적 소스 없는·draft 통제에 찍힌 자동 스냅샷을 참고 기록으로 재분류(B3 정리). admin 전용.
+
+        {apply: false}(기본) = 대상 건수·ID 만 돌려준다(dry-run). {apply: true} = source 를 "reference" 로
+        바꾸고(삭제 아님 — 감사 원장 불변) 증적 집계에서 뺀다. 감사 로그 EVIDENCE_RECLASSIFY 기록.
+        """
+        ctx.require_role(request, {"admin"}, detail="증적 재분류는 admin 전용입니다.")
+        user = ctx.session_username(request) or "admin"
+        targets = unmapped_snapshot_records(ctx.control_evidence or {}, _merged_catalog())
+        apply = bool((payload or {}).get("apply"))
+        if apply:
+            for rec in targets:
+                rec["source"] = RECLASSIFIED_SOURCE
+                rec["reference"] = f"{rec.get('reference') or ''} [재분류: 증적 소스 없는 통제 — 참고 기록]".strip()
+                if ctx.persist_control_evidence:
+                    ctx.persist_control_evidence(rec["id"])
+            if ctx.log_action:
+                ctx.log_action(user, "EVIDENCE_RECLASSIFY", f"{len(targets)}건 → reference (증적 소스 없는·draft 통제)")
+        controls = sorted({str(r.get("control_id")) for r in targets})
+        return {"apply": apply, "count": len(targets), "controls": controls,
+                "ids": [r.get("id") for r in targets][:500]}
 
     _snap_busy = threading.Lock()
 

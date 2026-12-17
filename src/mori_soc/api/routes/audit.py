@@ -89,6 +89,8 @@ def register_audit(ctx: RouteContext) -> None:
                 pass
         result = verify_audit_chain(entries)
         result["source"] = source
+        # 검증 대상은 행동 감사로그(hash chain) 뿐 — 통합 이력(여러 저장소 조회)은 체인 대상이 아니다(B4)
+        result["scope"] = "action_audit"
         return result
 
     def _ev(ts, actor, category, action, target, detail, source) -> dict[str, Any]:

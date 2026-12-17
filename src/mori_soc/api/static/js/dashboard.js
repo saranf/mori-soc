@@ -3309,7 +3309,11 @@
       } else {
         // 데이터가 없으면 '–' + '데이터 없음' (0% 를 통과처럼 보이지 않게). 카탈로그로 가는 CTA 는 볼 수 있는 역할에게만
         _cmpRing(null, tt('dash.pdca.ready_empty', '데이터 없음'));
-        if (head) head.innerHTML = escapeHtml(tt('dash.pdca.hero_empty', '아직 통제 점검 데이터가 없어요. 통제 상태를 채우면 준비율이 바로 나와요.'))
+        // 점검 결과(통과/실패 판정)와 통제 증적은 다른 것 — 증적이 있으면 그 수를 같이 보인다(B18)
+        const evc = Number(d.controls_with_evidence || 0);
+        if (head) head.innerHTML = escapeHtml(evc > 0
+          ? U.t('dash.pdca.hero_empty_with_ev', '통제 점검 결과(통과/실패 판정)가 아직 없어요. 증적은 {n}개 통제에 연결돼 있어요.', { n: evc })
+          : tt('dash.pdca.hero_empty', '통제 점검 결과(통과/실패 판정)가 아직 없어요. 통제 상태를 채우면 준비율이 바로 나와요.'))
           + (_canViewEvidence() ? ` <button type="button" class="ui-link" data-cmp="goto-catalog">${escapeHtml(tt('dash.pdca.fill_cta', '통제 상태 채우기 →'))}</button>` : '');
         if (chk) chk.textContent = '';
         if (cnt) cnt.innerHTML = '';

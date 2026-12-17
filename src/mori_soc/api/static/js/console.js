@@ -1966,10 +1966,13 @@
         const res = await fetch('/admin/audit-log/verify');
         if (!res.ok) { el.innerHTML = ''; return; }
         const d = await res.json();
-        const src = tt('admin.log.chain_src.' + (d.source === 'db' ? 'db' : 'memory'), d.source === 'db' ? 'DB 전체' : '최근 메모리 창');
-        el.innerHTML = d.ok
-          ? U.alert('success', tt('admin.log.chain_ok', '감사로그 무결성 정상 — {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
-          : U.alert('danger', tt('admin.log.chain_broken', '감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }));
+        const src = tt('admin.log.chain_src.' + (d.source === 'db' ? 'db' : 'memory'), d.source === 'db' ? 'DB 저장분 전체' : '최근 메모리 창');
+        // 체인 대상은 행동 감사로그뿐(scope=action_audit) — 아래 통합 이력 총계와 섞어 읽지 않게 한 줄 덧붙인다(B4)
+        const note = d.scope === 'action_audit'
+          ? `<p class="muted">${escapeHtml(tt('admin.log.chain_scope_note', '아래 통합 이력은 여러 출처를 합친 조회 화면이며, 해시체인 대상은 행동 감사로그입니다.'))}</p>` : '';
+        el.innerHTML = (d.ok
+          ? U.alert('success', tt('admin.log.chain_ok', '행동 감사로그 무결성 정상 — {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
+          : U.alert('danger', tt('admin.log.chain_broken', '행동 감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }))) + note;
       } catch (e) {
         el.innerHTML = '';
       }
