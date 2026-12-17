@@ -19,6 +19,7 @@ from mori_soc.api.auth import (
 )
 from mori_soc.api.payloads import (
     _default_dashboard_preferences,
+    _merge_dashboard_preferences,
     _isoformat,
     build_dashboard_payload,
     build_pdca_payload,
@@ -646,6 +647,20 @@ def create_app(
     catalog_edits.update(state_repo.load_catalog_edits())
     control_evidence.update(state_repo.load_control_evidence())
     personal_data_flow.update(state_repo.load_personal_data_flow())
+    # 대시보드 기본값·개인 설정 복원(B12 — 예전엔 메모리만이라 재시작 시 초기화)
+    from mori_soc.api.routes.dashboard_prefs import ADMIN_PREFS_KEY, USER_PREFS_PREFIX
+    for _skey, _sval in settings.items():
+        if not (_skey.startswith(USER_PREFS_PREFIX) and _sval):
+            continue
+        try:
+            _prefs = _merge_dashboard_preferences(_default_dashboard_preferences(), json.loads(_sval))
+        except (ValueError, TypeError):
+            logger.warning("[prefs] %s 값을 읽지 못함 — 기본값 사용", _skey)
+            continue
+        if _skey == ADMIN_PREFS_KEY:
+            admin_dashboard_preferences = _prefs
+        else:
+            user_dashboard_prefs[_skey[len(USER_PREFS_PREFIX):]] = _prefs
     # LDAP 가입 승인으로 만든 계정의 역할을 복원(비밀번호는 LDAP이 검증하므로 role만).
     for _skey, _sval in settings.items():
         if _skey.startswith("ldaprole:") and _sval:  # 빈 값(삭제됨)은 건너뜀

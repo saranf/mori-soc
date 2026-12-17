@@ -85,8 +85,8 @@
       renderPreferenceGroup(userDashboardAssetColumnsEl, userDashboardAssetColumnLabels, prefs.asset_columns || {}, 'user_asset_col');
       renderPreferenceGroup(userDashboardGuidesEl, userDashboardGuideLabels, prefs.guides || {}, 'user_guide');
       const note = document.getElementById('set_prefs_note');
-      if (note) note.innerHTML = MoriUI.alert('info', tt('admin.set.prefs.note', '서버를 다시 시작하면 초깃값으로 돌아가요.') + ' '
-        + tt('admin.set.prefs.user_first', '사용자가 개인 설정을 저장했으면 그쪽이 이 기본값보다 먼저예요.'));
+      // 기본값은 DB 에 저장돼 재시작 후에도 유지된다(B12) — "재시작하면 초기화" 안내는 없앴다
+      if (note) note.innerHTML = MoriUI.alert('info', tt('admin.set.prefs.user_first', '사용자가 개인 설정을 저장했으면 그쪽이 이 기본값보다 먼저예요.'));
       _prefsSync();
     }
     // 바뀐 것 표시 (review 2-14) — 서버에서 받은 값과 다른 체크 · 주소 수. 아무것도 안 바뀌면 [저장] 꺼짐(받지 못했으면 켜 둔다)
