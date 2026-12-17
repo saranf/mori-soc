@@ -26,11 +26,17 @@ bind_password = "$__env{GRAFANA_LDAP_BIND_PASSWORD}"
 search_base_dns = ["ou=users,dc=mori,dc=local"]
 search_filter  = "(uid=%s)"
 
+# 그룹은 memberOf 대신 그룹 쪽을 검색한다 — 번들 OpenLDAP(osixia)의 memberof 오버레이는
+# groupOfUniqueNames 만 추적해서 groupOfNames 서비스 그룹엔 memberOf 가 생기지 않는다.
+group_search_filter = "(&(objectClass=groupOfNames)(member=%s))"
+group_search_base_dns = ["ou=groups,dc=mori,dc=local"]
+group_search_filter_user_attribute = "dn"
+
 [servers.attributes]
 name      = "cn"
 surname   = "sn"
 username  = "uid"
-member_of = "memberOf"
+member_of = "dn"   # 그룹 검색 결과의 DN 으로 group_mappings 와 비교
 email     = "mail"
 
 [[servers.group_mappings]]
