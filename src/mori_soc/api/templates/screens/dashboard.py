@@ -17,7 +17,7 @@ _TAB_DASHBOARD_HTML = """    <!-- ── Tab: Dashboard ── #redesign-georu 6
       <!-- 셋업 진행: 5단계 완료 · 지금을 실데이터로 판정 -->
       <section class=\"card hidden\" id=\"mori_setup_rail\">
         <div class=\"mori-setup-head\">
-          <h2 id=\"mori_setup_title\" data-i18n=\"dash.setup.title\">셋업 진행</h2>
+          <h2 id=\"mori_setup_title\" data-i18n=\"dash.setup.title\">심사 준비 진행도</h2>
           <span class=\"note\" id=\"mori_setup_note\"></span>
           <span class=\"pct\" id=\"mori_setup_pct\"></span>
         </div>

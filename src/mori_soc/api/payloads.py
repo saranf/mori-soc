@@ -821,6 +821,18 @@ def is_scan_artifact(hostname: str) -> bool:
     return not tail.isdigit()
 
 
+def hosts_without_owner(store: InMemoryQueryStore, owners: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """담당자가 없는 수집 자산(스캔 대상 이미지 제외) 호스트명 — 등록 자산이 아니라 수집된 전체 기준(B8)."""
+    out = set()
+    for h in store.hosts:
+        name = str(h.hostname or h.host_id or "")
+        if not name or is_scan_artifact(name):
+            continue
+        if not str((owners.get(name) or {}).get("owner") or "").strip():
+            out.add(name)
+    return sorted(out)
+
+
 def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:
     now = datetime.now(tz=timezone.utc)
     all_host_ids = {h.host_id for h in store.hosts}

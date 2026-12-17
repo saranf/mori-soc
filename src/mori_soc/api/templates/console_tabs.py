@@ -7,7 +7,7 @@ _ATAB_OVERVIEW_HTML = """    <!-- ── Tab: 현황 ── #redesign-georu 7단
       <div id="overview_notice"></div>
       <section class="card onb" id="onboarding_card" hidden>
         <div class="row-between onb-head">
-          <h2 data-i18n="onboarding.title">실사용 시작 · 온보딩</h2>
+          <h2 data-i18n="onboarding.title">도입 체크리스트 (한 번 해보기)</h2>
           <span class="onb-meta"><span id="onb_progress"></span> <span id="onb_posture"></span>
             <button type="button" class="ui-btn ghost sm" id="onb_toggle" aria-expanded="true" aria-controls="onb_body" data-i18n="admin.onb.collapse">접기</button></span>
         </div>
