@@ -277,7 +277,9 @@ def build_pdca_payload(
     for a in store.alerts:
         if a.severity not in {"critical", "high"}:
             continue
-        if a.observed_at < alert_window_start:
+        # 운영 경보는 최근 7일만, 정적 코드 결함(code_review)은 시간이 지나도 미조치면 공백(B6) —
+        # 트리아지 화면에서도 빠지므로 7일 창까지 적용하면 어디에도 남지 않았다.
+        if a.source != "code_review" and a.observed_at < alert_window_start:
             continue
         triage = alert_triage_map.get(a.alert_id, {})
         if str(triage.get("status", "")).strip() == "resolved":

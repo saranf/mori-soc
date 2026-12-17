@@ -5912,7 +5912,7 @@
       ['vuln_pending', 'dash.gap.vuln', '조치 안 된 Critical/High', 'compliance', 'danger'],
       ['exceptions_expiring', 'dash.gap.exc', '예외 만료 D-7 이내', 'assets', 'warning'],
       ['untriaged_alerts', 'dash.gap.alert', '미트리아지 경보 (높음 이상·7일)', 'triage', 'warning'],
-      ['code_review_pending', 'dash.gap.code_review', '미조치 코드 보안 리뷰', 'triage', 'warning'],
+      ['code_review_pending', 'dash.gap.code_review', '미조치 코드 보안 리뷰 (높음 이상)', 'compliance', 'warning'],   // 트리아지 비노출 — 심사 준비 › 코드 리뷰(B6)
       ['overdue', 'dash.gap.overdue', '조치 기한 초과', 'compliance', 'danger'],
       ['unmapped_assets', 'dash.gap.unmapped', '미매핑 자산 (자산 대사)', 'assets', 'warning'],
       ['access_uncovered', 'dash.gap.access', '접속기록 미수집 서버', 'accounts', 'danger'],
