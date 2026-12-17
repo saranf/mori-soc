@@ -93,13 +93,14 @@ class PostgresStateRepository(StateRepository):
         return psycopg.connect(self.dsn)
 
     def apply_schema(self) -> None:
-        """Run every ``schema/*.sql`` in order so the DB is self-healing at boot.
+        """Run every not-yet-applied ``schema/*.sql`` in order so the DB is self-healing at boot.
 
         Postgres' ``docker-entrypoint-initdb.d`` only runs on a *fresh* volume, so
         a pre-existing volume never receives tables added after it was created —
         the app then crashes SELECTing a missing table. Every DDL file is
         ``CREATE TABLE IF NOT EXISTS`` (idempotent), so applying them on each boot
-        closes that gap safely. 각 파일은 독립 트랜잭션이라 한 파일 실패가 다른 테이블/
+        closes that gap safely. 이미 같은 체크섬으로 성공 기록된 파일은 건너뛴다(앞 파일의 DDL 이
+        뒤 파일의 변경을 되돌리며 이후 데이터와 충돌하는 것 방지). 각 파일은 독립 트랜잭션이라 한 파일 실패가 다른 테이블/
         데이터를 손상시키지 않는다. fail-fast(운영 기본)면 실패 시 부팅을 중단해 불완전한
         DB 상태로 서비스가 정상처럼 뜨는 것을 막는다.
         """
@@ -133,11 +134,21 @@ class PostgresStateRepository(StateRepository):
                 )
             _log.warning("[schema] 마이그레이션 드리프트 감지(데모라 계속): %s", detail)
         failed: list[str] = []
+        # 이미 **같은 체크섬으로 성공 적용된** 파일은 다시 실행하지 않는다. 앞선 파일이 뒤 파일의
+        # 변경을 되돌리는 DDL(예: 012 가 CHECK 제약을 재생성하며 029 가 추가한 'ldap' 을 빼는 것)이면
+        # 재실행 시 이후 쌓인 데이터와 충돌해 부팅이 막힌다(실제 장애: source_syncs 의 ldap 행).
+        # 체크섬이 바뀐 파일은 위 드리프트 게이트가 잡으므로 "성공+동일 체크섬 = 이미 반영됨"이 성립.
+        # 새 파일·이전에 실패한 파일은 그대로 적용(self-heal 유지). 이력 조회 실패 시엔 전부 적용.
+        applied = self._successful_checksums()
+        skipped = 0
         for f in sorted(schema_dir.glob("*.sql")):
             sql = f.read_text(encoding="utf-8")
             if not sql.strip():
                 continue
             checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+            if applied.get(f.name) == checksum:
+                skipped += 1
+                continue
             try:
                 with self._connect() as conn, conn.cursor() as cur:
                     cur.execute(sql)
@@ -147,6 +158,8 @@ class PostgresStateRepository(StateRepository):
                 failed.append(f.name)
                 self._record_migration(f.name, checksum, success=False)
                 _log.exception("[schema] FAILED %s — 해당 테이블이 없어 관련 조회가 빈 결과가 될 수 있음", f.name)
+        if skipped:
+            _log.info("[schema] 이미 적용된 마이그레이션 %d개 건너뜀(동일 체크섬)", skipped)
         if failed:
             _log.error("[schema] %d개 파일 적용 실패: %s (데이터가 조용히 비어 보일 수 있음)",
                        len(failed), ", ".join(failed))
@@ -235,6 +248,16 @@ class PostgresStateRepository(StateRepository):
             if old is not None and old != current:
                 drift.append((f.name, old, current))
         return drift
+
+    def _successful_checksums(self) -> dict[str, str]:
+        """성공 적용 이력 {version: checksum}. 조회 실패 시 빈 dict → 전 파일 적용(기존 동작)."""
+        try:
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute("SELECT version, checksum FROM schema_migrations WHERE success = true")
+                return {r[0]: r[1] for r in cur.fetchall()}
+        except Exception:  # noqa: BLE001 - 건너뛰기는 최적화일 뿐, 실패하면 전부 재적용으로 폴백
+            _log.warning("[schema] 적용 이력 조회 실패 — 전 파일 재적용으로 진행", exc_info=True)
+            return {}
 
     def _ensure_migrations_table(self) -> None:
         try:
