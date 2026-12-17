@@ -76,7 +76,9 @@ class InMemoryRepository(BaseRepository):
             self._group_memberships[entity.membership_id] = entity
             return
         if isinstance(entity, AccountObservation):
-            self._account_observations[entity.observation_id] = entity
+            # Postgres 와 같은 규칙: 부모 계정이 없으면 무시(B1)
+            if entity.account_id in self._directory_accounts:
+                self._account_observations[entity.observation_id] = entity
             return
         raise TypeError(f"Unsupported entity type: {type(entity)!r}")
 
