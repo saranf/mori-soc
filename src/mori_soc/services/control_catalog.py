@@ -91,7 +91,8 @@ def _coverage(controls: list[dict], sources: set[str]) -> dict[str, Any]:
     total = len(controls)
     covered = sum(1 for c in controls if set(c.get("evidence_sources") or []) & sources)
     pct = round(covered / total * 100, 1) if total else 0.0
-    return {"total": total, "covered": covered, "pct": pct}
+    # 어떤 소스 집합으로 센 숫자인지 같이 싣는다 — lite/full 두 숫자의 차이를 화면에서 설명(B19)
+    return {"total": total, "covered": covered, "pct": pct, "sources": sorted(sources)}
 
 
 # 통제 성숙도(#46) — 194개를 수기 라벨링하지 않고 기존 신호에서 도출한다.

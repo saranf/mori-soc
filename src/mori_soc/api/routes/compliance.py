@@ -329,7 +329,17 @@ def register_compliance(ctx: RouteContext) -> None:
             "unmapped_assets": unmapped,
             "access_uncovered": access_uncovered,
         }
-        return {"generated_at": pdca.get("generated_at"), "gaps": gaps,
+        # 트리아지 화면과 같은 기준의 "전체 미확인"(최근 7일 운영 경보, 심각도 무관, pending) — 위 타일은
+        # 높음 이상만 세므로 라벨만 정직하게 하고 전체 수는 부제로 함께 보인다(B9). total 에는 넣지 않는다.
+        week_ago = now - timedelta(days=7)
+        untriaged_all = 0
+        for a in svc.store.alerts:
+            if getattr(a, "source", "") == "code_review":
+                continue
+            ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
+            if ts >= week_ago and str((triage_store.get(a.alert_id) or {}).get("status", "pending")) == "pending":
+                untriaged_all += 1
+        return {"generated_at": pdca.get("generated_at"), "gaps": gaps, "untriaged_alerts_all": untriaged_all,
                 "total": gaps["vuln_pending"] + gaps["untriaged_alerts"] + gaps["code_review_pending"]
                 + gaps["control_pending"] + unmapped + access_uncovered}
 

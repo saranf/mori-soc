@@ -284,7 +284,7 @@
         ['offline_hosts', n('offline_hosts'), tt('admin.dyn.sub.offline', '즉시 확인 대상'), n('offline_hosts') ? 'danger' : '', 'status_error'],
         ['alerts_24h', n('alerts_24h'), tt('admin.ov.card_sub.alerts_24h', '높음 + 치명'), n('alerts_24h') ? 'danger' : '', 'status_bell'],
         ['critical_vulns', n('critical_vulns'), U.t('admin.ov.card_sub.critical_vulns', '높음 {n}', { n: n('high_vulns') }), n('critical_vulns') ? 'danger' : '', 'status_warning'],
-        ['sources_reporting', n('sources_reporting'), 'fleet / wazuh / zabbix / trivy / host_log', '', 'status_activity'],
+        ['sources_reporting', n('sources_reporting'), (overview && Array.isArray(overview.sources_reporting_list) && overview.sources_reporting_list.length) ? overview.sources_reporting_list.join(' / ') : '-', '', 'status_activity'],
         ['sources_healthy', n('sources_healthy'), U.t('admin.ov.card_sub.sources_healthy', '보고 중 {n}개 가운데', { n: n('sources_reporting') }), srcTone, 'status_success'],
         ['ingested_records', n('ingested_records'), tt('admin.ov.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측'), '', 'nav_list'],
       ].map(([key, value, sub, tone, icon]) => U.kpi({ label: _ovCardLabel(key), value, sub, tone, icon, attrs: `data-overview-key="${escapeHtml(key)}"` })).join('');
@@ -2452,7 +2452,9 @@
     const _REM_FILTERS = {   // KPI 거르기 (다시 누르면 해제)
       critical: (v) => v.severity === 'critical',
       high: (v) => v.severity === 'high',
-      todo: (v) => v._state === 'no_plan' || v._state === 'overdue',
+      // "계획 없음"과 "기한 지남"은 다른 상태 — 합쳐 한 숫자로 보이면 105건이 기한 초과처럼 읽혔다(B10)
+      no_plan: (v) => v._state === 'no_plan',
+      overdue: (v) => v._state === 'overdue',
       exception: (v) => v._state === 'exception',
     };
     let _remVulns = [], _remPlans = [], _remVulnGrid = null, _remPlanGrid = null, _remFilter = '';
@@ -2499,7 +2501,8 @@
       box.innerHTML = item('critical', tt('admin.rem.kpi.critical', '치명'), 'danger', 'status_error')
         // '높음' 은 표 배지(severity:HIGH = danger)와 대시보드 Trivy KPI 와 같은 톤 + ⚠ (review 2-10 · TOP 13)
         + item('high', tt('admin.rem.kpi.high', '높음'), 'danger', 'status_warning')
-        + item('todo', tt('admin.rem.kpi.no_plan', '계획 없음 · 기한 지남'), 'warning', 'status_clock')
+        + item('no_plan', tt('admin.rem.kpi.no_plan', '계획 없음'), 'warning', 'status_clock')
+        + item('overdue', tt('admin.rem.kpi.overdue', '기한 지남'), 'danger', 'status_error')
         + item('exception', tt('admin.rem.kpi.exception', '예외 적용'), '', 'status_neutral');
       box.querySelectorAll('[data-rf]').forEach((b) => b.addEventListener('click', () => {
         const k = b.getAttribute('data-rf');
