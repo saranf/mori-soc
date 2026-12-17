@@ -71,5 +71,17 @@ class GroupMemberTests(unittest.TestCase):
         self.assertEqual(LdapDirectoryCollector._member_name_from_dn("garbage"), "garbage")
 
 
+class KnownMembersTests(unittest.TestCase):
+    def test_placeholder_and_out_of_scope_members_dropped(self) -> None:
+        known = {LdapDirectoryCollector._dn_key("uid=jdoe,ou=users,dc=mori,dc=local")}
+        members = ["cn=admin,dc=mori,dc=local", "UID=jdoe, ou=users,dc=mori,dc=local", "uid=ghost,ou=users,dc=mori,dc=local"]
+        self.assertEqual(LdapDirectoryCollector._known_members(members, known), ["UID=jdoe, ou=users,dc=mori,dc=local"])
+
+    def test_single_string_member_and_empty(self) -> None:
+        known = {LdapDirectoryCollector._dn_key("uid=a,ou=users,dc=x")}
+        self.assertEqual(LdapDirectoryCollector._known_members("uid=a,ou=users,dc=x", known), ["uid=a,ou=users,dc=x"])
+        self.assertEqual(LdapDirectoryCollector._known_members(None, known), [])
+
+
 if __name__ == "__main__":
     unittest.main()
