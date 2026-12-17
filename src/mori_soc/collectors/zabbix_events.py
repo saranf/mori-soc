@@ -88,11 +88,13 @@ class ZabbixEventCollector(BaseCollector):
                 {
                     "output": ["hostid", "host", "name", "status", "active_available"],
                     "selectInterfaces": ["ip", "available"],
+                    "selectHttpTests": "count",  # 웹 시나리오 전용 호스트 판별용 (host.get 권한만으로 됨)
                     "hostids": host_ids[i:i + chunk],
                     "sortfield": "host",
                 },
                 auth=auth,
             ))
+        self._attach_web_scenarios(hosts, auth=auth)
         problems = self._api_call(
             "problem.get",
             {
@@ -143,6 +145,59 @@ class ZabbixEventCollector(BaseCollector):
                 )
             )
         return records
+
+    def _attach_web_scenarios(self, hosts: list[dict[str, object]], *, auth: str) -> None:
+        """에이전트로 가용성을 알 수 없는 호스트(웹 시나리오 전용 등)에 웹 시나리오 결과를 붙인다.
+
+        Zabbix 웹 시나리오는 ``web.test.fail[<시나리오>]`` 아이템에 실패한 단계 번호(0=성공)를 남긴다.
+        대상 호스트가 있을 때만 item.get 을 한 번 부른다. 권한이 없으면(read-only role 에 item.get 미허용)
+        경고만 남기고 기존처럼 unknown 으로 둔다.
+        """
+        targets: dict[str, dict[str, object]] = {}
+        for host in hosts:
+            hostid = host.get("hostid")
+            if hostid is None or self._agent_status(host) != "unknown":
+                continue
+            try:
+                count = int(str(host.get("httpTests") or "0"))
+            except ValueError:
+                count = 0
+            if count > 0:
+                targets[str(hostid)] = host
+        if not targets:
+            return
+        try:
+            items = self._api_call(
+                "item.get",
+                {
+                    "output": ["hostid", "key_", "lastvalue", "lastclock"],
+                    "hostids": list(targets),
+                    "search": {"key_": "web.test.fail["},
+                    "startSearch": True,
+                    "monitored": True,
+                },
+                auth=auth,
+            )
+        except Exception as exc:  # noqa: BLE001 - 권한/일시 오류 모두 수집을 막지 않는다
+            if not getattr(self, "_web_scenario_warned", False):
+                _log.warning("zabbix item.get(web.test.fail) 실패 — 웹 시나리오 호스트 상태는 unknown 유지: %s", exc)
+                self._web_scenario_warned = True
+            return
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            host = targets.get(str(item.get("hostid")))
+            if host is None:
+                continue
+            key = self._str(item.get("key_")) or ""
+            name = key[len("web.test.fail["):-1] if key.endswith("]") else key
+            scenarios = host.setdefault("web_scenarios", [])
+            if isinstance(scenarios, list):
+                scenarios.append({
+                    "name": name,
+                    "failed_step": self._str(item.get("lastvalue")),
+                    "lastclock": self._str(item.get("lastclock")),
+                })
 
     def _fetch_trigger_hosts(
         self,
@@ -426,6 +481,30 @@ class ZabbixEventCollector(BaseCollector):
         return None
 
     def _extract_host_status(self, payload: dict) -> str:
+        status = self._agent_status(payload)
+        if status != "unknown":
+            return status
+        return self._web_scenario_status(payload)
+
+    @staticmethod
+    def _web_scenario_status(payload: dict) -> str:
+        # 데이터가 한 번이라도 들어온 시나리오만 본다. 하나라도 실패(실패 단계 번호>0)면 offline.
+        scenarios = payload.get("web_scenarios")
+        if not isinstance(scenarios, list):
+            return "unknown"
+        seen = False
+        for scenario in scenarios:
+            if not isinstance(scenario, dict) or str(scenario.get("lastclock") or "0") in ("", "0"):
+                continue
+            seen = True
+            try:
+                if int(float(str(scenario.get("failed_step") or "0"))) > 0:
+                    return "offline"
+            except ValueError:
+                continue
+        return "online" if seen else "unknown"
+
+    def _agent_status(self, payload: dict) -> str:
         if str(payload.get("status")) == "1":
             return "offline"
         interfaces = payload.get("interfaces")
