@@ -319,8 +319,8 @@ class PostgresRepository(BaseRepository):
                     """
                     INSERT INTO source_syncs (
                         source, status, last_sync_at, last_success_at, last_error_at, message,
-                        records_collected, envelopes_normalized, entities_saved
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        records_collected, envelopes_normalized, entities_saved, last_error_message
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (source) DO UPDATE SET
                         status = EXCLUDED.status,
                         last_sync_at = EXCLUDED.last_sync_at,
@@ -330,6 +330,8 @@ class PostgresRepository(BaseRepository):
                         records_collected = EXCLUDED.records_collected,
                         envelopes_normalized = EXCLUDED.envelopes_normalized,
                         entities_saved = EXCLUDED.entities_saved,
+                        -- 성공 주기(NULL)는 이전 실패 메시지를 지우지 않는다(B22)
+                        last_error_message = COALESCE(EXCLUDED.last_error_message, source_syncs.last_error_message),
                         updated_at = now()
                     """,
                     (
@@ -342,6 +344,7 @@ class PostgresRepository(BaseRepository):
                         entity.records_collected,
                         entity.envelopes_normalized,
                         entity.entities_saved,
+                        entity.last_error_message,
                     ),
                 )
                 return
@@ -476,13 +479,14 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT source, status, last_sync_at, last_success_at, last_error_at, message,
-                       records_collected, envelopes_normalized, entities_saved
+                       records_collected, envelopes_normalized, entities_saved, last_error_message
                 FROM source_syncs ORDER BY source
                 """
             )
             return [SourceSync(source=r[0], status=r[1], last_sync_at=r[2], last_success_at=r[3],
                                last_error_at=r[4], message=r[5], records_collected=r[6],
-                               envelopes_normalized=r[7], entities_saved=r[8]) for r in cur.fetchall()]
+                               envelopes_normalized=r[7], entities_saved=r[8],
+                               last_error_message=r[9]) for r in cur.fetchall()]
 
     def snapshot(self) -> RepositorySnapshot:
         with self._connect() as conn, conn.cursor() as cur:
@@ -613,7 +617,7 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT source, status, last_sync_at, last_success_at, last_error_at, message,
-                       records_collected, envelopes_normalized, entities_saved
+                       records_collected, envelopes_normalized, entities_saved, last_error_message
                 FROM source_syncs ORDER BY source
                 """
             )
@@ -628,6 +632,7 @@ class PostgresRepository(BaseRepository):
                     records_collected=row[6],
                     envelopes_normalized=row[7],
                     entities_saved=row[8],
+                    last_error_message=row[9],
                 )
                 for row in cur.fetchall()
             ]
@@ -774,6 +779,7 @@ def _ensure_source_syncs_table(cur) -> None:
             records_collected integer NOT NULL DEFAULT 0,
             envelopes_normalized integer NOT NULL DEFAULT 0,
             entities_saved integer NOT NULL DEFAULT 0,
+            last_error_message text,
             updated_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT source_syncs_source_check CHECK (source IN ('fleet', 'wazuh', 'zabbix', 'host_log', 'trivy', 'code_review', 'ldap')),
             CONSTRAINT source_syncs_status_check CHECK (status IN ('success', 'error', 'running'))

@@ -107,6 +107,7 @@ class SourceSync:
     records_collected: int = 0
     envelopes_normalized: int = 0
     entities_saved: int = 0
+    last_error_message: str | None = None   # 마지막 실패 메시지 — 성공 주기에도 유지(B22)
 
 
 # ---------------------------------------------------------------------------

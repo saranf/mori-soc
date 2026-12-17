@@ -895,6 +895,7 @@ def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:
                 "last_sync_at": _isoformat(sync.last_sync_at) if sync else None,
                 "last_success_at": _isoformat(sync.last_success_at) if sync else None,
                 "last_error_at": _isoformat(sync.last_error_at) if sync else None,
+                "last_error_message": getattr(sync, "last_error_message", None) if sync else None,   # B22
                 "message": sync.message if sync else None,
                 "records_collected": sync.records_collected if sync else 0,
                 "envelopes_normalized": sync.envelopes_normalized if sync else 0,
