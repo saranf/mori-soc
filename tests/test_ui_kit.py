@@ -73,8 +73,8 @@ class StatusTableTest(unittest.TestCase):
         self.assertEqual(tone("connector", "configured"), tone("remediation", "planned"))  # 진행 중 = 안내
 
     def test_collector_and_stepper_text(self) -> None:
-        # 6단계 — 수집기 상태 5값 · 단계 표시 글자 3개
-        self.assertEqual(set(STATUS["collector"]), {"success", "running", "error", "unknown", "stale"})
+        # 6단계 — 수집기 상태 6값(B13: inactive=미설정) · 단계 표시 글자 3개
+        self.assertEqual(set(STATUS["collector"]), {"success", "running", "error", "unknown", "inactive", "stale"})
         for key in ("ui.step.done", "ui.step.now", "ui.step.todo"):
             self.assertIn(key, UI_TEXT)
             self.assertIsNone(re.search(r"[가-힣]", UI_TEXT[key][1]), key)

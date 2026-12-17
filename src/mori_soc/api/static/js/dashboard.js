@@ -565,7 +565,7 @@
         ['offline_hosts', n('offline_hosts'), tt('dash.dyn.sub.offline', '즉시 확인 대상'), n('offline_hosts') ? 'danger' : '', 'status_error'],
         ['alerts_24h', n('alerts_24h'), tt('dash.home.card_sub.alerts_24h', '높음 + 치명'), n('alerts_24h') ? 'danger' : '', 'status_bell'],
         ['critical_vulns', n('critical_vulns'), U.t('dash.home.card_sub.critical_vulns', '높음 {n}', { n: n('high_vulns') }), n('critical_vulns') ? 'danger' : '', 'status_warning'],
-        ['sources_reporting', n('sources_reporting'), 'fleet / wazuh / zabbix / trivy / host_log', '', 'status_activity'],
+        ['sources_reporting', n('sources_reporting'), (Array.isArray(ov.sources_reporting_list) && ov.sources_reporting_list.length) ? ov.sources_reporting_list.join(' / ') : '-', '', 'status_activity'],
         ['sources_healthy', n('sources_healthy'), tt('dash.dyn.sub.sources_healthy', '최근 sync success 기준'), '', 'status_success'],
         ['ingested_records', n('ingested_records'), tt('dash.home.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측'), '', 'nav_list'],
       ].filter(([key]) => (userPreferences.cards || {})[key] !== false);
@@ -3942,8 +3942,11 @@
       const covEl = _cmpEl('control_tree_coverage');
       if (covEl) {
         const tiles = [];
-        if (cov.lite) tiles.push({ label: tt('dash.ctl.cov.lite', 'lite 커버리지'), value: cov.lite.pct, unit: '%', sub: `${cov.lite.covered}/${cov.lite.total}`, progress: cov.lite.pct });
-        if (cov.full) tiles.push({ label: tt('dash.ctl.cov.full', 'full 커버리지'), value: cov.full.pct, unit: '%', sub: `${cov.full.covered}/${cov.full.total}`, progress: cov.full.pct });
+        // lite = 기본 연결 소스만, full = 지원 가능한 전체 소스 — 어떤 소스로 셌는지 부제에 붙인다(B19)
+        const _covSub = (c) => `${c.covered}/${c.total}` + (Array.isArray(c.sources) && c.sources.length
+          ? ' · ' + U.t('dash.ctl.cov.sources', '{list} 기준', { list: c.sources.join('·') }) : '');
+        if (cov.lite) tiles.push({ label: tt('dash.ctl.cov.lite', 'lite 커버리지'), value: cov.lite.pct, unit: '%', sub: _covSub(cov.lite), progress: cov.lite.pct });
+        if (cov.full) tiles.push({ label: tt('dash.ctl.cov.full', 'full 커버리지'), value: cov.full.pct, unit: '%', sub: _covSub(cov.full), progress: cov.full.pct });
         if (cov.review) tiles.push({ label: tt('dash.ctl.cov.review', '카탈로그 검토'), value: cov.review.pct, unit: '%', progress: cov.review.pct,
           sub: U.t('dash.ctl.cov.review_sub', '{r}/{t} · 초안 {d}', { r: cov.review.reviewed, t: cov.review.total, d: cov.review.draft }) });
         covEl.innerHTML = tiles.map(U.kpi).join('');
@@ -5901,7 +5904,7 @@
     const _GAP_TILES = [   // [키, i18n 키, 한국어, 이동, 톤(건수 > 0 일 때)]
       ['vuln_pending', 'dash.gap.vuln', '조치 안 된 Critical/High', 'compliance', 'danger'],
       ['exceptions_expiring', 'dash.gap.exc', '예외 만료 D-7 이내', 'assets', 'warning'],
-      ['untriaged_alerts', 'dash.gap.alert', '미트리아지 alert', 'triage', 'warning'],
+      ['untriaged_alerts', 'dash.gap.alert', '미트리아지 경보 (높음 이상·7일)', 'triage', 'warning'],
       ['code_review_pending', 'dash.gap.code_review', '미조치 코드 보안 리뷰', 'triage', 'warning'],
       ['overdue', 'dash.gap.overdue', '조치 기한 초과', 'compliance', 'danger'],
       ['unmapped_assets', 'dash.gap.unmapped', '미매핑 자산 (자산 대사)', 'assets', 'warning'],
@@ -5920,7 +5923,10 @@
       if (tsEl && data.generated_at) tsEl.textContent = tt('dash.gap.updated', '기준 ') + formatTime(data.generated_at);
       box.innerHTML = '<div class="ui-kpis sm">' + _GAP_TILES.map(([k, key, ko, tab, tone]) => {
         const n = Number(g[k] || 0);
-        return U.kpi({ label: tt(key, ko), value: n, tone: n > 0 ? tone : '', icon: n > 0 ? (tone === 'danger' ? 'status_error' : 'status_warning') : '', attrs: _gotoAttr(tab) });
+        // 미트리아지 타일은 높음 이상 · 7일만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
+        const sub = (k === 'untriaged_alerts' && typeof data.untriaged_alerts_all === 'number')
+          ? U.t('dash.gap.alert_all', '전체 미확인 {n}건', { n: data.untriaged_alerts_all }) : '';
+        return U.kpi({ label: tt(key, ko), value: n, sub, tone: n > 0 ? tone : '', icon: n > 0 ? (tone === 'danger' ? 'status_error' : 'status_warning') : '', attrs: _gotoAttr(tab) });
       }).join('') + '</div>';
     }
     window.loadEvidenceGaps = loadEvidenceGaps;

@@ -90,6 +90,8 @@ def build_dashboard_payload(
         "critical_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None),
         "high_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "high" and vuln.resolved_at is None),
         "sources_reporting": sum(1 for item in source_coverage if item["host_count"] > 0),
+        # 카드 부제용 실제 목록(B5) — 예전엔 JS 에 "fleet / wazuh / zabbix / trivy / host_log" 고정 문자열
+        "sources_reporting_list": [str(item.get("source")) for item in source_coverage if item["host_count"] > 0],
         "sources_healthy": sum(1 for item in source_coverage if item["status"] == "success" and not item.get("is_stale")),
         "ingested_records": len(store.alerts)
         + len(store.vulnerabilities)
@@ -801,6 +803,7 @@ _SOURCE_STALE_THRESHOLDS: dict[str, int] = {
     "trivy": 604800,     # 7일
     "ldap": 28800,       # 8시간
     "host_log": 600,     # 10분 (기본)
+    "code_review": None,  # 푸시형·이벤트 기반(스캔할 때만 보낸다) — SLA 없음(B14)
 }
 _DEFAULT_STALE_THRESHOLD = 600  # 기준표에 없는 소스는 10분
 
@@ -838,17 +841,22 @@ def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:
         sync = sync_map.get(source)
         # stale 판단: last_success_at 이 stale_threshold 이상 경과
         stale_threshold = _SOURCE_STALE_THRESHOLDS.get(source, _DEFAULT_STALE_THRESHOLD)
-        is_stale = True  # sync 기록 없으면 stale
-        if sync and sync.last_success_at:
-            elapsed = (now - sync.last_success_at).total_seconds()
-            is_stale = elapsed > stale_threshold
+        if sync is None:
+            # 수집 기록이 한 번도 없음 = 미설정/비활성 — "오래됨"을 겹쳐 표시하지 않는다(B13)
+            is_stale = False
+        elif stale_threshold is None:
+            is_stale = False   # SLA 없는 이벤트형 소스(B14)
+        elif sync.last_success_at:
+            is_stale = (now - sync.last_success_at).total_seconds() > stale_threshold
+        else:
+            is_stale = True    # 기록은 있는데 성공이 한 번도 없음
         rows.append(
             {
                 "source": source,
                 "host_count": len(host_ids),
                 # R8: host_count 중 이미지 스캔 대상(아티팩트) 수 — 부가 필드(카운트 불변, 파급 없음).
                 "scan_artifacts": sum(1 for h in host_ids if is_scan_artifact(h)),
-                "status": sync.status if sync else "unknown",
+                "status": sync.status if sync else "inactive",
                 "is_stale": is_stale,
                 "stale_threshold_seconds": stale_threshold,
                 "last_sync_at": _isoformat(sync.last_sync_at) if sync else None,

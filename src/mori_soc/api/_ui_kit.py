@@ -194,6 +194,7 @@ STATUS: dict[str, dict[str, tuple[str, str | None, str, str]]] = {
         "running": ("info", "status_clock", "수집 중", "Syncing"),
         "error": ("danger", None, "오류", "Error"),
         "unknown": ("neutral", None, "알 수 없음", "Unknown"),
+        "inactive": ("neutral", None, "미설정", "Not configured"),  # 수집 기록이 한 번도 없음 — 오래됨 계산 안 함(B13)
         "stale": ("warning", None, "오래됨", "Stale"),  # is_stale=true 일 때 상태 옆에 하나 더
     },
     "signup": {  # 가입 요청

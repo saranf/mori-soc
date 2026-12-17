@@ -84,7 +84,7 @@ class TreeShapeCharacterizationTest(unittest.TestCase):
         cov = self.tree["coverage"]
         self.assertEqual(set(cov), {"lite", "full", "review"})
         for key in ("lite", "full"):
-            self.assertEqual(set(cov[key]), {"total", "covered", "pct"})
+            self.assertEqual(set(cov[key]), {"total", "covered", "pct", "sources"})   # sources: B19
         self.assertEqual(set(cov["review"]), {"reviewed", "draft", "total", "pct"})
 
     def test_coverage_is_not_inflated(self) -> None:

@@ -129,7 +129,8 @@ def build_connectors(
             "last_success_at": cov.get("last_success_at"),
             "last_error_at": cov.get("last_error_at"),
             "last_sync_at": cov.get("last_sync_at"),
-            "is_stale": bool(cov.get("is_stale", True)) if cov else None,
+            # 미설정 커넥터는 "오래됨"을 겹쳐 표시하지 않는다(B13)
+            "is_stale": (bool(cov.get("is_stale", False)) if cov else None) if state != "not_configured" else None,
             "records_collected": received,
             "message": cov.get("message"),
         })
