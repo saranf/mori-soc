@@ -786,3 +786,5 @@ def _ensure_source_syncs_table(cur) -> None:
         )
         """
     )
+    # 031 과 같은 컬럼 — API(스키마 적용)보다 워커·폴러가 먼저 저장해도 실패하지 않게(B22)
+    cur.execute("ALTER TABLE source_syncs ADD COLUMN IF NOT EXISTS last_error_message text")
