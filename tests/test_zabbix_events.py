@@ -222,3 +222,63 @@ class ZabbixSharedIpIdentityTests(unittest.TestCase):
         host_records = [r for r in records if r.record_type == "host"]
         self.assertIn("10.0.0.1", host_records[0].host_aliases)
         self.assertIn("10.0.0.2", host_records[1].host_aliases)
+
+
+class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
+    """웹 시나리오 전용 호스트(인터페이스·active 에이전트 없음)의 상태 판정."""
+
+    WEB_HOST = {"hostid": "10871", "host": "rohee-rohigraphy", "name": "rohee · rohigraphy.co.kr",
+                "status": "0", "active_available": "0", "interfaces": [], "httpTests": "1"}
+
+    def _run(self, hosts, items=None, item_error=None):
+        collector = ZabbixEventCollector(api_url="http://zabbix.example/api_jsonrpc.php", token="api-token")
+        calls: list[str] = []
+
+        def fake_api_call(method, params, *, auth=None):
+            calls.append(method)
+            if method == "host.get":
+                if params.get("hostids"):
+                    self.assertEqual(params.get("selectHttpTests"), "count")
+                return [dict(h) for h in hosts]
+            if method == "item.get":
+                if item_error:
+                    raise RuntimeError(item_error)
+                self.assertEqual(params["search"], {"key_": "web.test.fail["})
+                return items or []
+            if method == "problem.get":
+                return []
+            raise AssertionError(method)
+
+        with patch.object(collector, "_api_call", side_effect=fake_api_call):
+            records = collector._collect_api()
+        statuses = {r.payload["hostid"]: collector._normalize_host(r).normalized["status"]
+                    for r in records if r.record_type == "host"}
+        return statuses, calls
+
+    def test_passing_web_scenario_marks_host_online(self) -> None:
+        statuses, calls = self._run([self.WEB_HOST], items=[
+            {"hostid": "10871", "key_": "web.test.fail[rohigraphy.co.kr]", "lastvalue": "0", "lastclock": "1797520000"}])
+        self.assertEqual(statuses["10871"], "online")
+        self.assertIn("item.get", calls)
+
+    def test_failing_web_scenario_marks_host_offline(self) -> None:
+        statuses, _ = self._run([self.WEB_HOST], items=[
+            {"hostid": "10871", "key_": "web.test.fail[rohigraphy.co.kr]", "lastvalue": "2", "lastclock": "1797520000"}])
+        self.assertEqual(statuses["10871"], "offline")
+
+    def test_web_scenario_without_data_stays_unknown(self) -> None:
+        statuses, _ = self._run([self.WEB_HOST], items=[
+            {"hostid": "10871", "key_": "web.test.fail[rohigraphy.co.kr]", "lastvalue": "", "lastclock": "0"}])
+        self.assertEqual(statuses["10871"], "unknown")
+
+    def test_item_get_permission_error_keeps_unknown_and_continues(self) -> None:
+        statuses, calls = self._run([self.WEB_HOST], item_error="No permissions to call \"item.get\".")
+        self.assertEqual(statuses["10871"], "unknown")
+        self.assertEqual(calls[-1], "problem.get")  # 수집은 계속된다
+
+    def test_agent_host_does_not_query_web_scenarios(self) -> None:
+        agent_host = {"hostid": "20001", "host": "srv", "name": "srv", "status": "0",
+                      "active_available": "1", "interfaces": [], "httpTests": "1"}
+        statuses, calls = self._run([agent_host])
+        self.assertEqual(statuses["20001"], "online")
+        self.assertNotIn("item.get", calls)
