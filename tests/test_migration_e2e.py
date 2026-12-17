@@ -128,6 +128,26 @@ class MigrationE2ETests(unittest.TestCase):
         self.assertEqual(len(rows), len(rows2))
         self.assertEqual([r["version"] for r in rows2], sorted(r["version"] for r in rows2))
 
+    def test_reboot_skips_applied_migrations_with_later_source_rows(self) -> None:
+        # 회귀: 012 가 source_syncs CHECK 를 'ldap' 없이 재생성하고 029 가 'ldap' 을 추가한다.
+        # ldap 동기화 행이 생긴 뒤 재부팅 때 012 를 다시 실행하면 CheckViolation 으로 부팅이 중단됐다.
+        # 성공 적용 이력(동일 체크섬)은 건너뛰므로 재부팅이 성공하고 행도 그대로여야 한다.
+        from mori_soc.repositories.state_postgres import PostgresStateRepository
+        repo = PostgresStateRepository(self._url)
+        repo.apply_schema()
+        with self._psycopg.connect(self._url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO source_syncs (source, status, last_sync_at) VALUES ('ldap', 'success', now()) "
+                "ON CONFLICT (source) DO UPDATE SET status = EXCLUDED.status")
+            conn.commit()
+        before = {r["version"]: r["applied_at"] for r in repo.applied_migrations()}
+        repo.apply_schema()  # 재부팅 — 예외 없이 완료돼야(이전엔 012 에서 fail-fast 중단)
+        after = {r["version"]: r["applied_at"] for r in repo.applied_migrations()}
+        self.assertEqual(before, after, "이미 적용된 마이그레이션이 재실행됨(applied_at 변경)")
+        with self._psycopg.connect(self._url) as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM source_syncs WHERE source = 'ldap'")
+            self.assertEqual(cur.fetchone()[0], 1)
+
     def test_audit_log_persist_and_chain(self) -> None:
         # 감사로그 DB 영속 + hash chain 연속성(#20).
         from mori_soc.api.server import _audit_entry_hash, verify_audit_chain
