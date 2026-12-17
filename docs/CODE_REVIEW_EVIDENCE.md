@@ -35,7 +35,7 @@ MORI의 명제는 **"관제가 곧 증적"** — 보는 층(Grafana)에 위임�
    └─ POST /ingest/code-review  (X-MORI-OIDC + SARIF/findings)
                 │
 [MORI]  OIDC 서명 검증 → repo·commit·run 을 서명 클레임으로 확정(위조 차단)
-   ├─ findings → 호스트 없는 alert(source=code_review) → Alert Triage 재사용
+   ├─ findings → 호스트 없는 alert(source=code_review) → 심사 준비 › 코드 리뷰 탭 (운영 Alert Triage 비노출, 미조치는 작업 큐)
    ├─ 스캔 런 자체를 증적 이벤트로 기록 (0건이어도 "통제가 작동했다")
    ├─ **스캔 런 → 2.8 통제 증적 레코드 자동 승격**(2.8.1·2.8.5·A.8.25·A.8.28) — 통제 상세에 날짜 찍힌 증적
    │    (id = scan seed × control 로 결정적 생성 → 재수신 시 갱신, 중복 없음)
