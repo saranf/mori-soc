@@ -27,11 +27,20 @@ from mori_soc.version import __version__
 
 def _url_env(name: str, default: str = "") -> str:
     """URL 환경변수. `.env` 의 `KEY=# 예: https://…` 처럼 주석이 값으로 읽힌 경우는 빈 값(링크 숨김)으로 본다."""
-    value = (os.getenv(name, default) or "").strip()
+    value = (os.getenv(name) or default or "").strip()   # 빈 값도 미설정으로 본다(기본값 적용)
     return "" if value.startswith("#") else value
 
 
-DOCS_PORTAL_URL = _url_env("MORI_DOCS_PORTAL_URL", "http://localhost:37854/")
+def docs_portal_default() -> str:
+    """문서 포털 링크 기본값 — 운영 모드에서 env 가 비면 빈 값(링크 숨김, '빈 값 = 미설정' 규칙), 데모면 로컬 포털.
+
+    예전엔 운영에서도 코드 기본값 http://localhost:37854/ 가 링크로 떴는데 경고도 없었다(B15).
+    """
+    from mori_soc._env import production_mode
+    return _url_env("MORI_DOCS_PORTAL_URL", "" if production_mode() else "http://localhost:37854/")
+
+
+DOCS_PORTAL_URL = docs_portal_default()
 FLEET_UI_URL = _url_env("MORI_FLEET_UI_URL")
 ZABBIX_UI_URL = _url_env("MORI_ZABBIX_UI_URL")
 WAZUH_UI_URL = _url_env("MORI_WAZUH_UI_URL")

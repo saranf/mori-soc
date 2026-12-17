@@ -21,11 +21,11 @@ from urllib.parse import quote as _url_quote
 from mori_soc.api.contracts import QueryRequest, QueryScope
 from mori_soc.api.templates import (
     DEFAULT_USER_DASHBOARD_PREFERENCES,
-    DOCS_PORTAL_URL,
     USER_DASHBOARD_ASSET_COLUMN_LABELS,
     USER_DASHBOARD_CARD_LABELS,
     USER_DASHBOARD_GUIDE_LABELS,
     USER_DASHBOARD_SECTION_LABELS,
+    docs_portal_default,
 )
 from mori_soc.services.intent_parser import NaturalLanguageQueryParser
 from mori_soc.services.query_service import InMemoryQueryStore, QueryService
@@ -698,7 +698,7 @@ def _assets_csv(payload: dict[str, Any], source: str) -> str:
 
 def _default_dashboard_preferences() -> dict[str, Any]:
     return {
-        "docs_url": DOCS_PORTAL_URL,
+        "docs_url": docs_portal_default(),
         "user_dashboard": {
             "cards": dict(DEFAULT_USER_DASHBOARD_PREFERENCES["cards"]),
             "sections": dict(DEFAULT_USER_DASHBOARD_PREFERENCES["sections"]),
@@ -708,7 +708,7 @@ def _default_dashboard_preferences() -> dict[str, Any]:
 
 
 def _dashboard_preferences_response(preferences: Mapping[str, Any]) -> dict[str, Any]:
-    docs_url = preferences.get("docs_url") if isinstance(preferences.get("docs_url"), str) else DOCS_PORTAL_URL
+    docs_url = preferences.get("docs_url") if isinstance(preferences.get("docs_url"), str) else docs_portal_default()
     user_dashboard = preferences.get("user_dashboard") if isinstance(preferences.get("user_dashboard"), Mapping) else {}
     cards = user_dashboard.get("cards") if isinstance(user_dashboard.get("cards"), Mapping) else {}
     sections = user_dashboard.get("sections") if isinstance(user_dashboard.get("sections"), Mapping) else {}
