@@ -51,7 +51,7 @@ class LdapDirectoryCollector(BaseCollector):
         user_filter: str = "(objectClass=user)",
         group_filter: str = "(objectClass=group)",
         user_attrs: tuple[str, ...] = (
-            "sAMAccountName", "cn", "displayName", "mail",
+            "sAMAccountName", "uid", "cn", "displayName", "mail",
             "department", "userAccountControl", "memberOf",
             "lastLogon", "pwdLastSet", "whenCreated",
         ),
@@ -86,11 +86,17 @@ class LdapDirectoryCollector(BaseCollector):
 
         records: list[CollectorRecord] = []
 
+        # ldap3 는 서버 스키마에 없는 속성을 요청하면 검색 자체를 거부한다(invalid attribute type).
+        # 기본 속성 목록은 AD 기준(sAMAccountName·userAccountControl 등)이라 OpenLDAP 에선 실패했다 —
+        # 서버 스키마에 있는 속성만 요청한다. AD 는 전부 존재하므로 동작 동일.
+        user_attrs = self._supported_attrs(server, self._user_attrs)
+        group_attrs = self._supported_attrs(server, self._group_attrs)
+
         # --- Users ---
-        conn.search(self._base_dn, self._user_filter, search_scope=LDAP_SUBTREE, attributes=self._user_attrs)
+        conn.search(self._base_dn, self._user_filter, search_scope=LDAP_SUBTREE, attributes=user_attrs)
         for entry in conn.entries:
             payload = self._entry_to_dict(entry)
-            username = payload.get("sAMAccountName") or payload.get("cn") or str(entry.entry_dn)
+            username = self._username(payload) or str(entry.entry_dn)
             records.append(CollectorRecord(
                 source=self.source_name,
                 record_type="directory_account",
@@ -101,7 +107,7 @@ class LdapDirectoryCollector(BaseCollector):
             ))
 
         # --- Groups ---
-        conn.search(self._base_dn, self._group_filter, search_scope=LDAP_SUBTREE, attributes=self._group_attrs)
+        conn.search(self._base_dn, self._group_filter, search_scope=LDAP_SUBTREE, attributes=group_attrs)
         for entry in conn.entries:
             payload = self._entry_to_dict(entry)
             group_name = payload.get("cn") or str(entry.entry_dn)
@@ -136,7 +142,7 @@ class LdapDirectoryCollector(BaseCollector):
 
     def _normalize_account(self, record: CollectorRecord) -> Iterable[NormalizedEnvelope]:
         p = record.payload
-        username = p.get("sAMAccountName") or p.get("cn") or record.external_id or "unknown"
+        username = self._username(p) or record.external_id or "unknown"
         account_id = self._make_id("acct", username)
 
         uac = self._int_value(p.get("userAccountControl"))
@@ -218,7 +224,7 @@ class LdapDirectoryCollector(BaseCollector):
         for member_dn in members:
             if not isinstance(member_dn, str):
                 continue
-            member_cn = self._cn_from_dn(member_dn)
+            member_cn = self._member_name_from_dn(member_dn)
             obs_id = self._make_id("ao", f"{group_cn}|{member_cn}")
             yield NormalizedEnvelope(
                 entity_type="account_observation",
@@ -240,6 +246,27 @@ class LdapDirectoryCollector(BaseCollector):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _supported_attrs(server: Any, attrs: list[str]) -> list[str]:
+        """서버 스키마에 정의된 속성만 남긴다. 스키마를 못 읽으면 요청 목록 그대로(기존 동작)."""
+        schema = getattr(server, "schema", None)
+        types = getattr(schema, "attribute_types", None) if schema is not None else None
+        if not types:
+            return list(attrs)
+        known = {str(k).lower() for k in types.keys()}
+        return [a for a in attrs if a.lower() in known]
+
+    @staticmethod
+    def _username(payload: dict[str, Any]) -> str | None:
+        """로그인 ID: AD 는 sAMAccountName, OpenLDAP(inetOrgPerson)는 uid. cn(표시 이름)은 최후 폴백."""
+        for key in ("sAMAccountName", "uid", "cn"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                val = val[0] if val else None
+            if val:
+                return str(val)
+        return None
+
+    @staticmethod
     def _entry_to_dict(entry: Any) -> dict[str, Any]:
         """Convert ldap3 Entry to a plain dict."""
         result: dict[str, Any] = {}
@@ -258,6 +285,14 @@ class LdapDirectoryCollector(BaseCollector):
             if part.upper().startswith("CN="):
                 return part[3:]
         return dn
+
+    @staticmethod
+    def _member_name_from_dn(dn: str) -> str:
+        """그룹 member DN → 계정 이름(첫 RDN 값). OpenLDAP 'uid=jdoe,ou=users,…' → 'jdoe'
+        (계정 정규화의 uid 사용자명과 같은 account_id 가 되도록). AD 'CN=…' 는 기존과 동일."""
+        first = dn.split(",", 1)[0].strip()
+        _, sep, value = first.partition("=")
+        return value.strip() if sep and value.strip() else dn
 
     @staticmethod
     def _make_id(prefix: str, key: str) -> str:
