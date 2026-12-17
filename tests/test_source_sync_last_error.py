@@ -25,9 +25,20 @@ class LastErrorMessageTests(unittest.TestCase):
 
         from mori_soc.repositories.state_postgres import PostgresStateRepository
         base = conninfo_to_dict(DATABASE_URL)
-        with psycopg.connect(**base, autocommit=True) as conn, conn.cursor() as cur:
-            cur.execute(f"DROP DATABASE IF EXISTS {cls._DB}")
-            cur.execute(f"CREATE DATABASE {cls._DB}")
+        # 앞 테스트의 연결이 남아 있으면 DROP/CREATE 가 간헐 실패 — 연결 정리 + 짧은 재시도
+        import time
+        for attempt in range(5):
+            try:
+                with psycopg.connect(**base, autocommit=True) as conn, conn.cursor() as cur:
+                    cur.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                "WHERE datname IN (%s, 'template1') AND pid <> pg_backend_pid()", (cls._DB,))
+                    cur.execute(f"DROP DATABASE IF EXISTS {cls._DB}")
+                    cur.execute(f"CREATE DATABASE {cls._DB}")
+                break
+            except psycopg.errors.ObjectInUse:
+                if attempt == 4:
+                    raise
+                time.sleep(1)
         cls.url = make_conninfo(**{**base, "dbname": cls._DB})
         PostgresStateRepository(cls.url).apply_schema()   # 031 포함
 
