@@ -1560,6 +1560,7 @@
     const ldapAddModalEl = document.getElementById('ldap_add_modal');
     let _ldapRoles = _SIGNUP_ROLES.slice();
     let _ldapGrid = null, _ldapAll = [], _ldapRows = [];
+    let _ldapGroups = [];   // 서비스 그룹(groupOfNames) — Zabbix JIT 등 같은 LDAP 을 보는 서비스의 권한 단위
     // 서버 default_local_users 의 이름(L4) — 같은 uid 를 LDAP 으로 만들거나 바꾸면 내장 계정이 덮인다. 서버도 409 로 막는다
     const _LDAP_BUILTIN = ['admin', 'security', 'monitor', 'auditor', 'helpdesk'];
     const _ldapIsSelf = (uid) => !!_adminMe && uid === _adminMe;
@@ -1577,9 +1578,12 @@
           render: (u) => { const lock = _ldapLockReason(u.uid);
             return `<select class="acc-role" data-ldap-role data-k="${_ldapAll.indexOf(u)}" aria-label="${escapeHtml(tt('admin.acc.ldap.role_aria', '{uid} 의 MORI 역할', { uid: u.uid }))}"`
               + (lock ? ` disabled title="${escapeHtml(lock)}"` : '') + `>${_ldapRoleOpts(u.role)}</select>`; } },
+        { key: 'groups', label: tt('admin.acc.ldap.groups', '서비스 그룹'),
+          render: (u) => (u.groups || []).length ? u.groups.map((g) => U.chip(g)).join(' ') : '-' },
         { key: '_act', label: tt('admin.onb.col.actions', '동작'), cls: 'nowrap', action: true,
           render: (u) => { const lock = _ldapLockReason(u.uid), k = _ldapAll.indexOf(u);
-            return `<button type="button" class="ui-btn sm" data-ldap="pw" data-k="${k}">${escapeHtml(tt('admin.dyn.ldap.resetpw', '비밀번호 재설정'))}</button> `
+            return (_ldapGroups.length ? `<button type="button" class="ui-btn sm" data-ldap="groups" data-k="${k}">${escapeHtml(tt('admin.acc.ldap.groups_btn', '그룹'))}</button> ` : '')
+              + `<button type="button" class="ui-btn sm" data-ldap="pw" data-k="${k}">${escapeHtml(tt('admin.dyn.ldap.resetpw', '비밀번호 재설정'))}</button> `
               + `<button type="button" class="ui-btn sm ghost" data-ldap="del" data-k="${k}"${lock ? ` disabled title="${escapeHtml(lock)}"` : ''}>${escapeHtml(tt('admin.dyn.delete', '삭제'))}</button>`; } },
       ];
     }
@@ -1641,6 +1645,10 @@
           return;
         }
         if (form) form.hidden = false;
+        try {   // 그룹 목록 실패는 사용자 목록을 막지 않는다 — 그룹 열·버튼만 빠진다
+          const gres = await fetch('/admin/ldap/groups');
+          _ldapGroups = gres.ok ? ((await gres.json()).groups || []).filter((g) => g && g.cn) : [];
+        } catch (_) { _ldapGroups = []; }
         const res = await fetch('/admin/ldap/users');
         if (!res.ok) throw await MoriUI.httpError(res);
         const data = await res.json();
@@ -1660,7 +1668,8 @@
     ldapListEl?.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-ldap]'); if (!b || b.disabled) return;
       const u = _ldapAll[Number(b.getAttribute('data-k'))]; if (!u) return;
-      if (b.getAttribute('data-ldap') === 'del') ldapDeleteUser(u); else ldapResetPw(u);
+      const act = b.getAttribute('data-ldap');
+      if (act === 'del') ldapDeleteUser(u); else if (act === 'groups') ldapEditGroups(u); else ldapResetPw(u);
     });
     document.getElementById('ldap_search')?.addEventListener('input', _debounce(() => _ldapRender()));
     document.getElementById('reload_ldap_users')?.addEventListener('click', loadLdapUsers);
@@ -1702,6 +1711,41 @@
     document.getElementById('ldap_add_x')?.addEventListener('click', _closeLdapAdd);
     ldapAddModalEl?.addEventListener('close', () => { const pw = document.getElementById('ldap_new_pw'); if (pw) pw.value = ''; });   // 비밀번호를 DOM 에 남기지 않는다
     if (ldapAddModalEl) MoriUI.backdropClose(ldapAddModalEl, _closeLdapAdd);
+
+    // 서비스 그룹 — 체크박스 모달. 같은 LDAP 을 보는 서비스(Zabbix 등)가 그룹으로 권한을 정한다(다음 로그인부터)
+    async function ldapEditGroups(u) {
+      const U = MoriUI;
+      const wrap = document.createElement('div');
+      wrap.appendChild(_descList([[tt('admin.acc.ldap.uid', '아이디 (uid)'), u.uid]]));
+      const note = document.createElement('p'); note.className = 'muted';
+      note.textContent = tt('admin.acc.ldap.groups_note', '같은 LDAP 을 보는 서비스(Zabbix 등)는 그룹으로 권한을 정해요. 바꾼 권한은 그 서비스에 다음에 로그인할 때 적용돼요.');
+      wrap.appendChild(note);
+      const have = new Set(u.groups || []), boxes = [];
+      const list = document.createElement('div'); list.className = 'ui-checks'; list.style.flexDirection = 'column';
+      _ldapGroups.forEach((g) => {
+        const lab = document.createElement('label'); lab.className = 'ui-check';
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = g.cn; cb.checked = have.has(g.cn);
+        const t = document.createElement('span'); t.textContent = g.description ? `${g.cn} — ${g.description}` : g.cn;
+        lab.append(cb, t); list.appendChild(lab); boxes.push(cb);
+      });
+      wrap.appendChild(list);
+      const picked = await U.modal({
+        title: tt('admin.acc.ldap.groups_title', '서비스 그룹'), body: wrap,
+        actions: [
+          { label: tt('ui.cancel', '취소'), kind: 'ghost', value: null },
+          { label: tt('ui.save', '저장'), kind: 'primary', value: () => boxes.filter((c) => c.checked).map((c) => c.value) },
+        ],
+      });
+      if (!picked) return;
+      try {
+        const res = await fetch('/admin/ldap/users/' + encodeURIComponent(u.uid) + '/groups', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groups: picked }) });
+        if (!res.ok) throw await MoriUI.httpError(res);
+        const d = await res.json();
+        _noteLine(ldapStatusMsgEl, 'success', tt('admin.acc.ldap.groups_saved', '그룹 저장됨') + ': ' + d.uid + ' (' + ((d.groups || []).join(', ') || '-') + ')');
+        await loadLdapUsers();
+      } catch (e) { _noteLine(ldapStatusMsgEl, 'danger', `${tt('admin.dyn.error_prefix', '오류: ')}${e.message}`); }
+    }
 
     // 삭제 — 되돌릴 수 없고 같은 LDAP 을 쓰는 다른 서비스 로그인도 막힌다 → danger 확인(기본 초점 취소)
     async function ldapDeleteUser(u) {
