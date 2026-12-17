@@ -395,16 +395,22 @@ class PostgresRepository(BaseRepository):
                 return
 
             if isinstance(entity, AccountObservation):
+                # 부모 계정(directory_accounts)이 없으면 건너뛴다 — 그룹 자리표시 멤버(cn=admin 등)처럼
+                # 계정이 아닌 DN 하나 때문에 FK 위반으로 수집 배치 전체가 실패하던 문제(B1) 방어.
                 cur.execute(
                     """
                     INSERT INTO account_observations (
                         observation_id, account_id, observation_type, source, observed_at, detail, severity
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    )
+                    SELECT %s, %s, %s, %s, %s, %s, %s
+                    WHERE EXISTS (SELECT 1 FROM directory_accounts WHERE account_id = %s)
                     ON CONFLICT (observation_id) DO NOTHING
                     """,
                     (entity.observation_id, entity.account_id, entity.observation_type, entity.source,
-                     entity.observed_at, entity.detail, entity.severity),
+                     entity.observed_at, entity.detail, entity.severity, entity.account_id),
                 )
+                if cur.rowcount == 0:
+                    _log.debug("account_observation 건너뜀(부모 계정 없음 또는 중복): %s", entity.account_id)
                 return
 
             if isinstance(entity, ControlCheckResult):
