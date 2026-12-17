@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from mori_soc.api.payloads import _source_coverage
+from mori_soc.api.routes.compliance import counts_as_evidence as _counts_as_evidence
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.onboarding import (
     browser_url_warnings,
@@ -65,7 +66,7 @@ def register_onboarding(ctx: RouteContext) -> None:
         signals = {
             "source_connected": source_connected,
             "alerts_triaged": bool(ctx.triage_store),
-            "control_evidence": bool(ctx.control_evidence),
+            "control_evidence": any(_counts_as_evidence(r) for r in (ctx.control_evidence or {}).values()),
             "privacy_scanned": bool(ctx.personal_data_flow),
             # 감사 패키지 내보내기는 compliance 번들 엔드포인트가 세팅하는 플래그로 판정.
             "bundle_exported": str(ctx.settings.get("onboarding_bundle_exported", "")).strip().lower()

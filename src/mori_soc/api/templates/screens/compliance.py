@@ -102,7 +102,7 @@ _TAB_COMPLIANCE_HTML = """    <!-- ── Tab: 심사 준비 (Compliance PDCA) �
             <label class=\"ui-sr-only\" for=\"snap_scope\" data-i18n=\"dash.ctl.snap_scope\">스냅샷 범위</label>
             <select id=\"snap_scope\">
               <option value=\"mapped\" data-i18n=\"dash.ctl.snap_mapped\">증적 있는 통제만</option>
-              <option value=\"all\" data-i18n=\"dash.ctl.snap_all\">전 통제</option>
+              <option value=\"all\" data-i18n=\"dash.ctl.snap_all\">전 통제 (증적 소스 없는·draft 통제는 건너뜀)</option>
             </select>
             <button type=\"button\" class=\"ui-btn sm\" id=\"snap_run\" data-cmp=\"snap-run\" data-i18n=\"dash.ctl.snap_now\">지금 일괄 스냅샷</button>
             <span id=\"snap_msg\" class=\"ui-msg\" role=\"status\"></span>
