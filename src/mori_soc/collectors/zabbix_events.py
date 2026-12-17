@@ -175,6 +175,7 @@ class ZabbixEventCollector(BaseCollector):
                     "search": {"key_": "web.test.fail["},
                     "startSearch": True,
                     "monitored": True,
+                    "webitems": True,  # 웹 시나리오 아이템(web.test.*)은 이 옵션 없이는 item.get 결과에서 빠진다
                 },
                 auth=auth,
             )

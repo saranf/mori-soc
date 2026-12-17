@@ -1,19 +1,17 @@
 ################################################################################
-# Grafana LDAP 인증 설정
-# OpenLDAP (docker-compose openldap 서비스) 와 연동합니다.
+# Grafana LDAP 인증 설정 — 번들 OpenLDAP (docker-compose openldap 서비스)
 #
-# 활성화 방법:
-#   .env 파일에 GRAFANA_LDAP_ENABLED=true 추가 후 Grafana 재시작
+# 활성화: .env 에 GRAFANA_LDAP_ENABLED=true → docker compose up -d grafana
+# 바인드 계정/비밀번호는 compose 가 넘겨주는 환경변수를 쓴다
+#   (GRAFANA_LDAP_BIND_DN / GRAFANA_LDAP_BIND_PASSWORD ← MORI_LDAP_BIND_* 또는 LDAP_ADMIN_PASSWORD)
 #
-# 기본 LDAP 구조 (phpLDAPadmin 에서 생성 필요):
-#   dc=mori,dc=local
-#   └── ou=users
-#       ├── uid=alice   (cn=Alice, memberOf=cn=security,ou=groups,...)
-#       └── uid=bob     (cn=Bob,   memberOf=cn=viewer,ou=groups,...)
-#   └── ou=groups
-#       ├── cn=admin
-#       ├── cn=security
-#       └── cn=viewer
+# 권한은 Zabbix 와 같은 "서비스 그룹" 방식이다. ou=groups 아래 groupOfNames 그룹의
+# 멤버십으로 Grafana 역할이 정해지고, MORI 어드민 콘솔(LDAP 사용자 → 그룹)에서 바꿀 수 있다.
+#   cn=grafana-admins   → Admin (+ Grafana 서버 관리자)
+#   cn=grafana-editors  → Editor
+#   cn=grafana-viewers  → Viewer
+# 어느 그룹에도 없으면 로그인 거부 (와일드카드 매핑 없음).
+# 그룹이 없으면 scripts/ldap-grafana-groups.sh 로 만든다.
 ################################################################################
 
 [[servers]]
@@ -22,39 +20,34 @@ port    = 389
 use_ssl = false
 start_tls = false
 
-# 바인드 계정 (읽기 전용 서비스 계정 권장)
-bind_dn       = "cn=admin,dc=mori,dc=local"
-bind_password = "${LDAP_ADMIN_PASSWORD}"
+bind_dn       = "$__env{GRAFANA_LDAP_BIND_DN}"
+bind_password = "$__env{GRAFANA_LDAP_BIND_PASSWORD}"
 
-# 사용자 검색 베이스 & 필터
-search_base_dn = "ou=users,dc=mori,dc=local"
+search_base_dns = ["ou=users,dc=mori,dc=local"]
 search_filter  = "(uid=%s)"
 
-# 속성 매핑
+# 그룹은 memberOf 대신 그룹 쪽을 검색한다 — 번들 OpenLDAP(osixia)의 memberof 오버레이는
+# groupOfUniqueNames 만 추적해서 groupOfNames 서비스 그룹엔 memberOf 가 생기지 않는다.
+group_search_filter = "(&(objectClass=groupOfNames)(member=%s))"
+group_search_base_dns = ["ou=groups,dc=mori,dc=local"]
+group_search_filter_user_attribute = "dn"
+
 [servers.attributes]
 name      = "cn"
 surname   = "sn"
 username  = "uid"
-member_of = "memberOf"
+member_of = "dn"   # 그룹 검색 결과의 DN 으로 group_mappings 와 비교
 email     = "mail"
 
-# 그룹 → Grafana 역할 매핑
-# Grafana 역할: Viewer / Editor / Admin
 [[servers.group_mappings]]
-group_dn      = "cn=admin,ou=groups,dc=mori,dc=local"
+group_dn      = "cn=grafana-admins,ou=groups,dc=mori,dc=local"
 org_role      = "Admin"
 grafana_admin = true
 
 [[servers.group_mappings]]
-group_dn = "cn=security,ou=groups,dc=mori,dc=local"
+group_dn = "cn=grafana-editors,ou=groups,dc=mori,dc=local"
 org_role = "Editor"
 
 [[servers.group_mappings]]
-group_dn = "cn=viewer,ou=groups,dc=mori,dc=local"
+group_dn = "cn=grafana-viewers,ou=groups,dc=mori,dc=local"
 org_role = "Viewer"
-
-# 그룹 미매핑 사용자 기본 역할 (Viewer 또는 "" 로 로그인 거부)
-[[servers.group_mappings]]
-group_dn = "*"
-org_role = "Viewer"
-
