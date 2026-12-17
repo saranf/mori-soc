@@ -119,6 +119,7 @@ def run_ingestion_cycle(
                 last_success_at=previous_sync.last_success_at if previous_sync else None,
                 last_error_at=cycle_started_at,
                 message=message,
+                last_error_message=message,
                 records_collected=previous_sync.records_collected if previous_sync else 0,
                 envelopes_normalized=previous_sync.envelopes_normalized if previous_sync else 0,
                 entities_saved=previous_sync.entities_saved if previous_sync else 0,

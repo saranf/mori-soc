@@ -2439,7 +2439,8 @@
         { key: 'records_collected', label: tt('admin.dyn.col.collected', '수집'), num: true, cls: 'nowrap',
           render: (s) => escapeHtml(s.records_collected ?? 0) + `<span class="sub">${escapeHtml(U.t('admin.ov.saved_sub', '정규화 {env} · 저장 {save}', { env: s.envelopes_normalized ?? 0, save: s.entities_saved ?? 0 }))}</span>` },
         { key: 'message', label: tt('admin.dyn.col.message', '메시지'), render: (s) => `<span class="clip wide" title="${escapeHtml(s.message || '')}">${escapeHtml(s.message || '-')}</span>`
-            + (s.last_error_at ? `<span class="sub">${escapeHtml(tt('admin.dyn.recent_error_prefix', '최근 에러: ') + formatTime(s.last_error_at))}</span>` : '') },
+            + (s.last_error_at ? `<span class="sub"${s.last_error_message ? ` title="${escapeHtml(s.last_error_message)}"` : ''}>${escapeHtml(tt('admin.dyn.recent_error_prefix', '최근 에러: ') + formatTime(s.last_error_at)
+                + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '') },   // 메시지도(B22)
       ], { rows: items || [], mobile: 'cards', empty: tt('admin.dyn.none_source_syncs', 'source_syncs 기록 없음'), emptyIcon: 'inbox', caption: tt('admin.h.collector_health', '수집기 상태') });
       // 진단 패널이 닫혀 있어도 이상을 알린다 — 오류 · 오래됨이 하나라도 있으면 독 · 여는 단추에 점 (후보 §2-9)
       const bad = (items || []).some((x) => x.is_stale || /error|fail/i.test(String(x.status || '')));
