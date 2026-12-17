@@ -244,6 +244,7 @@ class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
                 if item_error:
                     raise RuntimeError(item_error)
                 self.assertEqual(params["search"], {"key_": "web.test.fail["})
+                self.assertTrue(params.get("webitems"), "webitems 없이는 Zabbix 가 웹 시나리오 아이템을 돌려주지 않는다")
                 return items or []
             if method == "problem.get":
                 return []
