@@ -286,6 +286,9 @@ services:
       GF_AUTH_LDAP_ENABLED: ${GRAFANA_LDAP_ENABLED:-false}
       GF_AUTH_LDAP_CONFIG_FILE: /etc/grafana/ldap.toml
       GF_AUTH_LDAP_ALLOW_SIGN_UP: "true"
+      # ldap.toml 의 바인드 계정 — MORI 와 같은 LDAP 바인드 계정을 쓴다 (비밀번호 우선순위도 mori-api 와 동일)
+      GRAFANA_LDAP_BIND_DN: ${MORI_LDAP_BIND_DN:-cn=admin,dc=mori,dc=local}
+      GRAFANA_LDAP_BIND_PASSWORD: ${MORI_LDAP_BIND_PW:-${MORI_LDAP_BIND_PASSWORD:-${LDAP_ADMIN_PASSWORD:-}}}
     ports:
       - "${GRAFANA_PORT:-13000}:3000"
     volumes:
