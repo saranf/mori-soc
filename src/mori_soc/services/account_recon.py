@@ -24,6 +24,16 @@ FINDING_KINDS = ("leaver", "orphan_priv", "unapproved_sudo", "dormant")
 
 # 특권으로 보는 그룹. 로컬 계정 정규화(normalize_account)와 검출 로직이 함께 쓴다.
 PRIV_GROUPS = {"root", "wheel", "sudo", "admin", "adm", "domain admins", "administrators"}
+# 로그인할 수 없는 셸 — 이런 시스템 계정(syslog 등)은 adm 같은 그룹 때문에 특권이어도 사람이 쓰는 계정이 아니다(B23)
+NOLOGIN_SHELLS = ("nologin", "/bin/false", "/usr/bin/false", "/bin/sync")
+
+
+def is_system_account(a: dict[str, Any]) -> bool:
+    """로그인 불가 시스템 계정 — 비활성이거나 셸이 nologin/false. uid 0 은 해당 없음(항상 사람 수준 특권)."""
+    if str(a.get("uid") or "").strip() == "0":
+        return False
+    shell = str(a.get("shell") or "").strip().lower()
+    return bool(a.get("disabled")) or any(shell.endswith(x) for x in NOLOGIN_SHELLS)
 
 
 def normalize_account(a: dict[str, Any], host_type: str) -> dict[str, Any]:
@@ -110,7 +120,10 @@ def reconcile(
             tags: list[str] = []
             if un in disabled_dir:
                 tags.append("leaver")
-            if is_priv and not in_dir and not _approved(username, host_key, "account"):
+            system_acct = is_system_account(a)
+            # 로그인 불가 시스템 계정은 '미등록 특권'으로 세지 않는다(B23 — syslog(adm, nologin) 오탐).
+            # 숨기지 않고 행에 system_account 로 남긴다.
+            if is_priv and not in_dir and not system_acct and not _approved(username, host_key, "account"):
                 tags.append("orphan_priv")
             if is_sudo and not _approved(username, host_key, "sudo"):
                 tags.append("unapproved_sudo")
@@ -120,6 +133,7 @@ def reconcile(
             row = {
                 "host_key": host_key, "host_type": host_type, "username": username,
                 "uid": a.get("uid"), "is_privileged": is_priv, "is_sudo": is_sudo,
+                "system_account": system_acct,
                 "disabled": bool(a.get("disabled")), "in_directory": in_dir,
                 "last_login": a.get("last_login"), "login_age_days": login_age,
                 "pwd_last_change": a.get("pwd_last_change"),
@@ -146,4 +160,4 @@ def reconcile(
     return {"accounts": accounts, "findings": findings, "counts": counts, "summary": summary}
 
 
-__all__ = ["reconcile", "FINDING_KINDS", "normalize_account", "PRIV_GROUPS"]
+__all__ = ["reconcile", "FINDING_KINDS", "normalize_account", "PRIV_GROUPS", "is_system_account"]

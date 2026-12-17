@@ -16,7 +16,8 @@
 # env:
 #   MORI_INGEST_URL    (필수) MORI 베이스 URL
 #   MORI_INGEST_TOKEN  (필수) 인제스트 토큰
-#   MORI_HOSTNAME      (선택) 자산 매칭용 호스트명 (기본: hostname)
+#   MORI_HOSTNAME      (선택) 자산 매칭용 호스트명 (기본: hostname). **Zabbix 호스트명(Host name)과 같게** —
+#                      다르면 계정이 자산과 연결되지 않고 '미매핑 자산'으로 잡힌다.
 #   MORI_HOST_TYPE     (선택) server | pc  (기본: server)
 #
 # 참고: 호스트별 계정 집합을 **통째로 교체**하므로 주기 실행 시 항상 최신 상태가 된다.
@@ -155,7 +156,25 @@ fi
 # ── cron 등록 (매일 03:20) ──────────────────────────────────────────────────
 if [ "$DO_CRON" -eq 1 ]; then
   SELF="$(readlink -f "$0")"
-  CRON_LINE="20 3 * * * MORI_INGEST_URL='${INGEST_URL}' MORI_INGEST_TOKEN='${INGEST_TOKEN}' MORI_HOSTNAME='${HOSTNAME_VAL}' MORI_HOST_TYPE='${HOST_TYPE}' bash ${SELF} >/dev/null 2>&1"
-  ( crontab -l 2>/dev/null | grep -v 'mori-collect-accounts.sh' ; echo "$CRON_LINE" ) | crontab -
-  echo "cron 등록 완료 — 매일 03:20 자동 수집 (crontab -l 로 확인)"
+  # 수집 토큰을 crontab 에 평문으로 쓰지 않는다 — 0600 환경 파일에 두고 cron 은 그 파일을 읽는다.
+  # root 면 /etc/mori/ingest.env (root:root 0600), 아니면 ~/.config/mori/ingest.env (0600).
+  if [ "$(id -u)" -eq 0 ]; then ENV_DIR=/etc/mori; else ENV_DIR="${HOME}/.config/mori"; fi
+  ENV_FILE="${ENV_DIR}/ingest.env"
+  sq() { local v=${1//\'/\'\\\'\'}; printf "'%s'" "$v"; }   # sh 에서 안전한 작은따옴표 인용 (' → '\'')
+  (
+    umask 077
+    mkdir -p "$ENV_DIR"
+    {
+      echo "export MORI_INGEST_URL=$(sq "$INGEST_URL")"
+      echo "export MORI_INGEST_TOKEN=$(sq "$INGEST_TOKEN")"
+      echo "export MORI_HOSTNAME=$(sq "$HOSTNAME_VAL")"
+      echo "export MORI_HOST_TYPE=$(sq "$HOST_TYPE")"
+    } > "$ENV_FILE"
+  )
+  chmod 600 "$ENV_FILE"
+  CRON_LINE="20 3 * * * . \"${ENV_FILE}\" && bash \"${SELF}\" >/dev/null 2>&1"
+  # 예전 설치(토큰이 crontab 에 평문)는 이 줄로 교체된다
+  # grep -v 가 아무 줄도 못 남기면(기존 mori 줄만 있을 때) 종료코드 1 → set -e 로 새 줄을 못 쓰던 문제 방지
+  { crontab -l 2>/dev/null | grep -v 'mori-collect-accounts.sh' || true; echo "$CRON_LINE"; } | crontab -
+  echo "cron 등록 완료 — 매일 03:20 자동 수집 (토큰은 ${ENV_FILE} 0600, crontab -l 로 확인)"
 fi
