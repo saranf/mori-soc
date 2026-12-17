@@ -15,11 +15,13 @@ from mori_soc.api.templates._shell import (
 from mori_soc.api.templates.console_tabs import ADMIN_TABS_HTML
 
 # 계정 메뉴 항목 (/admin) — 개발용 JSON 링크 3개는 '개발자 도구' 접이 하나로 (메뉴 길이 346 → 짧게)
+_ADMIN_DOCS_ITEM = menu_item("admin.links.docs", "운영 문서 / 포털", icon="nav_external", href="__DOCS_PORTAL_URL__",
+                             attrs=' target="_blank" rel="noreferrer"')
 _ADMIN_ACCOUNT_ITEMS = (
     '<button id="query_guide" type="button" class="am-item ui-menu-item">' + icon_svg("nav_help")
     + '<span data-i18n="admin.actions.query_guide">Query Guide</span></button>'
     + '<div class="ui-menu-sep am-sep"></div>'
-    + menu_item("admin.links.docs", "운영 문서 / 포털", icon="nav_external", href="__DOCS_PORTAL_URL__", attrs=' target="_blank" rel="noreferrer"')
+    + "__ADMIN_DOCS_ITEM__"
     + menu_item("admin.links.api", "API 문서 (Swagger)", icon="nav_book", href="/docs", attrs=' target="_blank" rel="noreferrer"')
     + '<details class="ui-fold am-fold"><summary class="ui-menu-item" data-i18n="admin.account.dev_tools">개발자 도구</summary>'
     + '<a class="am-item ui-menu-item sub" href="/health" target="_blank" rel="noreferrer">Health JSON</a>'
@@ -148,7 +150,8 @@ __ADMIN_TABS__    </main>
         .replace("__UI_KIT__", cached_ui_kit_script_tag())
         .replace("__SHELL_SIDE__", sidebar_html("admin", show_admin=show_admin, show_accounts=show_accounts))
         .replace("__SHELL_LEAD__", topbar_lead_html("admin.tab.overview", "현황", refresh_button_html("admin.actions.refresh", scope="overview")))
-        .replace("__ACCOUNT__", account_html("admin", _ADMIN_ACCOUNT_ITEMS, "__I18N_TOGGLE__"))
+        # 문서 포털 URL 이 비면(운영 미설정) 메뉴 항목을 숨긴다(B15)
+        .replace("__ACCOUNT__", account_html("admin", _ADMIN_ACCOUNT_ITEMS.replace("__ADMIN_DOCS_ITEM__", _ADMIN_DOCS_ITEM if docs_url else ""), "__I18N_TOGGLE__"))
         .replace("__BOTTOM_NAV__", bottom_nav_html("admin"))
         .replace("__PAYLOAD_JSON__", payload_json)
         .replace("__DEFAULT_PAYLOAD_JSON__", default_payload_json)

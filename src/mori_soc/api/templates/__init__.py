@@ -11,6 +11,7 @@ from mori_soc.api.templates._common import (
     DEFAULT_USER_DASHBOARD_PREFERENCES,
     DOCS_PORTAL_URL,
     FLEET_UI_URL,
+    docs_portal_default,
     GRAFANA_UI_URL,
     USER_DASHBOARD_ASSET_COLUMN_LABELS,
     USER_DASHBOARD_CARD_LABELS,
@@ -29,7 +30,7 @@ from mori_soc.api.templates.dashboard import render_user_dashboard_html
 __all__ = [
     'render_query_console_html', 'render_user_dashboard_html',
     'render_login_html', 'render_signup_request_html',
-    'DOCS_PORTAL_URL', 'FLEET_UI_URL', 'ZABBIX_UI_URL', 'WAZUH_UI_URL', 'GRAFANA_UI_URL',
+    'DOCS_PORTAL_URL', 'docs_portal_default', 'FLEET_UI_URL', 'ZABBIX_UI_URL', 'WAZUH_UI_URL', 'GRAFANA_UI_URL',
     'USER_DASHBOARD_CARD_LABELS', 'USER_DASHBOARD_SECTION_LABELS',
     'USER_DASHBOARD_ASSET_COLUMN_LABELS', 'USER_DASHBOARD_GUIDE_LABELS',
     'DEFAULT_USER_DASHBOARD_PREFERENCES', 'DEFAULT_UI_PAYLOAD',

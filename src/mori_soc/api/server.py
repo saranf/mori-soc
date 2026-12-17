@@ -733,10 +733,13 @@ def create_app(
 ### 1. 에이전트 다운로드
 - Zabbix 공식 사이트(https://www.zabbix.com/download)에서 OS에 맞는 에이전트를 다운로드합니다.
 
-### 2. 설치 (Linux - Ubuntu/Debian)
+### 2. 설치 (Linux - Ubuntu)
+에이전트 버전은 **Zabbix 서버 버전에 맞춥니다**(서버 확인: 웹 콘솔 하단 또는 `zabbix_server -V`). 아래는 7.4 기준이며 Ubuntu 버전은 자동으로 읽습니다.
 ```bash
-wget https://repo.zabbix.com/zabbix/6.4/ubuntu/pool/main/z/zabbix-release/zabbix-release_6.4-1+ubuntu22.04_all.deb
-dpkg -i zabbix-release_6.4-1+ubuntu22.04_all.deb
+ZBX_VER=7.4                                     # Zabbix 서버 버전
+UBU=$(. /etc/os-release && echo "$VERSION_ID")  # 22.04 / 24.04
+wget "https://repo.zabbix.com/zabbix/${ZBX_VER}/release/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_${ZBX_VER}+ubuntu${UBU}_all.deb"
+dpkg -i "zabbix-release_latest_${ZBX_VER}+ubuntu${UBU}_all.deb"
 apt update && apt install -y zabbix-agent2
 ```
 
@@ -756,8 +759,8 @@ systemctl start zabbix-agent2
 ```
 
 ### 5. Zabbix 웹 콘솔에서 호스트 등록
-1. Configuration → Hosts → Create host
-2. Host name: 에이전트의 Hostname 값과 동일하게 입력
+1. Data collection → Hosts → Create host (Zabbix 6.4 이하는 Configuration → Hosts)
+2. Host name: 에이전트의 Hostname 값과 동일하게 입력 (MORI 계정 수집의 `MORI_HOSTNAME` 도 같은 값으로 — 계정↔자산 연결)
 3. Groups: 적절한 그룹 선택
 4. Agent interface에 서버 IP 입력
 
@@ -774,10 +777,13 @@ zabbix_agent2 -t system.uptime
 ### 1. Download the Agent
 - Download the agent that matches your OS from the official Zabbix site (https://www.zabbix.com/download).
 
-### 2. Installation (Linux - Ubuntu/Debian)
+### 2. Installation (Linux - Ubuntu)
+Match the agent to your **Zabbix server version** (check the web console footer or `zabbix_server -V`). The example below is for 7.4; the Ubuntu version is read automatically.
 ```bash
-wget https://repo.zabbix.com/zabbix/6.4/ubuntu/pool/main/z/zabbix-release/zabbix-release_6.4-1+ubuntu22.04_all.deb
-dpkg -i zabbix-release_6.4-1+ubuntu22.04_all.deb
+ZBX_VER=7.4                                     # Zabbix server version
+UBU=$(. /etc/os-release && echo "$VERSION_ID")  # 22.04 / 24.04
+wget "https://repo.zabbix.com/zabbix/${ZBX_VER}/release/ubuntu/pool/main/z/zabbix-release/zabbix-release_latest_${ZBX_VER}+ubuntu${UBU}_all.deb"
+dpkg -i "zabbix-release_latest_${ZBX_VER}+ubuntu${UBU}_all.deb"
 apt update && apt install -y zabbix-agent2
 ```
 
@@ -797,8 +803,8 @@ systemctl start zabbix-agent2
 ```
 
 ### 5. Register the Host in the Zabbix Web Console
-1. Configuration → Hosts → Create host
-2. Host name: Enter the exact same value as the agent's Hostname
+1. Data collection → Hosts → Create host (Configuration → Hosts on Zabbix 6.4 and older)
+2. Host name: Enter the exact same value as the agent's Hostname (use the same value for `MORI_HOSTNAME` in MORI account collection so accounts link to the asset)
 3. Groups: Select an appropriate group
 4. Enter the server IP in the Agent interface
 

@@ -25,9 +25,10 @@ from mori_soc.api.templates.dashboard_tabs import (
 from mori_soc.api.templates.screens.help import help_templates_html
 
 # 계정 메뉴 항목 (/ui) — 문서 링크는 좁은 화면에서만(데스크톱은 상단 바에 있음), 관리 콘솔은 왼쪽 메뉴가 맡는다(중복 삭제)
+_UI_DOCS_ITEM = menu_item("dash.links.docs", "운영 문서 / 포털", icon="nav_external", href="__DOCS_PORTAL_URL__",
+                          attrs=' target="_blank" rel="noreferrer"', cls="menu-docs-link")
 _UI_ACCOUNT_ITEMS = (
-    menu_item("dash.links.docs", "운영 문서 / 포털", icon="nav_external", href="__DOCS_PORTAL_URL__",
-              attrs=' target="_blank" rel="noreferrer"', cls="menu-docs-link")
+    _UI_DOCS_ITEM
     + menu_item("dash.account.edit_profile", "프로필 편집", icon="people_user", attrs=' onclick="openProfileModal()"')
     + menu_item("dash.account.my_servers", "내 서버", icon="infra_server", attrs=' onclick="shortcutMyServers()"')
 )
@@ -410,8 +411,9 @@ __HELP_TEMPLATES__
         .replace("__UI_KIT__", cached_ui_kit_script_tag())
         .replace("__SHELL_SIDE__", sidebar_html("ui", show_admin=show_admin, show_accounts=show_accounts))
         .replace("__SHELL_LEAD__", topbar_lead_html("dash.tab.dashboard", "대시보드", refresh_button_html("dash.actions.refresh") + _DASH_STATUS_HTML))
-        .replace("__DOCS_LINK__", docs_link_html("__DOCS_PORTAL_URL__", "dash.links.docs"))
-        .replace("__ACCOUNT__", account_html("ui", _UI_ACCOUNT_ITEMS, "__I18N_TOGGLE__"))
+        # 문서 포털 URL 이 비면(운영 미설정) 링크를 숨긴다(B15)
+        .replace("__DOCS_LINK__", docs_link_html("__DOCS_PORTAL_URL__", "dash.links.docs") if docs_url else "")
+        .replace("__ACCOUNT__", account_html("ui", _UI_ACCOUNT_ITEMS if docs_url else _UI_ACCOUNT_ITEMS.replace(_UI_DOCS_ITEM, ""), "__I18N_TOGGLE__"))
         .replace("__BOTTOM_NAV__", bottom_nav_html("ui"))
         .replace("__HELP_TEMPLATES__", help_templates_html())
         .replace("__TAB_TRIAGE__", _TAB_TRIAGE_HTML)
