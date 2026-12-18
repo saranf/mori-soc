@@ -18,6 +18,31 @@ _CONTENT_KEYS = (
     "collected_by",
 )
 
+# 분류(classification)는 증적 '내용'이 아니다 — _CONTENT_KEYS 에 넣지 않는다. 재분류해도 원본
+# 기록(source·reference)과 content_hash 는 그대로이고 분류·변경 이력만 바뀐다.
+CLASSIFICATION_EVIDENCE = "evidence"      # 기본(필드 없음 = evidence)
+CLASSIFICATION_REFERENCE = "reference"    # 참고 기록 — 증적 집계·증적 집합에서 제외
+# 예전 재분류 코드는 source 자체를 "reference" 로 덮어썼다(원래 값은 남아 있지 않아 되돌리지 않는다).
+LEGACY_RECLASSIFIED_SOURCE = "reference"
+
+
+def is_reference_record(rec: dict[str, Any]) -> bool:
+    """참고 기록인가 — 증적으로 세지 않는 기록의 단일 판정(신규 classification + 레거시 source)."""
+    return (rec.get("classification") == CLASSIFICATION_REFERENCE
+            or str(rec.get("source") or "") == LEGACY_RECLASSIFIED_SOURCE)
+
+
+def classify_as_reference(rec: dict[str, Any], *, by: str, reason: str, at: str) -> bool:
+    """레코드를 참고 기록으로 분류(제자리). 이미 참고 기록이면 아무것도 바꾸지 않고 False."""
+    if is_reference_record(rec):
+        return False
+    rec["classification_history"] = [*(rec.get("classification_history") or []), {
+        "at": at, "by": by, "reason": reason,
+        "from": rec.get("classification") or CLASSIFICATION_EVIDENCE, "to": CLASSIFICATION_REFERENCE,
+    }]
+    rec["classification"] = CLASSIFICATION_REFERENCE
+    return True
+
 
 def content_hash(rec: dict[str, Any]) -> str:
     return _content_hash(rec, include=_CONTENT_KEYS)

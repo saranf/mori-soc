@@ -176,9 +176,11 @@ def register_assets(ctx: RouteContext) -> None:
 
     # ── Asset Collection Board ───────────────────────────────────────────────
     @app.get("/assets", tags=["Assets"])
-    def assets_get(format: str = "json", source: str = "all") -> Any:
+    def assets_get(request: Request, format: str = "json", source: str = "all") -> Any:
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            service = get_query_service()
+            payload = build_assets_payload(service, owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           host_risk=ctx.host_risk(request, service.store))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"assets unavailable: {exc}") from exc
         if format == "csv":

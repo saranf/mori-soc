@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from mori_soc.api.payloads import (
@@ -29,9 +29,11 @@ def register_query(ctx: RouteContext) -> None:
     vuln_actions = ctx.vuln_actions
 
     @app.get("/dashboard/summary")
-    def dashboard_summary() -> dict[str, Any]:
+    def dashboard_summary(request: Request) -> dict[str, Any]:
         try:
-            return build_dashboard_payload(get_query_service(), asset_owners=asset_owners, vuln_actions=vuln_actions)
+            service = get_query_service()
+            return build_dashboard_payload(service, asset_owners=asset_owners, vuln_actions=vuln_actions,
+                                           host_risk=ctx.host_risk(request, service.store))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"dashboard summary unavailable: {exc}") from exc
 

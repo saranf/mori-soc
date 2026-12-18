@@ -79,6 +79,8 @@ STATUS: dict[str, dict[str, tuple[str, str | None, str, str]]] = {
         "pending": ("warning", None, "미확인", "Unreviewed"),
         "reviewing": ("info", "status_clock", "검토 중", "Reviewing"),
         "resolved": ("success", None, "조치 완료", "Resolved"),
+        # 코드 리뷰 전용 · 시스템만 붙인다(사람이 고를 수 없다). 증적 승인의 '대체됨'과 다른 말로 쓴다.
+        "superseded": ("neutral", None, "새 스캔으로 대체됨", "Superseded by a newer scan"),
         # 옛 값 (하위 호환)
         "new": ("warning", None, "미확인", "Unreviewed"),
         "acknowledged": ("info", "status_clock", "확인함", "Acknowledged"),
@@ -144,6 +146,7 @@ STATUS: dict[str, dict[str, tuple[str, str | None, str, str]]] = {
         "online": ("success", None, "온라인", "Online"),
         "offline": ("danger", None, "오프라인", "Offline"),
         "unknown": ("warning", None, "알 수 없음", "Unknown"),
+        "stale": ("warning", None, "오래된 데이터", "Stale data"),  # 마지막 점검 결과가 신선도 기준보다 오래됨
     },
     "account": {  # 계정 검토 발견 사항
         "leaver": ("danger", None, "퇴사자 잔존", "Leaver account"),
@@ -311,6 +314,7 @@ UI_TEXT: dict[str, tuple[str, str]] = {
     "ui.ov.col.host": ("호스트", "Host"),
     "ui.ov.col.status": ("상태", "Status"),
     "ui.ov.col.risk_score": ("위험점수", "Risk score"),
+    "ui.ov.risk_pt": ("점", "pt"),
     "ui.ov.col.last_seen": ("마지막 확인", "Last seen"),
     "ui.ov.col.last_alert": ("마지막 경보", "Last alert"),
     "ui.ov.col.time": ("시각", "Time"),
@@ -346,8 +350,10 @@ UI_TEXT: dict[str, tuple[str, str]] = {
     "ui.ov.desc.offline_hosts": ("즉시 확인이 필요한 offline 호스트 목록입니다.", "List of offline hosts that need immediate attention."),
     "ui.ov.desc.alerts_24h": ("최근 24시간 high / critical alert 목록입니다.", "List of high / critical alerts in the last 24h."),
     "ui.ov.desc.critical_vulns": ("현재 critical 취약점 목록입니다.", "List of current critical vulnerabilities."),
-    "ui.ov.desc.sources_reporting": ("호스트를 보고 중인 source 목록입니다.", "List of sources reporting hosts."),
-    "ui.ov.desc.sources_healthy": ("최근 sync가 success인 collector 목록입니다.", "List of collectors whose last sync succeeded."),
+    "ui.ov.desc.sources_reporting": ("수집 기록이 있거나 호스트를 보고한 source 목록입니다.",
+                                     "Sources with a sync record or at least one reported host."),
+    "ui.ov.desc.sources_healthy": ("보고 중인 source 가운데 최근 sync가 success이고 오래되지 않은 collector 목록입니다.",
+                                   "Reporting sources whose last sync succeeded and is not stale."),
     "ui.ov.desc.ingested_records": ("저장된 엔터티 타입별 레코드 수입니다.", "Record counts by stored entity type."),
     "ui.ov.desc.default": ("선택한 카드의 상세 데이터입니다.", "Detailed data for the selected card."),
     "ui.ov.empty.hosts": ("표시할 호스트가 없습니다.", "No hosts to display."),

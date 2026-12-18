@@ -10,7 +10,7 @@ stores + the ``get_query_service`` / ``get_session_username`` helpers from
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -18,8 +18,13 @@ from fastapi import HTTPException, Request
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.api.routes.settings import read_risk_doa
-from mori_soc.services.asset_classifier import classify_server_as_dict
-from mori_soc.services.risk_assessment import assess_risk, grade_from_axes
+from mori_soc.services.risk_assessment import (
+    assess_risk,
+    effective_importance,
+    exception_expired,
+    grade_from_axes,
+    vuln_risk,
+)
 
 # 위험처리 결정 허용값: 조치/수용/이관/회피 (+ 미정)
 _TREATMENTS = {"", "mitigate", "accept", "transfer", "avoid"}
@@ -167,22 +172,11 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
             (importance, source) — source ∈ {"owner"(담당자 수동지정),
             "auto"(호스트명 자동분류)}. payloads.py의 override 규칙과 동일.
         """
-        owner_info = asset_owners.get(hostname, {})
-        owner_importance = (owner_info.get("importance") or "").strip()
-        if owner_importance:
-            return owner_importance, "owner"
-        return classify_server_as_dict(hostname).get("importance", "중"), "auto"
+        return effective_importance(hostname, asset_owners)
 
     def _exception_expired(vuln_id: str) -> bool:
         """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다."""
-        raw = ((vuln_actions.get(vuln_id) or {}).get("exception_until") or "").strip()
-        if not raw:
-            return False
-        try:
-            due = date.fromisoformat(raw[:10])
-        except ValueError:
-            return False
-        return due < datetime.now(tz=timezone.utc).date()
+        return exception_expired(vuln_id, vuln_actions)
 
     def _suggest_risk(vuln_obj: Any, hostname: str, vuln_id: str) -> dict[str, Any]:
         """현재 데이터로 자동 산정한 위험등급(제안값). 저장하지 않는다.
@@ -311,21 +305,11 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
             if v.resolved_at is not None:  # 재스캔에서 사라져 닫힌 건 더 이상 위험이 아니다
                 continue
             hostname = host_by_id.get(v.host_id, v.host_id)
-            stored = risk_register.get(v.vuln_id)
-            if stored and stored.get("score"):
-                impact, likelihood = stored["impact"], stored["likelihood"]
-                score, level = stored["score"], stored["level"]
-                treatment, assessed = stored.get("treatment", ""), True
-                assessed_count += 1
-            else:
-                importance, _src2 = _effective_importance(hostname)
-                a = assess_risk(
-                    importance, getattr(v, "severity", "info"),
-                    fixed_available=bool(getattr(v, "fixed_version", None)),
-                    exception_expired=_exception_expired(v.vuln_id),
-                )
-                impact, likelihood, score, level = a.impact, a.likelihood, a.score, a.level
-                treatment, assessed = "", False
+            # 호스트 위험점수(host_risk_scores)와 같은 함수 — 식을 두 벌 두지 않는다
+            r = vuln_risk(v, hostname, asset_owners=asset_owners, vuln_actions=vuln_actions, risk_register=risk_register)
+            impact, likelihood, score, level = r["impact"], r["likelihood"], r["score"], r["level"]
+            treatment, assessed = r["treatment"], r["assessed"]
+            assessed_count += assessed
             matrix[3 - impact][likelihood - 1] += 1
             by_level[level] = by_level.get(level, 0) + 1
             # DoA 자동 수용: 점수 ≤ DoA 이고 '조치(mitigate)'로 명시되지 않은 항목.

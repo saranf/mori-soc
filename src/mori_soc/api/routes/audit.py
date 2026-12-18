@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from mori_soc.api.routes.context import LOG_VIEW, RouteContext
+from mori_soc.services.evidence import is_reference_record
 
 # action_audit_log 액션 중 인증(로그인) 계열 — 통합 로그에서 별도 분류로 표시.
 _LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGOUT"}
@@ -155,7 +156,7 @@ def register_audit(ctx: RouteContext) -> None:
         for c in (ctx.control_evidence or {}).values():
             ts = c.get("created_at") or c.get("collected_at")
             actor = c.get("created_by") or c.get("collected_by")
-            events.append(_ev(ts, actor, "control_evidence", f"증적 {c.get('source', '')}", c.get("control_id"), c.get("title"), "control_evidence"))
+            events.append(_ev(ts, actor, "control_evidence", f"증적 {'reference' if is_reference_record(c) else c.get('source', '')}", c.get("control_id"), c.get("title"), "control_evidence"))
 
         return events
 

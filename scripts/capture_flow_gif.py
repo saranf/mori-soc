@@ -110,7 +110,7 @@ def _verify(path: pathlib.Path) -> list[tuple[str, str]]:
                        env={"PYTHONPATH": str(ROOT / "src"), "MORI_EVIDENCE_SIGNING_KEY": SIGNING_KEY})
     out = [("cmd", f"$ python scripts/verify_evidence_bundle.py {path.name}")]
     for ln in p.stdout.splitlines():
-        out.append(("ok" if ln.endswith("PASS") else "bad" if ("FAIL" in ln or "changed" in ln) else "", ln))
+        out.append(("ok" if "PASS (signature verified)" in ln else "bad" if ("FAIL" in ln or "changed" in ln) else "", ln))
     return out
 
 

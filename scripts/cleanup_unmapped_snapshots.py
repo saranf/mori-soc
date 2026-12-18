@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """증적 소스 없는·draft 통제에 찍힌 자동 스냅샷을 참고 기록으로 재분류 (B3 정리).
 
-삭제하지 않는다 — source 를 "reference" 로 바꿔 증적 집계(개수·신선도·월별·번들)에서만 뺀다.
+삭제·수정하지 않는다 — 원본 기록(source·reference)과 content_hash 는 그대로 두고 classification 만
+"reference" 로 적어(누가·언제·왜는 classification_history) 증적 집계(개수·신선도·월별·번들)에서만 뺀다.
 감사 로그 해시체인을 깨지 않도록 DB 에 직접 쓰지 않고 MORI API(admin 전용)를 부른다.
 
   사용:  MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD=… \\

@@ -5,6 +5,7 @@ ISMS-P(2.10 시스템 및 서비스 보안 / 위험관리) · ISO/IEC 27001:2022
 
 설계 원칙:
 - 순수 함수. 모델/DB에 의존하지 않고 문자열·정수만 다룬다(단위 테스트 용이).
+  (아래쪽 ``vuln_risk`` · ``host_risk_scores`` 만 취약점 객체와 운영 상태 dict 를 받는다 — 역시 저장소는 안 건드린다.)
 - 영향도 축은 이미 존재하는 **자산 중요도 상/중/하**(``asset_classifier`` 산출값 +
   ``asset_owners`` override, ``payloads.py``에서 해석)를 그대로 재사용한다.
 - 발생가능성 축은 현재 데이터에 CVSS 숫자 점수가 없으므로(스키마·모델 부재)
@@ -20,7 +21,12 @@ ISMS-P(2.10 시스템 및 서비스 보안 / 위험관리) · ISO/IEC 27001:2022
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Any
+
+from mori_soc.services.asset_classifier import classify_server_as_dict
 
 # ── 축 정의 ────────────────────────────────────────────────────────────────
 # 영향도(Impact): 자산 중요도 상/중/하 → 3/2/1
@@ -157,10 +163,83 @@ def grade_from_axes(impact: int, likelihood: int) -> RiskAssessment:
     )
 
 
+# ── 취약점 1건 · 호스트 1대의 위험 (화면 공용 — 취약점 탭 · 위험 매트릭스 · 콘솔 호스트 위험 요약이 같은 식) ──────
+def effective_importance(hostname: str, asset_owners: Mapping[str, Mapping[str, Any]]) -> tuple[str, str]:
+    """자산 중요도와 출처 — ("상"/"중"/"하", "owner"(담당자 수동지정) | "auto"(호스트명 자동분류))."""
+    owner_importance = ((asset_owners.get(hostname) or {}).get("importance") or "").strip()
+    if owner_importance:
+        return owner_importance, "owner"
+    return classify_server_as_dict(hostname).get("importance", "중"), "auto"
+
+
+def exception_expired(vuln_id: str, vuln_actions: Mapping[str, Mapping[str, Any]]) -> bool:
+    """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다."""
+    raw = ((vuln_actions.get(vuln_id) or {}).get("exception_until") or "").strip()
+    if not raw:
+        return False
+    try:
+        due = date.fromisoformat(raw[:10])
+    except ValueError:
+        return False
+    return due < datetime.now(tz=timezone.utc).date()
+
+
+def vuln_risk(
+    vuln: Any,
+    hostname: str,
+    *,
+    asset_owners: Mapping[str, Mapping[str, Any]],
+    vuln_actions: Mapping[str, Mapping[str, Any]],
+    risk_register: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """취약점 1건의 위험 — 저장된 평가가 있으면 그 값, 없으면 자동 제안(assess_risk). assessed 로 구분."""
+    stored = risk_register.get(vuln.vuln_id)
+    if stored and stored.get("score"):
+        return {"impact": stored["impact"], "likelihood": stored["likelihood"], "score": stored["score"],
+                "level": stored["level"], "treatment": stored.get("treatment", ""), "assessed": True}
+    importance, _source = effective_importance(hostname, asset_owners)
+    a = assess_risk(
+        importance, getattr(vuln, "severity", "info"),
+        fixed_available=bool(getattr(vuln, "fixed_version", None)),
+        exception_expired=exception_expired(vuln.vuln_id, vuln_actions),
+    )
+    return {"impact": a.impact, "likelihood": a.likelihood, "score": a.score, "level": a.level,
+            "treatment": "", "assessed": False}
+
+
+def host_risk_scores(
+    vulnerabilities: Iterable[Any],
+    hostnames: Mapping[str, str],
+    *,
+    asset_owners: Mapping[str, Mapping[str, Any]],
+    vuln_actions: Mapping[str, Mapping[str, Any]],
+    risk_register: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """호스트 위험점수 = 그 호스트의 **열린** 취약점 위험(vuln_risk, 1~9) 중 최댓값과 그 등급.
+
+    hostname → {"score", "level"}. 열린 취약점이 없는 호스트는 키가 없다(읽는 쪽이 0 으로 본다).
+    저장하지 않고 읽을 때마다 계산한다 — 취약점이 닫히거나 평가·중요도가 바뀌면 바로 내려간다/바뀐다.
+    hostname 으로 묶는 것은 취약점 탭(risk-summary 의 hostname)과 같은 기준.
+    """
+    best: dict[str, dict[str, Any]] = {}
+    for v in vulnerabilities:
+        if v.resolved_at is not None:
+            continue
+        hostname = hostnames.get(v.host_id, v.host_id)
+        r = vuln_risk(v, hostname, asset_owners=asset_owners, vuln_actions=vuln_actions, risk_register=risk_register)
+        if hostname not in best or r["score"] > best[hostname]["score"]:
+            best[hostname] = {"score": r["score"], "level": r["level"]}
+    return best
+
+
 __all__ = [
     "RiskAssessment",
     "assess_risk",
     "grade_from_axes",
+    "effective_importance",
+    "exception_expired",
+    "vuln_risk",
+    "host_risk_scores",
     "IMPACT_SCORE",
     "SEVERITY_LIKELIHOOD",
     "RISK_LEVELS",

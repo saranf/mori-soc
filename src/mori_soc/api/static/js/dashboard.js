@@ -1674,7 +1674,7 @@
         ${row(tt('dash.dyn.lbl.status', '상태'), U.statusBadge('host', h.status || 'unknown', { small: true }))}
         ${row('IP', `<span class="mono">${txt(h.primary_ip)}</span>`)}
         ${row(tt('dash.dyn.lbl.owner_team', '담당자 / 팀'), `${escapeHtml(ownerLabel)} <button type="button" class="ui-btn sm" data-host-edit>${escapeHtml(tt('dash.dyn.edit_btn', '수정'))}</button>`)}
-        ${h.risk_score != null ? row(tt('dash.dyn.lbl.risk', '리스크'), txt(h.risk_score)) : ''}
+        ${h.risk_score != null ? row(tt('dash.dyn.lbl.risk', '리스크'), (h.risk_score && h.risk_level) ? _riskBadge(h.risk_level, true, h.risk_score) : txt(h.risk_score)) : ''}
         ${row(tt('dash.host.exception', '예외'), escapeHtml(excStr))}
         ${h.last_seen_at ? row(tt('dash.dyn.lbl.last_seen', '마지막 확인'), escapeHtml(formatTime(h.last_seen_at))) : ''}
       </dl>`;
@@ -5667,7 +5667,7 @@
         { key: 'team', label: tt('dash.acc.ip_col_team','팀'), sortable: true, render: (h) => h.team ? U.chip(h.team) : '<span class="muted">-</span>' },
         { key: 'category', label: tt('dash.acc.ip_col_cat','용도'), sortable: true, render: (h) => h.category ? U.chip(h.category) : '<span class="muted">-</span>' },
         { key: 'status', label: tt('dash.dyn.lbl.status','상태'), sortable: true,
-          render: (h) => U.statusBadge('host', ['online', 'offline'].includes(h.status) ? h.status : 'unknown', { small: true }) },
+          render: (h) => U.statusBadge('host', ['online', 'offline', 'stale'].includes(h.status) ? h.status : 'unknown', { small: true }) },
       ];
     }
     function renderAccIpList() {
@@ -5903,7 +5903,9 @@
             ${row(tt('dash.ctl.diff_unchanged', '유지'), escapeHtml(String(Number(df.unchanged_count) || 0)))}
             ${row('Δ', escapeHtml(String(d.count_delta ?? 0)))}
             ${row(tt('dash.ctl.diff_cause', '변경 원인'), `<b>${escapeHtml(causes)}</b>`)}
-          </dl>` + (d.nondeterministic ? U.alert('danger', tt('dash.ctl.diff_nondet', '입력이 같은데 결과가 달라요 — 비결정성(스캐너 확인 필요)')) : '');
+          </dl>` + (d.nondeterministic ? U.alert('danger', tt('dash.ctl.diff_nondet', '입력이 같은데 결과가 달라요 — 비결정성(스캐너 확인 필요)')) : '')
+            + U.alert('info', tt('dash.ctl.diff_basis', '읽는 법: 스캔 한 번 = 한 줄. 작업 큐 ‘미조치 코드 보안 리뷰’는 레포별 최신 스캔에 있는 높음 이상만 세요. 이전 스캔에만 있던 건은 ‘새 스캔으로 대체됨’으로 바뀌어 건수에서 빠져요(조치 완료가 아니라 최신 스캔에 안 나왔다는 뜻). 다시 나오면 미확인으로 돌아와요.'))
+            + (d.exact === false ? U.alert('warning', tt('dash.ctl.diff_inexact', '이전 스캔은 finding 목록을 기록하기 전 것이라 신규·유지 건수가 정확하지 않을 수 있어요(Δ 는 정확). 다음 스캔부터 정확해요.')) : '');
         } catch (e) { U.errorInto(body, String(e.message || e), load); }
       };
       load();

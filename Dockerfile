@@ -19,8 +19,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # 의존성 단일 출처(#31): pyproject.toml 의 dependencies 를 그대로 설치.
+# 설치가 끝나면 pip 를 지운다 — 런타임에 쓰지 않고, pip 가 vendoring 한 pkg_resources(setuptools 70.3.0,
+# pip/_vendor/bom.cdx.json)가 Trivy HIGH CVE-2025-47273 로 잡힌다(최신 pip 도 같은 버전이라 올려서는 못 고침).
 RUN python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip install --no-cache-dir .
+    && python -m pip install --no-cache-dir . \
+    && python -m pip uninstall -y pip
 
 # 비루트 실행(보안·컴플라이언스 도구가 root 컨테이너면 안 됨). PDF/CSV 는 메모리 스트리밍이라
 # 쓰기 경로 불필요, 스키마·소스는 읽기 전용으로 접근한다.

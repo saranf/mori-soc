@@ -78,7 +78,7 @@ def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
             "platform": h.platform,
             "primary_ip": h.primary_ip,
             "status": h.status,
-            "risk_score": h.risk_score,
+            # 위험점수는 싣지 않는다 — 위험 평가는 admin·security 전용(위험성 평가 대장)이고, 예전 값은 갱신된 적 없는 0 이었다(N3)
             "last_seen_at": _isoformat(h.last_seen_at),
             "mapped_sources": sorted(sources_per_host.get(h.host_id, set())),
             "source_count": len(sources_per_host.get(h.host_id, set())),
@@ -94,11 +94,11 @@ def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
             "online": status_dist.get("online", 0),
             "offline": status_dist.get("offline", 0),
             "unknown": status_dist.get("unknown", 0),
-            "avg_risk_score": round(sum(h.risk_score for h in store.hosts) / max(len(store.hosts), 1), 1),
+            "stale": status_dist.get("stale", 0),  # 오래된 데이터 — online 에 넣지 않는다
             "source_coverage": {src: len(ids) for src, ids in sorted(source_hosts.items())},
             "unmapped_hosts": sum(1 for h in store.hosts if not sources_per_host.get(h.host_id)),
         },
-        "hosts": sorted(hosts_data, key=lambda x: (-x["risk_score"], x["hostname"])),
+        "hosts": sorted(hosts_data, key=lambda x: x["hostname"]),
     }
 
 
@@ -470,9 +470,9 @@ def report_to_csv(report: dict[str, Any]) -> str:
 
 def _write_asset_csv(buf: io.StringIO, report: dict) -> None:
     fieldnames = ["host_id", "hostname", "platform", "primary_ip", "status",
-                  "risk_score", "last_seen_at", "mapped_sources", "source_count"]
+                  "last_seen_at", "mapped_sources", "source_count"]
     header_map = {"host_id": "호스트ID", "hostname": "호스트명", "platform": "플랫폼",
-                  "primary_ip": "IP주소", "status": "상태", "risk_score": "위험점수",
+                  "primary_ip": "IP주소", "status": "상태",
                   "last_seen_at": "최종확인일시", "mapped_sources": "매핑소스", "source_count": "소스수"}
     writer = safe_dict_writer(buf, fieldnames, extrasaction="ignore")
     writer.writerow(header_map)
@@ -691,9 +691,9 @@ def _render_report_pdf_sections(report: dict, add_section) -> None:
     """리포트 타입별로 add_section(headline, headers, rows)을 호출한다."""
     rtype = report.get("report_type", "")
     if rtype == "asset_inspection":
-        headers = ["호스트ID", "호스트명", "플랫폼", "IP주소", "상태", "위험점수", "최종확인일시", "매핑소스", "소스수"]
+        headers = ["호스트ID", "호스트명", "플랫폼", "IP주소", "상태", "최종확인일시", "매핑소스", "소스수"]
         rows = [[h.get("host_id"), h.get("hostname"), h.get("platform"), h.get("primary_ip"),
-                 h.get("status"), h.get("risk_score"), h.get("last_seen_at"),
+                 h.get("status"), h.get("last_seen_at"),
                  ",".join(h.get("mapped_sources", [])), h.get("source_count")]
                 for h in report.get("hosts", [])]
         add_section("자산 목록", headers, rows)

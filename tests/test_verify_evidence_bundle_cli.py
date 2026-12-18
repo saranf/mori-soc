@@ -35,10 +35,10 @@ class VerifyBundleCliTests(unittest.TestCase):
                     zf.writestr(n, d)
         return path
 
-    def _run(self, path: str, key: str = "") -> tuple[int, str]:
+    def _run(self, path: str, key: str = "", *flags: str) -> tuple[int, str]:
         out = io.StringIO()
         with patch.dict(os.environ, {"MORI_EVIDENCE_SIGNING_KEY": key}), contextlib.redirect_stdout(out):
-            code = cli.main(["x", path])
+            code = cli.main(["x", *flags, path])
         return code, out.getvalue()
 
     def setUp(self) -> None:
@@ -49,6 +49,7 @@ class VerifyBundleCliTests(unittest.TestCase):
         code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k"), key="k")
         self.assertEqual(code, 0)
         self.assertIn("signature    OK", out)
+        self.assertIn("RESULT       PASS (signature verified)", out)
 
     def test_modified_file_fails(self) -> None:
         code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k", tamper={"a.pdf": b"B"}), key="k")
@@ -67,7 +68,25 @@ class VerifyBundleCliTests(unittest.TestCase):
     def test_no_key_checks_hashes_only(self) -> None:
         code, out = self._run(self._zip({"a.pdf": b"A"}, secret="k"))
         self.assertEqual(code, 0)
-        self.assertIn("not checked", out)
+        self.assertIn("signed but MORI_EVIDENCE_SIGNING_KEY is not set", out)
+        self._assert_hash_only(out)
+
+    def _assert_hash_only(self, out: str) -> None:
+        # 서명을 보지 않았으면 결과 줄이 그냥 PASS 여서는 안 된다
+        result = [ln for ln in out.splitlines() if ln.startswith("RESULT")]
+        self.assertEqual(result, ["RESULT       PASS — hashes only, signature NOT verified"])
+
+    def test_unsigned_bundle_is_hash_only(self) -> None:
+        code, out = self._run(self._zip({"a.pdf": b"A"}))
+        self.assertEqual(code, 0)
+        self.assertIn("bundle is unsigned", out)
+        self._assert_hash_only(out)
+
+    def test_require_signature(self) -> None:
+        signed = self._zip({"a.pdf": b"A"}, secret="k")
+        self.assertEqual(self._run(signed, "k", "--require-signature")[0], 0)
+        self.assertEqual(self._run(signed, "", "--require-signature")[0], 3)
+        self.assertEqual(self._run(self._zip({"a.pdf": b"A"}), "", "--require-signature")[0], 3)
 
     def test_missing_manifest_exit_2(self) -> None:
         path = os.path.join(self._dir.name, "plain.zip")

@@ -5,7 +5,8 @@ from datetime import datetime
 from typing import Any, Literal
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
-HostStatus = Literal["online", "offline", "unknown"]
+# stale = 마지막 상태 데이터가 신선도 기준보다 오래됨(현재 상태를 말할 수 없음 — online 으로 세지 않는다)
+HostStatus = Literal["online", "offline", "unknown", "stale"]
 SourceName = Literal["fleet", "wazuh", "zabbix", "host_log", "trivy", "code_review"]
 AliasSource = SourceName
 SyncStatus = Literal["success", "error", "running"]
@@ -18,7 +19,7 @@ class Host:
     platform: str | None = None
     primary_ip: str | None = None
     status: HostStatus = "unknown"
-    risk_score: int = 0
+    risk_score: int = 0  # 쓰지 않는 옛 칸(늘 0) — 화면의 위험점수는 읽을 때 risk_assessment.host_risk_scores 로 계산한다
     first_seen_at: datetime | None = None
     last_seen_at: datetime | None = None
 

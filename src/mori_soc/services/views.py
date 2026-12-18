@@ -12,9 +12,10 @@ PHASE1_LOGICAL_SCHEMA.md §5 뷰 후보 3개를 Python 집계 함수로 구현�
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from mori_soc.services.query_service import InMemoryQueryStore
@@ -32,13 +33,25 @@ class LatestHostStatusRow:
     host_id: str
     hostname: str
     status: str
-    risk_score: int
+    risk_score: int | None   # 열린 취약점 위험 매트릭스 점수(1~9)의 최댓값 · 없으면 0 · 열람 권한 밖이면 None
+    risk_level: str
     last_seen_at: datetime | None
     last_alert_at: datetime | None
     last_observation_at: datetime | None
 
 
-def latest_host_status_view(store: InMemoryQueryStore) -> list[LatestHostStatusRow]:
+def _risk_of(host_risk: Mapping[str, Mapping[str, Any]] | None, hostname: str) -> tuple[int | None, str]:
+    """host_risk(``risk_assessment.host_risk_scores`` 결과)에서 (점수, 등급). host_risk 가 None 이면 (None, "")."""
+    if host_risk is None:
+        return None, ""
+    r = host_risk.get(hostname) or {}
+    return int(r.get("score") or 0), str(r.get("level") or "")
+
+
+def latest_host_status_view(
+    store: InMemoryQueryStore,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+) -> list[LatestHostStatusRow]:
     """호스트별 최신 상태와 마지막 관측 시각을 집계한다.
 
     SQL 뷰 ``latest_host_status_view`` 의 Python 구현체입니다.
@@ -65,11 +78,13 @@ def latest_host_status_view(store: InMemoryQueryStore) -> list[LatestHostStatusR
     # hostname → best row (most recent last_seen_at; prefer prefixed host_id on tie)
     best: dict[str, LatestHostStatusRow] = {}
     for h in store.hosts:
+        risk_score, risk_level = _risk_of(host_risk, h.hostname)
         row = LatestHostStatusRow(
             host_id=h.host_id,
             hostname=h.hostname,
             status=h.status,
-            risk_score=h.risk_score,
+            risk_score=risk_score,
+            risk_level=risk_level,
             last_seen_at=h.last_seen_at,
             last_alert_at=last_alert.get(h.host_id),
             last_observation_at=last_obs.get(h.host_id),
@@ -100,7 +115,8 @@ class HostRiskSummaryRow:
 
     host_id: str
     hostname: str
-    risk_score: int
+    risk_score: int | None   # LatestHostStatusRow.risk_score 와 같은 값
+    risk_level: str
     alert_count_24h: int
     critical_alert_count_24h: int
     high_alert_count_24h: int
@@ -112,6 +128,7 @@ class HostRiskSummaryRow:
 def host_risk_summary_view(
     store: InMemoryQueryStore,
     window: timedelta | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[HostRiskSummaryRow]:
     """alert 수 + vuln 수 기반 위험 요약을 집계한다.
 
@@ -145,10 +162,12 @@ def host_risk_summary_view(
     _epoch = datetime.min.replace(tzinfo=timezone.utc)
     best: dict[str, HostRiskSummaryRow] = {}
     for h in store.hosts:
+        risk_score, risk_level = _risk_of(host_risk, h.hostname)
         row = HostRiskSummaryRow(
             host_id=h.host_id,
             hostname=h.hostname,
-            risk_score=h.risk_score,
+            risk_score=risk_score,
+            risk_level=risk_level,
             alert_count_24h=alert_counts[h.host_id]["total"],
             critical_alert_count_24h=alert_counts[h.host_id]["critical"],
             high_alert_count_24h=alert_counts[h.host_id]["high"],
@@ -163,13 +182,12 @@ def host_risk_summary_view(
         else:
             # prefer higher risk_score; on tie prefer prefixed host_id
             has_prefix = any(h.host_id.startswith(p) for p in ("server-", "pc-", "neutral-"))
-            if row.risk_score > existing.risk_score or (
-                row.risk_score == existing.risk_score and has_prefix
-            ):
+            new, old = row.risk_score or 0, existing.risk_score or 0
+            if new > old or (new == old and has_prefix):
                 best[key] = row
 
     rows = list(best.values())
-    return sorted(rows, key=lambda r: (r.risk_score, r.alert_count_24h), reverse=True)
+    return sorted(rows, key=lambda r: (r.risk_score or 0, r.alert_count_24h), reverse=True)
 
 
 # ---------------------------------------------------------------------------

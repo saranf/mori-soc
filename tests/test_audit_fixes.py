@@ -322,6 +322,12 @@ class SecondAuditRouteFixes(_RouteBase):
         ids = {r["id"] for r in hd.get("/compliance/reports").json()["report_types"]}
         self.assertNotIn("risk_register", ids)
         self.assertEqual(self.c["security"].get("/vulnerabilities/risk-summary").status_code, 200)
+        # N3 — 호스트 위험점수(위험 매트릭스 점수)도 같은 선: 요약 · 자산 응답에 admin·security 에게만 싣는다
+        for path, pick in (("/dashboard/summary", lambda d: d["risk_summary"] + d["latest_status"]),
+                           ("/assets", lambda d: d["zabbix"]["hosts"] + d["fleet"]["hosts"])):
+            self.assertTrue(all(r["risk_score"] is None for r in pick(hd.get(path).json())), path)
+        sec = self.c["security"].get("/dashboard/summary").json()["risk_summary"]
+        self.assertTrue(sec and all(isinstance(r["risk_score"], int) and r["risk_score"] > 0 for r in sec))
 
     def test_privileged_accounts_need_account_role_or_assigned_owner(self) -> None:
         self.assertEqual(self.c["helpdesk"].get("/accounts/host/db-01/privileged").status_code, 403)

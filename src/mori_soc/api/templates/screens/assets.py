@@ -12,6 +12,7 @@ _STATUS_OPTIONS = (
     '<option value="online" data-i18n="ui.status.host.online">온라인</option>'
     '<option value="offline" data-i18n="ui.status.host.offline">오프라인</option>'
     '<option value="unknown" data-i18n="ui.status.host.unknown">알 수 없음</option>'
+    '<option value="stale" data-i18n="ui.status.host.stale">오래된 데이터</option>'
 )
 
 

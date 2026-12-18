@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from fastapi import Depends, HTTPException, Request
 
+from mori_soc.services.risk_assessment import host_risk_scores
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mori_soc.api.auth import AuthConfig
 
@@ -229,6 +231,18 @@ class RouteContext:
         if origin and not _origin_allowed(origin, request.headers.get("host", "")):
             raise HTTPException(status_code=403, detail="CSRF: cross-origin state change blocked")
         self.require_admin_or_security(request, detail="ingest via session requires admin/security")
+
+    def host_risk(self, request: Any, store: Any) -> "Optional[dict[str, dict[str, Any]]]":
+        """호스트 위험점수(hostname → 점수·등급, 열린 취약점 위험 매트릭스 점수의 최댓값) — 읽을 때 계산(N3).
+
+        위험 평가는 admin·security 전용이라 그 밖의 역할에는 None(화면은 '-').
+        """
+        if self.auth_enabled and self.session_role(request) not in ADMIN_SECURITY:
+            return None
+        return host_risk_scores(
+            store.vulnerabilities, {h.host_id: h.hostname for h in store.hosts},
+            asset_owners=self.asset_owners, vuln_actions=self.vuln_actions, risk_register=self.risk_register,
+        )
 
     def require_admin_or_security(self, request: Any, *, detail: str) -> Optional[str]:
         """가장 흔한 게이트({admin, security}) 축약 — 증적·개인정보·위험 조회 계열 공용."""

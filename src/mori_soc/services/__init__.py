@@ -13,7 +13,6 @@ from .risk_assessment import (
     assess_risk,
     grade_from_axes,
 )
-from .risk_score import ALERT_WEIGHTS, MAX_RISK_SCORE, VULN_WEIGHTS, RiskScoreCalculator
 from .views import (
     HostRiskSummaryRow,
     HostTimelineEntry,
@@ -34,10 +33,6 @@ __all__ = [
     "get_template_query",
     "InMemoryQueryStore",
     "QueryService",
-    "RiskScoreCalculator",
-    "ALERT_WEIGHTS",
-    "VULN_WEIGHTS",
-    "MAX_RISK_SCORE",
     # risk assessment (R-1)
     "RiskAssessment",
     "assess_risk",

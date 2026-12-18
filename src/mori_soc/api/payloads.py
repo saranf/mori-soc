@@ -29,7 +29,11 @@ from mori_soc.api.templates import (
 )
 from mori_soc.services.intent_parser import NaturalLanguageQueryParser
 from mori_soc.services.query_service import InMemoryQueryStore, QueryService
-from mori_soc.services.views import host_risk_summary_view, latest_host_status_view
+from mori_soc.services.views import (
+    _risk_of,
+    host_risk_summary_view,
+    latest_host_status_view,
+)
 
 
 def build_query_request(payload: Mapping[str, Any]) -> QueryRequest:
@@ -64,16 +68,21 @@ def build_dashboard_payload(
     *,
     asset_owners: Mapping[str, dict[str, Any]] | None = None,
     vuln_actions: Mapping[str, Mapping[str, Any]] | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """host_risk: ``risk_assessment.host_risk_scores`` 결과(hostname → 점수·등급). None 이면 위험 열람 권한이
+    없는 요청 — risk_score 를 None 으로 싣는다(0 은 "열린 취약점 없음"이라는 뜻이라 쓰지 않는다)."""
     store = service.store
     _owners: Mapping[str, dict[str, Any]] = asset_owners or {}
     _vuln_actions: Mapping[str, Mapping[str, Any]] = vuln_actions or {}
     now = datetime.now(tz=timezone.utc)
     since_24h = now - timedelta(hours=24)
     since_12h = now - timedelta(hours=12)
-    status_rows = sorted(latest_host_status_view(store), key=_latest_status_sort_key)
-    risk_rows = host_risk_summary_view(store)
+    status_rows = sorted(latest_host_status_view(store, host_risk), key=_latest_status_sort_key)
+    risk_rows = host_risk_summary_view(store, host_risk=host_risk)
     source_coverage = _source_coverage(store)
+    reporting = reporting_sources(source_coverage)
+    healthy = [item for item in reporting if item["status"] == "success" and not item.get("is_stale")]
     hostnames = {host.host_id: host.hostname for host in store.hosts}
 
     alerts_24h = [
@@ -84,15 +93,17 @@ def build_dashboard_payload(
         "total_hosts": len(status_rows),
         "online_hosts": sum(1 for row in status_rows if row.status == "online"),
         "offline_hosts": sum(1 for row in status_rows if row.status == "offline"),
+        # stale(오래된 데이터) 호스트도 여기 — 현재 상태를 모르는 것이라 online 으로 세지 않는다
         "unknown_hosts": sum(1 for row in status_rows if row.status not in {"online", "offline"}),
         "alerts_24h": len(alerts_24h),
         "alerts_12h": len(alerts_12h),
         "critical_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None),
         "high_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "high" and vuln.resolved_at is None),
-        "sources_reporting": sum(1 for item in source_coverage if item["host_count"] > 0),
+        # N1: 정상 수집기는 보고 중인 소스의 부분집합 — 카드가 "정상 n / 보고 중 m개 가운데" 로 읽히므로 늘 n ≤ m.
+        "sources_reporting": len(reporting),
         # 카드 부제용 실제 목록(B5) — 예전엔 JS 에 "fleet / wazuh / zabbix / trivy / host_log" 고정 문자열
-        "sources_reporting_list": [str(item.get("source")) for item in source_coverage if item["host_count"] > 0],
-        "sources_healthy": sum(1 for item in source_coverage if item["status"] == "success" and not item.get("is_stale")),
+        "sources_reporting_list": [str(item.get("source")) for item in reporting],
+        "sources_healthy": len(healthy),
         "ingested_records": len(store.alerts)
         + len(store.vulnerabilities)
         + len(store.query_results)
@@ -107,8 +118,8 @@ def build_dashboard_payload(
             "offline_hosts": _status_detail_rows([row for row in status_rows if row.status == "offline"]),
             "alerts_24h": _alert_detail_rows(alerts_24h, hostnames, _owners),
             "critical_vulns": _critical_vuln_detail_rows(store, hostnames, _owners, _vuln_actions),
-            "sources_reporting": [item for item in source_coverage if item["host_count"] > 0],
-            "sources_healthy": [item for item in source_coverage if item["status"] == "success" and not item.get("is_stale")],
+            "sources_reporting": reporting,
+            "sources_healthy": healthy,
             "ingested_records": _ingested_record_rows(store),
         },
         "source_coverage": source_coverage,
@@ -118,6 +129,7 @@ def build_dashboard_payload(
                 "host_id": row.host_id,
                 "hostname": row.hostname,
                 "risk_score": row.risk_score,
+                "risk_level": row.risk_level,
                 "alert_count_24h": row.alert_count_24h,
                 "critical_alert_count_24h": row.critical_alert_count_24h,
                 "high_alert_count_24h": row.high_alert_count_24h,
@@ -274,15 +286,21 @@ def build_pdca_payload(
     alert_window_start = now - timedelta(days=7)
     alert_high_count = 0
     code_review_high_count = 0
+    # N2: 코드 리뷰는 레포별 최신 스캔에 있던 finding 만 센다 — 재스캔마다 id 가 달라져 옛 스캔이 누적됐다.
+    # 최신 스캔에 아직 있는 건은 오래돼도 남는다(B6). '변경 비교'와 같은 함수를 쓴다.
+    from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings
+    latest_cr_ids = {a.alert_id for a in latest_scan_findings(store.alerts)}
     for a in store.alerts:
         if a.severity not in {"critical", "high"}:
+            continue
+        if a.source == "code_review" and a.alert_id not in latest_cr_ids:
             continue
         # 운영 경보는 최근 7일만, 정적 코드 결함(code_review)은 시간이 지나도 미조치면 공백(B6) —
         # 트리아지 화면에서도 빠지므로 7일 창까지 적용하면 어디에도 남지 않았다.
         if a.source != "code_review" and a.observed_at < alert_window_start:
             continue
         triage = alert_triage_map.get(a.alert_id, {})
-        if str(triage.get("status", "")).strip() == "resolved":
+        if str(triage.get("status", "")).strip() in ("resolved", SUPERSEDED):
             continue
         is_code_review = a.source == "code_review"
         pending.append({
@@ -481,7 +499,9 @@ def build_assets_payload(
     owners: dict[str, dict[str, Any]] | None = None,
     plans: dict[str, dict[str, Any]] | None = None,
     vuln_actions: dict[str, dict[str, Any]] | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """host_risk: build_dashboard_payload 와 같은 뜻(None = 위험 열람 권한 없음 → risk_score None)."""
     from mori_soc.services.asset_classifier import classify_server_as_dict
 
     owners = owners or {}
@@ -530,7 +550,8 @@ def build_assets_payload(
             "platform": host.platform or "-",
             "primary_ip": host.primary_ip or "-",
             "status": host.status,
-            "risk_score": host.risk_score,
+            "risk_score": _risk_of(host_risk, host.hostname)[0],
+            "risk_level": _risk_of(host_risk, host.hostname)[1],
             "last_seen_at": _isoformat(host.last_seen_at) if host.last_seen_at else None,
             "query_result_count": qr_count,
             "owner": owner_info.get("owner", ""),
@@ -565,7 +586,8 @@ def build_assets_payload(
             "platform": host.platform or "-",
             "primary_ip": host.primary_ip or "-",
             "status": host.status,
-            "risk_score": host.risk_score,
+            "risk_score": _risk_of(host_risk, host.hostname)[0],
+            "risk_level": _risk_of(host_risk, host.hostname)[1],
             "last_seen_at": _isoformat(host.last_seen_at) if host.last_seen_at else None,
             "latest_metric": obs[0].metric_name if obs else None,
             "latest_value": obs[0].metric_value if obs else None,
@@ -854,6 +876,17 @@ def hosts_without_owner(store: InMemoryQueryStore, owners: Mapping[str, Mapping[
     return sorted(out)
 
 
+def reporting_sources(source_coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """"보고 중인 소스" — 수집 기록(source_syncs 행)이 있거나 호스트가 1대라도 매핑된 소스.
+
+    호스트를 만들지 않는 소스(ldap · code_review 등)도 수집기가 돌았으면 포함하고, 한 번도 돌지 않은
+    미설정 소스(status "inactive" · 호스트 0)만 뺀다. 오류·오래됨 소스는 포함 — "정상 수집기"(이 중
+    status success 이고 오래되지 않은 것)와의 차이가 곧 손봐야 할 수집기다. 진단 창 수집기 표에서
+    '미설정'이 아닌 행과 같은 집합.
+    """
+    return [item for item in source_coverage if item["status"] != "inactive" or item["host_count"] > 0]
+
+
 def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:
     now = datetime.now(tz=timezone.utc)
     all_host_ids = {h.host_id for h in store.hosts}
@@ -912,6 +945,7 @@ def _status_detail_rows(rows: list[Any]) -> list[dict[str, Any]]:
             "hostname": row.hostname,
             "status": row.status,
             "risk_score": row.risk_score,
+            "risk_level": row.risk_level,
             "last_seen_at": _isoformat(row.last_seen_at),
             "last_alert_at": _isoformat(row.last_alert_at),
             "last_observation_at": _isoformat(row.last_observation_at),
@@ -1124,8 +1158,8 @@ def _recommended_queries() -> list[dict[str, Any]]:
 
 
 def _latest_status_sort_key(row: Any) -> tuple[int, int, float]:
-    status_rank = {"offline": 0, "unknown": 1, "online": 2}
-    return (status_rank.get(row.status, 3), -row.risk_score, -_timestamp(row.last_seen_at))
+    status_rank = {"offline": 0, "unknown": 1, "stale": 1, "online": 2}
+    return (status_rank.get(row.status, 3), -(row.risk_score or 0), -_timestamp(row.last_seen_at))
 
 
 def _timestamp(value: datetime | None) -> float:

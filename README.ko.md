@@ -27,15 +27,18 @@
 | 1 | **Zabbix 경보 1건 도착** | worker 가 Zabbix 수집 → `/ui#triage` | 경보 (Zabbix 에서 읽기만 함) |
 | 2 | **담당자가 판단** | 알림 분류 처리 패널: 미확인 → 검토 중 → 조치 완료 + 메모 | 누가·언제·무엇을·왜 — 해시체인 감사로그에 추가 (`GET /admin/audit-log/verify` 로 검증) |
 | 3 | **통제 증적 승인** | 감사 준비 › 통제 › 수기 증적 › **증적 승인** (검토 → 승인, 직무분리를 켜면 검토자는 승인 불가). API: `POST /controls/evidence/{통제}/transition` | 서버가 계산한 내용 해시의 불변 스냅샷. 새 승인은 이전 승인본을 대체할 뿐 지우지 않음 |
-| 4 | **심사원이 번들 검증** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`. ZIP 안 파일을 하나라도 고치면 `FAIL` + 파일 이름 (MORI 서버 없이) |
+| 4 | **심사원이 번들 검증** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | 서명 키가 있으면 `PASS (signature verified)`, 없으면 `PASS — hashes only, signature NOT verified`. ZIP 안 파일을 하나라도 고치면 `FAIL` + 파일 이름 (MORI 서버 없이) |
 
 ![Zabbix 경보 → 담당자 판단 → 통제 증적 승인 → 서버 없이 번들 검증](docs/demo/mori-flow-ko.gif)
 
 <sub>샘플 데이터 데모에서 `scripts/capture_flow_gif.py` 로 찍었습니다 — 실제 요청 · 실제 CLI 출력, 꾸민 화면 없음.</sub>
 
 ```bash
-# 4단계 — 심사원 PC 에서 (MORI_EVIDENCE_SIGNING_KEY 가 있으면 HMAC 서명까지 확인)
+# 4단계 — 심사원 PC 에서. MORI_EVIDENCE_SIGNING_KEY 가 없으면 파일 해시만 확인하고 결과 줄에 그렇게 적힙니다
+# ("PASS — hashes only, signature NOT verified", 종료코드 0). 키가 있으면 HMAC 서명까지 확인합니다("PASS (signature verified)").
+# --require-signature 를 주면 서명을 확인하지 못했을 때(키 없음 · 미서명 번들) 종료코드 3.
 PYTHONPATH=src python scripts/verify_evidence_bundle.py evidence-bundle.zip
+MORI_EVIDENCE_SIGNING_KEY=... PYTHONPATH=src python scripts/verify_evidence_bundle.py --require-signature evidence-bundle.zip
 ```
 
 대표 시나리오 3개: **운영 경보 → 판단 → 증적** · **코드 개인정보 → 담당자 확인 → 개인정보 패키지** · **통제 버전 변경 → 증적 영향**. 나머지(모니터링·취약점·인시던트·**개인정보/코드리뷰/계정 거버넌스는 확장 모듈**)는 이 중심축에 붙는 소스·버티컬이지 헤드라인이 아닙니다.

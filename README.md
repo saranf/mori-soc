@@ -27,15 +27,18 @@ Everything else on this page supports these four steps:
 | 1 | **A Zabbix alert arrives** | worker polls Zabbix → `/ui#triage` | the alert, read-only from Zabbix |
 | 2 | **The owner decides** | triage panel: pending → reviewing → resolved + note | who · when · what · why, appended to the hash-chained audit log (`GET /admin/audit-log/verify`) |
 | 3 | **The control evidence is approved** | Audit readiness › control › manual evidence › **Evidence approval** (reviewed → approved; with separation of duties on, the reviewer cannot approve). API: `POST /controls/evidence/{control}/transition` | an immutable snapshot of the server-computed content hash; a new approval supersedes the old one and never deletes it |
-| 4 | **The auditor checks the bundle** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS`; edit any file in the ZIP and it prints `FAIL` + the file name (no MORI server needed) |
+| 4 | **The auditor checks the bundle** | `GET /controls/evidence-bundle.zip` → `python scripts/verify_evidence_bundle.py bundle.zip` | `PASS (signature verified)` with the signing key, or `PASS — hashes only, signature NOT verified` without it; edit any file in the ZIP and it prints `FAIL` + the file name (no MORI server needed) |
 
 ![Zabbix alert → owner decision → evidence approval → offline bundle verification](docs/demo/mori-flow-en.gif)
 
 <sub>Recorded on the sample-data demo by `scripts/capture_flow_gif.py` — real requests and real CLI output, nothing staged.</sub>
 
 ```bash
-# step 4, on the auditor's machine (with MORI_EVIDENCE_SIGNING_KEY set, the HMAC signature is checked too)
+# step 4, on the auditor's machine. Without MORI_EVIDENCE_SIGNING_KEY only file hashes are checked and the result line says so
+# ("PASS — hashes only, signature NOT verified", exit 0). With the key it also checks the HMAC signature ("PASS (signature verified)").
+# --require-signature exits 3 when the signature could not be verified (no key, or unsigned bundle).
 PYTHONPATH=src python scripts/verify_evidence_bundle.py evidence-bundle.zip
+MORI_EVIDENCE_SIGNING_KEY=... PYTHONPATH=src python scripts/verify_evidence_bundle.py --require-signature evidence-bundle.zip
 ```
 
 Three representative walk-throughs: **operational alert → decision → evidence** · **code PII → human confirmation → privacy package** · **control version change → evidence impact**. The rest — monitoring, vulnerabilities, incidents, **privacy / code-review / account governance are verticals (expansion modules)** hanging off this spine, not the headline.

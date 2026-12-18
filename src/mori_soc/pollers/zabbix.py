@@ -55,6 +55,7 @@ class ZabbixPoller(BasePollerService):
             request_timeout=int(os.getenv("MORI_ZABBIX_TIMEOUT_SECONDS", "10")),
             host_limit=int(os.getenv("MORI_ZABBIX_HOST_LIMIT", "500")),
             problem_limit=int(os.getenv("MORI_ZABBIX_PROBLEM_LIMIT", "500")),
+            web_scenario_stale_seconds=self.stale_threshold_seconds,  # 소스 신선도 기준과 같은 값
         )
 
 

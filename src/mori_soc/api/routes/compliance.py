@@ -24,6 +24,7 @@ from mori_soc.services.csv_export import (
     csv_text_response,
     safe_writer,
 )
+from mori_soc.services.evidence import classify_as_reference, is_reference_record
 from mori_soc.services.reports import (
     REPORT_TYPES,
     build_risk_register_report,
@@ -48,13 +49,11 @@ ANTHROPIC_KEY_SETTING = "anthropic_api_key"
 # ── 증적 정직성(B3) ─────────────────────────────────────────────────────────────
 # 증적 소스가 없거나 draft 인 통제(예: 1.1.1 경영진 참여)에 호스트 목록 스냅샷을 찍으면, 관리 통제가
 # 서버 목록만으로 '증적 있음'이 된다. 일괄 스냅샷은 이런 통제를 건너뛰고(scope 와 무관), 이미 생긴
-# 기록은 지우지 않고 source="reference"(참고 기록)로 재분류해 증적 집계에서 뺀다(감사 원장 불변).
-RECLASSIFIED_SOURCE = "reference"
-
-
+# 기록은 지우지 않고 classification="reference"(참고 기록)로 재분류해 증적 집계에서 뺀다. 원본 기록
+# (source·reference)과 content_hash 는 건드리지 않는다(BUG-01 — 판정은 services.evidence 단일 헬퍼).
 def counts_as_evidence(rec: dict[str, Any]) -> bool:
     """증적 개수·신선도·월별 변경·번들·온보딩에 세는 기록인가 — 참고 기록(재분류)은 제외."""
-    return str(rec.get("source") or "") != RECLASSIFIED_SOURCE
+    return not is_reference_record(rec)
 
 
 def snapshot_eligible(control: dict[str, Any]) -> bool:
@@ -71,8 +70,8 @@ def unmapped_snapshot_records(evidence: dict[str, dict[str, Any]], catalog: dict
     by_id = {str(c.get("id")): c for c in catalog.get("controls", []) if c.get("id")}
     out = []
     for rec in evidence.values():
-        if str(rec.get("source") or "") != "auto":
-            continue
+        if str(rec.get("source") or "") != "auto" or not counts_as_evidence(rec):
+            continue  # 이미 참고 기록이면 다시 잡지 않는다(멱등)
         ctrl = by_id.get(str(rec.get("control_id") or ""))
         if ctrl is None or not snapshot_eligible(ctrl):
             out.append(rec)
@@ -405,6 +404,8 @@ def register_compliance(ctx: RouteContext) -> None:
         """통제 증적 '집합'의 존재 여부 + aggregate content_hash. 증적이 하나라도 바뀌면 해시가 달라진다.
 
         ``recs`` 를 주면(이미 통제별로 묶어 둔 경우) 전체 증적을 다시 훑지 않는다.
+        참고 기록(classification=reference)은 증적이 아니므로 집합에 넣지 않는다 — 승인된 집합에
+        속한 기록을 재분류하면 집합 해시가 달라져 상태가 draft 로 돌아간다(승인본 자체는 불변 보존).
         """
         import hashlib as _h
         if recs is None:
@@ -421,8 +422,9 @@ def register_compliance(ctx: RouteContext) -> None:
         if not approvals:
             return "draft", None
         latest = approvals[0]  # created_at DESC
-        # 증적 내용이 바뀌었으면 승인본은 그대로 두고 새 버전 검토 사이클을 시작한다.
-        if current_hash and str(latest.get("content_hash") or "") != current_hash:
+        # 증적 내용이 바뀌었으면 승인본은 그대로 두고 새 버전 검토 사이클을 시작한다. 증적이 전부
+        # 빠진 경우(current_hash == "" — 삭제·참고 기록 재분류)도 승인 상태를 유지하지 않는다.
+        if str(latest.get("content_hash") or "") != current_hash:
             return "draft", latest
         st = str(latest.get("status") or "draft")
         if st == "superseded":
@@ -1379,7 +1381,7 @@ def register_compliance(ctx: RouteContext) -> None:
 
         def _real(h: Any) -> bool:
             # 실제 인벤토리 자산만(스캔 아티팩트·미현행 항목 제외) — IP가 있거나 상태가 확인된 것
-            return bool(getattr(h, "primary_ip", "")) or getattr(h, "status", "") in ("online", "offline")
+            return bool(getattr(h, "primary_ip", "")) or getattr(h, "status", "") in ("online", "offline", "stale")
 
         def _row(h: Any) -> dict[str, str]:
             return {"hostname": getattr(h, "hostname", "") or "(unknown)",
@@ -1525,17 +1527,21 @@ def register_compliance(ctx: RouteContext) -> None:
     def reclassify_unmapped_snapshots(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """증적 소스 없는·draft 통제에 찍힌 자동 스냅샷을 참고 기록으로 재분류(B3 정리). admin 전용.
 
-        {apply: false}(기본) = 대상 건수·ID 만 돌려준다(dry-run). {apply: true} = source 를 "reference" 로
-        바꾸고(삭제 아님 — 감사 원장 불변) 증적 집계에서 뺀다. 감사 로그 EVIDENCE_RECLASSIFY 기록.
+        {apply: false}(기본) = 대상 건수·ID 만 돌려준다(dry-run). {apply: true} = classification 을
+        "reference" 로 적고 classification_history 에 누가·언제·왜를 남긴다. 원본 기록(source·reference)과
+        content_hash 는 그대로다(삭제·수정 아님). 증적 집계에서만 빠진다. 감사 로그 EVIDENCE_RECLASSIFY 기록.
+        apply 는 JSON boolean 만 받는다("false" 같은 문자열은 400).
         """
         ctx.require_role(request, {"admin"}, detail="증적 재분류는 admin 전용입니다.")
         user = ctx.session_username(request) or "admin"
         targets = unmapped_snapshot_records(ctx.control_evidence or {}, _merged_catalog())
-        apply = bool((payload or {}).get("apply"))
+        apply = (payload or {}).get("apply", False)
+        if not isinstance(apply, bool):
+            raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
         if apply:
+            now = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             for rec in targets:
-                rec["source"] = RECLASSIFIED_SOURCE
-                rec["reference"] = f"{rec.get('reference') or ''} [재분류: 증적 소스 없는 통제 — 참고 기록]".strip()
+                classify_as_reference(rec, by=user, reason="증적 소스 없는·draft 통제의 자동 스냅샷", at=now)
                 if ctx.persist_control_evidence:
                     ctx.persist_control_evidence(rec["id"])
             if ctx.log_action:
