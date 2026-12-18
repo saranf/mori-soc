@@ -110,7 +110,7 @@ def _verify(path: pathlib.Path) -> list[tuple[str, str]]:
                        env={"PYTHONPATH": str(ROOT / "src"), "MORI_EVIDENCE_SIGNING_KEY": SIGNING_KEY})
     out = [("cmd", f"$ python scripts/verify_evidence_bundle.py {path.name}")]
     for ln in p.stdout.splitlines():
-        out.append(("ok" if ln.endswith("PASS") else "bad" if ("FAIL" in ln or "changed" in ln) else "", ln))
+        out.append(("ok" if "PASS (signature verified)" in ln else "bad" if ("FAIL" in ln or "changed" in ln) else "", ln))
     return out
 
 
@@ -133,7 +133,8 @@ def run(browser, lang: str) -> list[Image.Image]:
     page.locator("#triage_table tbody tr[data-i]").first.click()
     page.wait_for_function("document.getElementById('triage_modal').classList.contains('is-open')")
     page.fill("#triage_modal_note", t["note"])
-    page.select_option("#triage_modal_status", "resolved")   # 상태를 바꾸면 자동 저장(메모 포함) — 저장을 또 누르면 기록이 2건
+    page.select_option("#triage_modal_status", "resolved")
+    page.click("#triage_modal_save")                           # 상태 · 메모는 [저장]을 눌러야 한 번에 저장(기록 1건)
     page.wait_for_function("/저장|saved/i.test(document.querySelector('#triage_modal .ui-alert')?.textContent || '')")
     frames.append(_shot(page, t["s2"]))
 

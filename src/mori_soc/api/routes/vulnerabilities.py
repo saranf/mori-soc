@@ -10,7 +10,7 @@ stores + the ``get_query_service`` / ``get_session_username`` helpers from
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -18,8 +18,13 @@ from fastapi import HTTPException, Request
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.api.routes.settings import read_risk_doa
-from mori_soc.services.asset_classifier import classify_server_as_dict
-from mori_soc.services.risk_assessment import assess_risk, grade_from_axes
+from mori_soc.services.risk_assessment import (
+    assess_risk,
+    effective_importance,
+    exception_expired,
+    grade_from_axes,
+    vuln_risk,
+)
 
 # 위험처리 결정 허용값: 조치/수용/이관/회피 (+ 미정)
 _TREATMENTS = {"", "mitigate", "accept", "transfer", "avoid"}
@@ -99,6 +104,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
 
     @app.put("/vulnerabilities/{vuln_id}/plan", tags=["Vulnerabilities"])
     def vuln_plan_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+        ctx.require_tab(request, "assets", detail="조치계획은 자산 탭 권한이 있는 사용자만 수정할 수 있습니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
@@ -167,22 +173,11 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
             (importance, source) — source ∈ {"owner"(담당자 수동지정),
             "auto"(호스트명 자동분류)}. payloads.py의 override 규칙과 동일.
         """
-        owner_info = asset_owners.get(hostname, {})
-        owner_importance = (owner_info.get("importance") or "").strip()
-        if owner_importance:
-            return owner_importance, "owner"
-        return classify_server_as_dict(hostname).get("importance", "중"), "auto"
+        return effective_importance(hostname, asset_owners)
 
     def _exception_expired(vuln_id: str) -> bool:
         """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다."""
-        raw = ((vuln_actions.get(vuln_id) or {}).get("exception_until") or "").strip()
-        if not raw:
-            return False
-        try:
-            due = date.fromisoformat(raw[:10])
-        except ValueError:
-            return False
-        return due < datetime.now(tz=timezone.utc).date()
+        return exception_expired(vuln_id, vuln_actions)
 
     def _suggest_risk(vuln_obj: Any, hostname: str, vuln_id: str) -> dict[str, Any]:
         """현재 데이터로 자동 산정한 위험등급(제안값). 저장하지 않는다.
@@ -296,56 +291,67 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         matrix[r][c]: r = 영향도(상→0, 중→1, 하→2 행), c = 발생가능성(하→0, 중→1, 상→2 열).
         """
         ctx.require_admin_or_security(request, detail="위험평가 열람은 admin/security 전용입니다.")
-        store_ = get_query_service().store
-        host_by_id = {h.host_id: h.hostname for h in store_.hosts}
-        src = source.strip().lower()
-        doa = read_risk_doa(ctx.settings)
-        matrix = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
-        by_level = {"매우높음": 0, "높음": 0, "중간": 0, "낮음": 0}
-        items: list[dict[str, Any]] = []
-        assessed_count = 0
-        accepted_count = 0
-        for v in store_.vulnerabilities:
-            if src and (getattr(v, "source", "") != src):
-                continue
-            if v.resolved_at is not None:  # 재스캔에서 사라져 닫힌 건 더 이상 위험이 아니다
-                continue
-            hostname = host_by_id.get(v.host_id, v.host_id)
-            stored = risk_register.get(v.vuln_id)
-            if stored and stored.get("score"):
-                impact, likelihood = stored["impact"], stored["likelihood"]
-                score, level = stored["score"], stored["level"]
-                treatment, assessed = stored.get("treatment", ""), True
-                assessed_count += 1
-            else:
-                importance, _src2 = _effective_importance(hostname)
-                a = assess_risk(
-                    importance, getattr(v, "severity", "info"),
-                    fixed_available=bool(getattr(v, "fixed_version", None)),
-                    exception_expired=_exception_expired(v.vuln_id),
-                )
-                impact, likelihood, score, level = a.impact, a.likelihood, a.score, a.level
-                treatment, assessed = "", False
-            matrix[3 - impact][likelihood - 1] += 1
-            by_level[level] = by_level.get(level, 0) + 1
-            # DoA 자동 수용: 점수 ≤ DoA 이고 '조치(mitigate)'로 명시되지 않은 항목.
-            # 명시적 accept/transfer/avoid 는 이미 수용/이관/회피이므로 수용 집계에 포함.
-            doa_accept = score <= doa and treatment != "mitigate"
-            if doa_accept:
-                accepted_count += 1
-            items.append({
-                "vuln_id": v.vuln_id, "cve": getattr(v, "cve", None) or v.vuln_id,
-                "hostname": hostname, "source": getattr(v, "source", ""),
-                "severity": getattr(v, "severity", "info"),
-                "impact": impact, "likelihood": likelihood, "score": score, "level": level,
-                "treatment": treatment, "assessed": assessed, "doa_accept": doa_accept,
-            })
-        items.sort(key=lambda x: (-x["score"], x["cve"]))
-        return {
-            "matrix": matrix, "by_level": by_level, "items": items,
-            "total": len(items), "assessed": assessed_count,
-            "doa": doa, "accepted": accepted_count,
-        }
+        # 식·집계는 지표 스냅샷(risk) 하나 — 호스트 위험점수(risk.host)와 같은 행에서 나온다(I6).
+        # cells: 칸별 점수·등급·건수·기본 수용 건수, level_by_score: 점수 → 등급(화면이 다시 계산하지 않게).
+        return ctx.metric_snapshot().risk.summary(source.strip().lower())
 
+    @app.post("/vulnerabilities/mark-duplicates", tags=["Vulnerabilities"])
+    def vuln_mark_duplicates(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """재스캔 중복으로 닫힌 Trivy 취약점 행을 표시한다(scripts/cleanup_duplicate_vulnerabilities.py). admin 전용.
+
+        {apply: false}(기본) = 대상 건수·호스트별 건수·ID 만 돌려준다(dry-run, 아무것도 바꾸지 않음).
+        {apply: true} = 대상 행에 resolved_reason = "duplicate_superseded" 를 적는다. 행은 지우지 않고 resolved_at 도
+        그대로다 — "해결" 통계(취약점 리포트·월간 리포트)에서만 빠진다. 감사 로그 VULN_DUPLICATE_MARK 기록.
+        판정 규칙은 services/vuln_duplicates.py. apply 는 JSON boolean 만 받는다.
+        """
+        import os
+
+        from mori_soc.services.vuln_duplicates import (
+            DUPLICATE_SUPERSEDED,
+            SOURCE,
+            identity_row,
+            superseded_duplicates,
+        )
+
+        ctx.require_role(request, {"admin"}, detail="중복 취약점 정리는 admin 전용입니다.")
+        apply = (payload or {}).get("apply", False)
+        if not isinstance(apply, bool):
+            raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
+        # 고정 주입된 서비스(인메모리 · 테스트)면 그 스토어를, 아니면 조회와 같은 DB 를 본다
+        db = "" if ctx.service is not None else os.getenv("MORI_DATABASE_URL", "").strip()
+        repo, by_id = None, {}
+        if db:
+            from mori_soc.repositories import PostgresRepository
+            repo = PostgresRepository(db)
+            rows = repo.vulnerability_identity_rows(SOURCE)
+        else:   # 인메모리 백엔드 — 스토어의 행을 그대로 본다
+            store_ = get_query_service().store
+            names = {h.host_id: h.hostname for h in store_.hosts}
+            by_id = {v.vuln_id: v for v in store_.vulnerabilities if v.source == SOURCE}
+            rows = [identity_row(v, names.get(v.host_id, v.host_id)) for v in by_id.values()]
+        targets = superseded_duplicates(rows)
+        ids = [r["vuln_id"] for r in targets]
+        marked = 0
+        if apply and ids:
+            if repo is not None:
+                marked = repo.mark_vulnerabilities_resolved_reason(ids, DUPLICATE_SUPERSEDED)
+            else:
+                for vid in ids:
+                    by_id[vid].resolved_reason = DUPLICATE_SUPERSEDED
+                marked = len(ids)
+            if ctx.log_action:
+                ctx.log_action(ctx.session_username(request) or "admin", "VULN_DUPLICATE_MARK",
+                               f"{marked}건 → resolved_reason={DUPLICATE_SUPERSEDED} (Trivy 재스캔 중복, 삭제 없음)")
+        by_host: dict[str, int] = {}
+        for r in targets:
+            by_host[str(r["hostname"])] = by_host.get(str(r["hostname"]), 0) + 1
+        resolved = [r for r in rows if r["resolved_at"] is not None]
+        return {
+            "apply": apply, "count": len(targets), "marked": marked, "reason": DUPLICATE_SUPERSEDED, "source": SOURCE,
+            "resolved_rows": len(resolved),                                         # 닫힌 Trivy 행 전체
+            "already_marked": sum(1 for r in resolved if r["resolved_reason"] == DUPLICATE_SUPERSEDED),
+            "open_rows": len(rows) - len(resolved),
+            "by_host": dict(sorted(by_host.items(), key=lambda kv: (-kv[1], kv[0]))), "ids": ids[:500],
+        }
 
 __all__ = ["register_vulnerabilities"]

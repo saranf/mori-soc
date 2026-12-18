@@ -52,7 +52,7 @@ USER_DASHBOARD_CARD_LABELS = {
     "critical_vulns": "Critical Vulns",
     "sources_reporting": "Sources Reporting",
     "sources_healthy": "Healthy Collectors",
-    "ingested_records": "Ingested Records",
+    "ingested_records": "Loaded Records",
 }
 USER_DASHBOARD_SECTION_LABELS = {
     "security_hero": "Security Overview",

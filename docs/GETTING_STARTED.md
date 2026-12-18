@@ -105,6 +105,56 @@ docker compose logs -f mori-api # 로그
   PostgreSQL에 **write-through 영속화**되어 재시작·복구 후에도 유지됩니다. (스키마 `001`~`013`,
   code_review·개인정보 흐름표 포함 — 앱 부팅 시 전 스키마 idempotent 재적용)
 
+### 5-1. 화면 간 숫자 일치 점검
+
+```bash
+./scripts/mori-consistency-check.sh              # .env 의 포트 · 관리자 계정으로 점검 (읽기 전용)
+./scripts/mori-consistency-check.sh --only I1,I3 # 일부 불변식만
+```
+
+실행 중인 인스턴스에 로그인한 뒤 GET 만으로 화면 응답을 받아, 서로 다른 화면의 같은 숫자가 실제로 같은지
+(`docs/METRICS_MAP.md` §3 의 불변식 I1~I15 · D-05) 검사합니다. 아무것도 바꾸지 않고, 호스트의 `python3`(3.9+)만 있으면 됩니다.
+
+| 출력 | 종료 코드 | 뜻 |
+|---|---|---|
+| `OK 16 invariants consistent (I1 … D-05)` | 0 | 모든 화면의 숫자가 일치 |
+| `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (위반마다 한 줄) | 1 | 어느 화면의 어느 값이 다른지 |
+| `ERROR could not reach or log in to …` | 2 | 접속 · 로그인 실패 — 점검을 못 했음 |
+
+- 계정: `MORI_AUTH_ENABLED` 가 켜져 있으면 `.env` 의 `MORI_ADMIN_USER` / `MORI_ADMIN_PASSWORD` 로 로그인합니다. 점검 전용 계정을
+  쓰려면 `MORI_CHECK_USER` / `MORI_CHECK_PASSWORD`(admin 또는 security 역할 — 위험 · 증적 응답을 읽어야 합니다). 주소는 `MORI_BASE_URL`.
+- cron 예(매시 7분, 일치하면 조용히, 아니면 로그에 남김):
+  ```cron
+  7 * * * * cd /opt/mori && ./scripts/mori-consistency-check.sh >> /var/log/mori-consistency.log 2>&1 || logger -t mori "consistency check failed (see /var/log/mori-consistency.log)"
+  ```
+- **위반이 나오면**: ① 수집 중에 두 응답 사이에서 데이터가 바뀌었을 수 있으니 한 번 더 돌립니다. ② 다시 나오면 그 줄의
+  불변식 id 를 `docs/METRICS_MAP.md` §6-3 에서 찾아 어떤 두 필드를 비교하는지 확인합니다. ③ `I13`(증적 해시 불일치)과
+  `I10`(감사 체인 끊김 · 미기록분)은 표시 오류가 아니라 **기록 무결성** 신호이므로 바로 `/admin/audit-log/verify` 와 해당 증적을
+  확인합니다. ④ 그 밖은 화면 숫자를 심사 자료로 쓰기 전에 출력 줄을 그대로 붙여 이슈로 남깁니다 — 숫자는 모두
+  `services/metrics.py` 한 곳에서 계산하므로 위반은 코드 결함입니다. 알림 연동은 없습니다(종료 코드를 쓰세요).
+
+### 5-2. 한 번 돌리는 정리 스크립트
+
+과거 버그가 남긴 기록을 **지우지 않고 표시만** 하는 스크립트입니다. 둘 다 DB 에 직접 쓰지 않고 MORI API(admin 계정)를
+불러 감사 로그에 남기며, 여러 번 돌려도 결과가 같습니다. 새 버전을 배포한 뒤 **운영 서버에서 사람이** `--dry-run` 으로
+대상 건수를 확인하고 나서 `--apply` 합니다(자동 실행하지 않습니다).
+
+```bash
+export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD=…
+./scripts/cleanup_duplicate_vulnerabilities.py --dry-run   # 대상 건수 · 호스트별 건수만 (기본, 아무것도 안 바꿈)
+./scripts/cleanup_duplicate_vulnerabilities.py --apply     # 표시 + 감사 로그 VULN_DUPLICATE_MARK
+```
+
+| 스크립트 | 무엇을 표시하나 | 결과가 보이는 곳 |
+|---|---|---|
+| `cleanup_duplicate_vulnerabilities.py` | 2026-12-03 이전 Trivy 재스캔이 만든 중복 취약점 행(같은 호스트 · 이미지 · 경로 · 패키지 · 버전 · CVE 의 다른 행이 그 행보다 오래 살아 있음) → `resolved_reason = duplicate_superseded` (`schema/037`) | 취약점 리포트 · 월간 리포트의 "해결(기간 내)" · "30일 신규"에서 빠지고 "재스캔중복제외"에 건수가 나옵니다. 열린 취약점 수는 그대로입니다 |
+| `cleanup_unmapped_snapshots.py` | 증적 소스가 없거나 초안인 통제에 찍힌 자동 스냅샷 → 참고 기록(`classification = reference`) | 증적 개수 · 신선도 · 월별 변경 · 번들에서 빠집니다. 감사 로그 `EVIDENCE_RECLASSIFY` |
+
+- 출력 예(`--dry-run`): `대상(dry-run): 35건 → resolved_reason=duplicate_superseded (삭제 없음), 호스트 2대` / `Trivy 행: 열림 8 · 닫힘 37 (그중 이미 표시됨 0)` / 호스트별 건수.
+  "닫힘 − 대상" 이 표시 뒤에도 "해결"로 남는 수입니다. 대상이 닫힌 행의 대부분이면 예상한 모습이고(재스캔 중복), 대상 0건이면 할 일이 없습니다.
+- 판정 규칙 전문은 `./scripts/cleanup_duplicate_vulnerabilities.py --help`. 닫힌 뒤에 다시 나타난 취약점(조치 후 재발)과 혼자 닫힌 행(실제 해결)은 표시하지 않습니다.
+- 표시 뒤 리포트 숫자는 조회 캐시(`MORI_QUERY_CACHE_TTL`, 기본 10초)가 지나면 바뀝니다. `./scripts/mori-consistency-check.sh --only I3` 으로 리포트 = 화면을 확인하세요.
+
 ---
 
 ## 6. 데모 → 운영 전환 체크리스트

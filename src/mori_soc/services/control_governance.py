@@ -368,11 +368,15 @@ def build_governance_event(prev_hash: str, *, kind: str, entity_id: str, revisio
     return entry
 
 
-def verify_governance_chain(events: list[dict[str, Any]]) -> dict[str, Any]:
+def verify_governance_chain(events: list[dict[str, Any]], full: bool = False) -> dict[str, Any]:
     """이벤트 원장의 hash chain 무결성 검증(변조·삭제·재배열 감지).
 
+    ``full`` (원장 전체를 불러온 경우)이면 첫 이벤트가 GENESIS 에 연결돼야 한다 — 가장 오래된 행 삭제 감지.
+    shortcut: 최신 이벤트(꼬리) 삭제는 체인만으로 감지 불가 — 외부 앵커(번들에 서명된 head)가 업그레이드 경로.
     반환: {ok, count, broken_at(첫 불일치 event_id 또는 None)}.
     """
+    if full and events and events[0].get("prev_hash") != "GENESIS":
+        return {"ok": False, "count": len(events), "broken_at": events[0].get("event_id")}
     prev_link: str | None = None
     for e in events:
         recomputed = governance_event_hash(str(e.get("prev_hash", "")), e)

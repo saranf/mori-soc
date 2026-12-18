@@ -11,7 +11,6 @@ from mori_soc.api.templates._common import (
     DEFAULT_USER_DASHBOARD_PREFERENCES,
     DOCS_PORTAL_URL,
     FLEET_UI_URL,
-    docs_portal_default,
     GRAFANA_UI_URL,
     USER_DASHBOARD_ASSET_COLUMN_LABELS,
     USER_DASHBOARD_CARD_LABELS,
@@ -19,6 +18,7 @@ from mori_soc.api.templates._common import (
     USER_DASHBOARD_SECTION_LABELS,
     WAZUH_UI_URL,
     ZABBIX_UI_URL,
+    docs_portal_default,
 )
 from mori_soc.api.templates.auth_pages import (
     render_login_html,

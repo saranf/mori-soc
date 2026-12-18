@@ -37,6 +37,7 @@ class ZabbixEventCollector(BaseCollector):
         host_limit: int = 500,
         problem_limit: int = 500,
         host_cap: int | None = None,
+        web_scenario_stale_seconds: int = 300,
     ) -> None:
         self._problem_lines = tuple(problem_lines)
         self._item_lines = tuple(item_lines)
@@ -47,10 +48,15 @@ class ZabbixEventCollector(BaseCollector):
         self._request_timeout = request_timeout
         self._host_limit = host_limit
         self._problem_limit = problem_limit
+        # 웹 시나리오 마지막 실행이 이보다 오래되면 stale. ZabbixPoller 가 소스 신선도 기준
+        # (stale_threshold_seconds = MORI_ZABBIX_STALE_SECONDS, 기본 300초)을 넘긴다. 기본값 300 은 그 기준과 같은 값.
+        # shortcut: 시나리오 실행 주기가 이 기준보다 길면 늘 stale 로 보인다 — 그런 환경이 나오면 httptest delay 를 읽어 반영.
+        self._web_scenario_stale_seconds = web_scenario_stale_seconds
         self._host_cap = host_cap  # 연결 테스트처럼 일부만 볼 때만 — 수집은 전체
         # 지금 Zabbix 에서 열린 문제 eventid 전체(목록이 limit 에 안 걸려 완전할 때만). 여기 없는
         # 기존 미해결 알림은 worker 공백 동안 해결된 것 — 수집 후 resolved 로 닫는다.
         self.open_event_ids: set[str] | None = None
+        self.sync_note: str | None = None  # 수집 상태 메시지에 덧붙일 사유(예: 마감 건너뜀)
 
     @property
     def source_name(self) -> str:
@@ -106,10 +112,17 @@ class ZabbixEventCollector(BaseCollector):
             },
             auth=auth,
         )
-        if len(problems) < self._problem_limit:
+        self.open_event_ids = None
+        self.sync_note = None
+        # 호스트가 0대면 권한·필터 문제일 수 있다 — 빈 문제 목록을 '전부 해결'로 믿지 않는다.
+        if hosts and len(problems) < self._problem_limit:
             self.open_event_ids = {str(p.get("eventid")) for p in problems
                                    if str(p.get("r_eventid") or "0") in ("", "0") and p.get("eventid") is not None}
+        elif not hosts:
+            self.sync_note = "호스트 0대 — 열린 알림 정리(resolved 마감) 건너뜀"
+            _log.warning("zabbix host.get 0건 — 열린 알림 정리(resolved 마감)를 이번 주기엔 건너뜀")
         else:
+            self.sync_note = f"problem.get limit={self._problem_limit} 도달 — 열린 알림 정리 건너뜀"
             _log.warning("zabbix problem.get hit limit=%d — 열린 알림 정리(resolved 마감)를 이번 주기엔 건너뜀",
                          self._problem_limit)
         trigger_hosts = self._fetch_trigger_hosts(problems, auth=auth)
@@ -365,7 +378,7 @@ class ZabbixEventCollector(BaseCollector):
     def _normalize_host(self, record: CollectorRecord) -> NormalizedEnvelope:
         payload = record.payload
         primary_ip = self._extract_primary_ip(payload)
-        status = self._extract_host_status(payload)
+        status = self._extract_host_status(payload, now=record.observed_at)
         metric_value = "available" if status == "online" else "unavailable" if status == "offline" else "unknown"
         normalized = {
             "host_id": record.host_aliases[0] if record.host_aliases else None,
@@ -481,29 +494,57 @@ class ZabbixEventCollector(BaseCollector):
                         return ip
         return None
 
-    def _extract_host_status(self, payload: dict) -> str:
+    def _extract_host_status(self, payload: dict, *, now: datetime) -> str:
         status = self._agent_status(payload)
         if status != "unknown":
             return status
-        return self._web_scenario_status(payload)
+        return self._web_scenario_status(payload, now=now)
 
-    @staticmethod
-    def _web_scenario_status(payload: dict) -> str:
-        # 데이터가 한 번이라도 들어온 시나리오만 본다. 하나라도 실패(실패 단계 번호>0)면 offline.
+    def _web_scenario_status(self, payload: dict, *, now: datetime) -> str:
+        """웹 시나리오 결과로 호스트 상태를 정한다. now = 수집 시각(UTC, 레코드의 observed_at).
+
+        시나리오 하나의 판정 (한 번도 실행 안 된 lastclock 0/빈 값은 건너뜀):
+          stale   — lastclock 이 now 보다 기준(_web_scenario_stale_seconds) 넘게 오래됨. 성공·실패 무관.
+          fail    — 최신이고 failed_step > 0
+          ok      — 최신이고 failed_step == 0
+          unknown — 최신인데 failed_step 이 비었거나 숫자가 아님(또는 lastclock 을 못 읽음)
+        합치는 규칙(보수적으로):
+          최신 실패가 하나라도 → offline
+          아니면 최신 성공이 있고 unknown·stale 이 없음 → online
+          아니면 데이터가 전부 stale → stale
+          그 밖(데이터 없음 · unknown 섞임 · 성공+stale 섞임) → unknown
+        """
         scenarios = payload.get("web_scenarios")
         if not isinstance(scenarios, list):
             return "unknown"
-        seen = False
+        kinds: set[str] = set()
         for scenario in scenarios:
-            if not isinstance(scenario, dict) or str(scenario.get("lastclock") or "0") in ("", "0"):
+            if not isinstance(scenario, dict):
                 continue
-            seen = True
+            clock = str(scenario.get("lastclock") or "0")
+            if clock in ("", "0"):
+                continue
             try:
-                if int(float(str(scenario.get("failed_step") or "0"))) > 0:
-                    return "offline"
+                age = now.timestamp() - float(clock)
             except ValueError:
+                kinds.add("unknown")
                 continue
-        return "online" if seen else "unknown"
+            if not age <= self._web_scenario_stale_seconds:  # nan 도 stale 쪽으로
+                kinds.add("stale")
+                continue
+            try:
+                step = float(str(scenario.get("failed_step") or ""))
+            except ValueError:
+                kinds.add("unknown")
+                continue
+            kinds.add("fail" if step > 0 else "ok" if step == 0 else "unknown")
+        if "fail" in kinds:
+            return "offline"
+        if kinds == {"ok"}:
+            return "online"
+        if kinds == {"stale"}:
+            return "stale"
+        return "unknown"
 
     def _agent_status(self, payload: dict) -> str:
         if str(payload.get("status")) == "1":

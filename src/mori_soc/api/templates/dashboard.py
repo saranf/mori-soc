@@ -110,7 +110,7 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
         <option value="reviewing" data-i18n="ui.status.triage.reviewing">검토 중</option>
         <option value="resolved" data-i18n="ui.status.triage.resolved">조치 완료</option>
       </select>
-      <p class="hint" data-i18n="dash.triage.status_autosave">상태를 바꾸면 바로 저장돼요.</p>
+      <p class="hint" data-i18n="dash.triage.status_hint">[저장]을 눌러야 반영돼요 — 상태 · 담당자 · 메모가 한 번에 저장됩니다.</p>
     </div>
     <div class="field"><label for="triage_modal_analyst" data-i18n="dash.f.analyst">담당자</label><input id="triage_modal_analyst" placeholder="예: alice" data-i18n-placeholder="dash.ph.alice" />
       <p class="hint" data-i18n="dash.modal.analyst_default_hint2">비워 두면 서버 담당자가 기본이에요.</p></div>

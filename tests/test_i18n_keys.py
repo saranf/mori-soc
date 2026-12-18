@@ -219,7 +219,7 @@ class AssetsStep8I18nTest(unittest.TestCase):
     def test_composed_status_keys(self) -> None:
         # 화면이 값으로 만드는 키 — 호스트 상태 · 심각도(소문자 → 대문자) · 위험도 · 위험 평가 상태 · 조치 상태
         keys = set(i18n._DASHBOARD_I18N["ko"]) & set(i18n._DASHBOARD_I18N["en"])
-        want = [f"ui.status.host.{v}" for v in ("online", "offline", "unknown")]
+        want = [f"ui.status.host.{v}" for v in ("online", "offline", "unknown", "stale")]
         want += [f"ui.status.severity.{v}" for v in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")]
         want += [f"ui.status.risk.{v}" for v in ("매우높음", "높음", "중간", "낮음")]
         want += [f"ui.status.risk_assess.{v}" for v in ("assessed", "suggested", "doa_accept")]

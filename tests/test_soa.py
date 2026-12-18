@@ -50,7 +50,8 @@ class BuildSoaTest(unittest.TestCase):
 
     def test_summary(self) -> None:
         self.assertEqual(soa_summary(self.rows),
-                         {"total": 3, "applicable": 2, "excluded": 1, "implemented": 1, "evidence_wired": 1})
+                         {"total": 3, "applicable": 2, "excluded": 1, "implemented": 1, "evidence_wired": 1,
+                          "evidence_wired_reviewed": 1})
 
     def test_csv_header_and_rows(self) -> None:
         csv_text = soa_to_csv(self.rows)

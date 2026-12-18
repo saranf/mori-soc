@@ -77,11 +77,11 @@ docker compose --profile bundled up -d
 docker compose --profile https up -d mori-caddy
 ```
 
-> **Wazuh 프로필**을 켤 때만 인덱서 인증서가 먼저 필요하다(아래). 인증서 생성 전에 wazuh
-> 프로필을 올렸다면 `config/wazuh_indexer_ssl_certs` 가 디렉터리로 잘못 생기므로 초기화 후 재생성:
+> **Wazuh 프로필**의 인덱서 인증서는 compose 의 `generate-indexer-certs` 서비스가 wazuh 3종보다 먼저
+> 1회 생성한다(이미 있으면 건너뜀). 인증서 디렉터리가 잘못 생겼다면 초기화 후 재생성:
 > ```bash
 > rm -rf config/wazuh_indexer_ssl_certs && mkdir -p config/wazuh_indexer_ssl_certs
-> docker compose -f generate-indexer-certs.yml run --rm generator
+> docker compose --profile wazuh run --rm generate-indexer-certs
 > docker compose --profile wazuh up -d
 > ```
 
@@ -296,9 +296,10 @@ Fleet 로그인 실패나 host 재설치가 필요하면 `docs/FLEET_RESET_AND_R
 1. 저장소를 체크아웃
 2. `/opt/mori`로 파일 동기화
 3. GitHub Secret의 `.env` 내용을 서버에 업로드
-4. Wazuh 인증서가 없으면 자동 생성
-5. `docker compose pull`
-6. `docker compose up -d --remove-orphans`
+4. `docker compose pull`
+5. `docker compose up -d --build --remove-orphans` (mori-api/worker 이미지 재빌드. Wazuh 인증서는 wazuh 프로필 기동 시 compose 가 생성)
+
+`backups/`·`.env`·`certs/`·`reports/` 는 rsync `--delete` 에서 제외되어 배포해도 지워지지 않는다.
 
 ### 12. 운영 메모
 

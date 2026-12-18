@@ -317,19 +317,19 @@ class QueryService:
         for alert in self.store.alerts:
             if alert.observed_at >= since and alert.severity in {"critical", "high"} and alert.host_id:
                 alert_counts[alert.host_id] += 1
-        unstable_statuses = {"offline", "unknown"}
+        unstable_statuses = {"offline", "unknown", "stale"}
         raw_risky = [
             h for h in self.store.hosts
             if alert_counts[h.host_id] > 0 or h.status in unstable_statuses
         ]
         risky = self._dedup_hosts(raw_risky)
-        risky = sorted(risky, key=lambda h: (alert_counts[h.host_id], h.risk_score), reverse=True)
+        risky = sorted(risky, key=lambda h: alert_counts[h.host_id], reverse=True)
         evidence = [
             EvidenceRef(
                 source="hosts",
                 record_id=h.host_id,
                 raw_ref=None,
-                summary=f"{h.hostname} (alerts:{alert_counts[h.host_id]}, status:{h.status}, risk:{h.risk_score})",
+                summary=f"{h.hostname} (alerts:{alert_counts[h.host_id]}, status:{h.status})",
             )
             for h in risky[:10]
         ]

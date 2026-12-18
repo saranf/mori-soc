@@ -22,7 +22,6 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from mori_soc.api.payloads import _source_coverage
-from mori_soc.api.routes.compliance import counts_as_evidence as _counts_as_evidence
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.onboarding import (
     browser_url_warnings,
@@ -66,7 +65,7 @@ def register_onboarding(ctx: RouteContext) -> None:
         signals = {
             "source_connected": source_connected,
             "alerts_triaged": bool(ctx.triage_store),
-            "control_evidence": any(_counts_as_evidence(r) for r in (ctx.control_evidence or {}).values()),
+            "control_evidence": bool(ctx.metric_snapshot().evidence.records),
             "privacy_scanned": bool(ctx.personal_data_flow),
             # 감사 패키지 내보내기는 compliance 번들 엔드포인트가 세팅하는 플래그로 판정.
             "bundle_exported": str(ctx.settings.get("onboarding_bundle_exported", "")).strip().lower()
@@ -101,9 +100,9 @@ def register_onboarding(ctx: RouteContext) -> None:
             from mori_soc.api.routes.privacy import PRIVACY_FLOW_CONTROL_IDS
             from mori_soc.services.code_review_dispatch import CODE_REVIEW_CONTROL_IDS
 
-            # 병합 카탈로그(admin 오버레이 포함)를 compliance 라우터와 동일하게 얻는다.
-            from mori_soc.services.control_catalog import load_catalog, maturity_summary
-            catalog = load_catalog()
+            # 병합 카탈로그(governance 정본 + admin 오버레이) — 통제 트리·성숙도와 같은 분모.
+            from mori_soc.services.control_catalog import maturity_summary
+            catalog = ctx.merged_catalog()
             auto_ids = set(CODE_REVIEW_CONTROL_IDS) | set(PRIVACY_FLOW_CONTROL_IDS)
             summary = maturity_summary(auto_ids=auto_ids, catalog=catalog)
         except Exception as exc:

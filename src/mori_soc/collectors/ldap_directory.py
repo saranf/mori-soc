@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import ssl
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -14,14 +16,35 @@ try:
     from ldap3 import SUBTREE as LDAP_SUBTREE
     from ldap3 import Connection as LdapConnection
     from ldap3 import Server as LdapServer
+    from ldap3 import Tls as LdapTls
 
     LDAP3_AVAILABLE = True
 except ImportError:  # pragma: no cover
     LDAP3_AVAILABLE = False
     LdapServer = None  # type: ignore[assignment,misc]
     LdapConnection = None  # type: ignore[assignment,misc]
+    LdapTls = None  # type: ignore[assignment,misc]
     LDAP_ALL = None
     LDAP_SUBTREE = None
+
+
+def ldaps_tls(url: str) -> Any:
+    """ldaps:// 면 인증서 검증(CERT_REQUIRED). 사설 CA 는 MORI_LDAP_CA_FILE 로 지정."""
+    if LdapTls is None or not url.lower().startswith("ldaps://"):
+        return None
+    return LdapTls(validate=ssl.CERT_REQUIRED, ca_certs_file=os.getenv("MORI_LDAP_CA_FILE") or None)
+
+
+def ldaps_error_text(url: str, exc: BaseException) -> str:
+    """LDAP 오류 문구. ldaps 인증서 검증 실패면 조치 방법(MORI_LDAP_CA_FILE)을 덧붙인다."""
+    text = str(exc)
+    low = text.lower()
+    if str(url).lower().startswith("ldaps://") and ("certificate" in low or "ssl" in low):
+        text += (" — LDAPS 서버 인증서를 검증하지 못했습니다. 사설 CA 를 쓰면 MORI_LDAP_CA_FILE 에 "
+                 "CA 인증서(PEM) 파일 경로를 지정하세요 (LDAPS certificate verification failed: "
+                 "set MORI_LDAP_CA_FILE to the CA certificate PEM file)")
+    return text
+
 
 # Well-known privileged group names (case-insensitive matching).
 _PRIVILEGED_GROUPS: set[str] = {
@@ -67,6 +90,9 @@ class LdapDirectoryCollector(BaseCollector):
         self._user_attrs = list(user_attrs)
         self._group_attrs = list(group_attrs)
         self._connect_timeout = connect_timeout
+        # 완전한 동기화(계정 ≥1)에서 본 id — 여기 없는 LDAP 멤버십·권한은 삭제, 계정은 disabled 로 마감.
+        self.synced_directory: dict[str, set[str]] | None = None
+        self.sync_note: str | None = None
 
     @property
     def source_name(self) -> str:
@@ -81,8 +107,17 @@ class LdapDirectoryCollector(BaseCollector):
             raise RuntimeError("ldap3 package is required for LdapDirectoryCollector")
 
         collected_at = datetime.now(tz=timezone.utc)
-        server = LdapServer(self._ldap_url, get_info=LDAP_ALL, connect_timeout=self._connect_timeout)
-        conn = LdapConnection(server, self._bind_dn, self._bind_pw, auto_bind=True)
+        self.synced_directory = None
+        self.sync_note = None
+        try:
+            server = LdapServer(self._ldap_url, get_info=LDAP_ALL, connect_timeout=self._connect_timeout,
+                                tls=ldaps_tls(self._ldap_url))
+            conn = LdapConnection(server, self._bind_dn, self._bind_pw, auto_bind=True)
+        except Exception as exc:
+            hinted = ldaps_error_text(self._ldap_url, exc)
+            if hinted == str(exc):
+                raise
+            raise RuntimeError(hinted) from exc
 
         records: list[CollectorRecord] = []
 
@@ -94,6 +129,8 @@ class LdapDirectoryCollector(BaseCollector):
 
         # --- Users ---
         conn.search(self._base_dn, self._user_filter, search_scope=LDAP_SUBTREE, attributes=user_attrs)
+        # sizeLimitExceeded 등으로 일부만 받았으면(결과 코드≠0) 안 보인 계정을 '삭제됨'으로 믿지 않는다.
+        users_complete = (getattr(conn, "result", None) or {}).get("result", 0) == 0
         user_dns: set[str] = set()
         for entry in conn.entries:
             user_dns.add(self._dn_key(str(entry.entry_dn)))
@@ -126,7 +163,36 @@ class LdapDirectoryCollector(BaseCollector):
             ))
 
         conn.unbind()
+        seen = self._seen_directory_ids(records)
+        if not seen["accounts"]:
+            # 계정 0건은 필터·권한 오류일 수 있다 — 전부 지워지는 것을 막기 위해 마감 근거로 쓰지 않는다.
+            self.sync_note = "계정 0건 — 삭제·비활성 마감 건너뜀"
+        elif not users_complete:
+            self.sync_note = "계정 목록이 일부만 조회됨 — 삭제·비활성 마감 건너뜀"
+        else:
+            self.synced_directory = seen
         return records
+
+    def _seen_directory_ids(self, records: list[CollectorRecord]) -> dict[str, set[str]]:
+        """이번 동기화가 내보내는 계정·멤버십·권한 id — _normalize_account 와 같은 규칙."""
+        seen: dict[str, set[str]] = {"accounts": set(), "memberships": set(), "bindings": set()}
+        for record in records:
+            if record.record_type != "directory_account":
+                continue
+            p = record.payload
+            username = self._username(p) or record.external_id or "unknown"
+            seen["accounts"].add(self._make_id("acct", username))
+            for group_cn in self._group_cns(p):
+                seen["memberships"].add(self._make_id("gm", f"{username}|{group_cn}"))
+                if group_cn.lower() in _PRIVILEGED_GROUPS:
+                    seen["bindings"].add(self._make_id("pb", f"{username}|{group_cn}"))
+        return seen
+
+    def _group_cns(self, payload: dict[str, Any]) -> list[str]:
+        member_of = payload.get("memberOf") or []
+        if isinstance(member_of, str):
+            member_of = [member_of]
+        return [self._cn_from_dn(dn) for dn in member_of if isinstance(dn, str)]
 
     # ------------------------------------------------------------------
     # normalize
@@ -152,10 +218,7 @@ class LdapDirectoryCollector(BaseCollector):
 
         uac = self._int_value(p.get("userAccountControl"))
         status = self._uac_to_status(uac)
-        member_of = p.get("memberOf") or []
-        if isinstance(member_of, str):
-            member_of = [member_of]
-        group_cns = [self._cn_from_dn(dn) for dn in member_of if isinstance(dn, str)]
+        group_cns = self._group_cns(p)
         is_privileged = any(g.lower() in _PRIVILEGED_GROUPS for g in group_cns)
 
         yield NormalizedEnvelope(
@@ -341,6 +404,10 @@ class LdapDirectoryCollector(BaseCollector):
         """Convert AD FILETIME (100ns since 1601) to ISO string, or return None."""
         if val is None:
             return None
+        if isinstance(val, datetime):  # ldap3 는 스키마를 읽으면 이미 datetime 으로 준다(0 → 1601-01-01)
+            if val.year <= 1601:
+                return None
+            return (val if val.tzinfo else val.replace(tzinfo=timezone.utc)).isoformat()
         try:
             ticks = int(val)
             if ticks <= 0 or ticks >= 9_223_372_036_854_775_807:

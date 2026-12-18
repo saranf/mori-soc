@@ -53,6 +53,22 @@ def _is_replayed(oidc_claims: dict[str, Any] | None) -> bool:
 
 # GitHub OIDC JWKS(공개키) 프로세스 캐시 — kid 회전 시에만 재조회.
 _OIDC_JWKS_CACHE: dict[str, Any] = {}
+_OIDC_JWKS_REFETCH_S = 60.0
+_OIDC_JWKS_LAST_FETCH: list[float] = []  # [monotonic] — 마지막 조회 시도(미인증 요청이 GitHub 조회를 연타하지 못하게)
+
+
+def _oidc_refresh_jwks(fetch: Any) -> bool:
+    """JWKS 를 다시 받는다 — 60초에 한 번까지. 새로 받는 데 성공했을 때만 캐시를 바꾼다(실패 시 옛 키 유지)."""
+    import time as _time
+
+    now = _time.monotonic()
+    if _OIDC_JWKS_LAST_FETCH and now - _OIDC_JWKS_LAST_FETCH[0] < _OIDC_JWKS_REFETCH_S:
+        return False
+    _OIDC_JWKS_LAST_FETCH[:] = [now]
+    fresh = fetch()
+    _OIDC_JWKS_CACHE.clear()
+    _OIDC_JWKS_CACHE.update(fresh)
+    return True
 
 
 def _max_findings() -> int:
@@ -155,12 +171,12 @@ def register_sources(ctx: RouteContext) -> None:
 
         try:
             if not _OIDC_JWKS_CACHE.get("keys"):
-                _OIDC_JWKS_CACHE.clear(); _OIDC_JWKS_CACHE.update(fetch_github_jwks())
+                _oidc_refresh_jwks(fetch_github_jwks)
             try:
                 return _run(_OIDC_JWKS_CACHE)
             except OidcError as exc:
-                if "no JWKS key" in str(exc):  # kid 회전 → 1회 재조회 후 재시도
-                    _OIDC_JWKS_CACHE.clear(); _OIDC_JWKS_CACHE.update(fetch_github_jwks())
+                # kid 회전 → 재조회 후 재시도(단, 60초에 한 번 — 모르는 kid 로 조회를 연타하지 못하게)
+                if "no JWKS key" in str(exc) and _oidc_refresh_jwks(fetch_github_jwks):
                     return _run(_OIDC_JWKS_CACHE)
                 raise
         except OidcError as exc:
@@ -175,7 +191,8 @@ def register_sources(ctx: RouteContext) -> None:
     def fleet_hosts_get() -> Any:
         """Fleet(PC 자산) 전용 호스트 목록 API (JSON). CSV 는 /assets?format=csv 로 일원화."""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"fleet hosts unavailable: {exc}") from exc
         return {"source": "fleet", **payload.get("fleet", {})}
@@ -185,7 +202,8 @@ def register_sources(ctx: RouteContext) -> None:
     def zabbix_hosts_get() -> Any:
         """Zabbix(서버 자산) 전용 호스트 목록 API (JSON). CSV 는 /assets?format=csv 로 일원화."""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"zabbix hosts unavailable: {exc}") from exc
         return {"source": "zabbix", **payload.get("zabbix", {})}
@@ -195,7 +213,8 @@ def register_sources(ctx: RouteContext) -> None:
     def trivy_vulnerabilities_get(format: str = "json", severity: str = "all") -> Any:
         """Trivy(취약점) 전용 취약점 목록 API. severity=critical|high|medium|low|all"""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"trivy vulnerabilities unavailable: {exc}") from exc
         trivy_data = payload.get("trivy", {})
@@ -472,6 +491,27 @@ def register_sources(ctx: RouteContext) -> None:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"code-review ingest failed: {exc}") from exc
 
+        # ── N2: 같은 레포의 이전 스캔에만 있던 미조치 finding → '새 스캔으로 대체됨' ──────
+        # 삭제·자동 해결이 아니다(고쳐졌는지 모른다). replay 는 위에서 이미 반환돼 여기 오지 않는다.
+        _cr = CodeReviewCollector(findings=findings, repo=resolved_repo)
+        finding_ids = sorted({env.entity_id for rec in _cr.collect() for env in _cr.normalize(rec)})
+        superseded_n = 0
+        try:
+            from mori_soc.services.scan_diff import supersede_previous_scans
+            _sup, _react = supersede_previous_scans(
+                get_query_service().store.alerts, ctx.triage_store, resolved_repo, set(finding_ids),
+                scan_ref=f"{resolved_repo or '?'}@{(commit or 'HEAD')[:8]}", now_iso=now_iso)
+            for _aid in _sup + _react:
+                if ctx.persist_triage:
+                    ctx.persist_triage(_aid)
+            superseded_n = len(_sup)
+            if (_sup or _react) and ctx.log_action:
+                ctx.log_action("oidc" if oidc_claims else "ingest", "CODE_REVIEW_SUPERSEDE",
+                               f"repo={resolved_repo} commit={(commit or 'HEAD')[:8]} superseded={len(_sup)} reactivated={len(_react)}")
+        except Exception:
+            # 인제스트 자체는 성공 — 대체 처리 실패는 삼키지 말고 계측(건수는 최신 스캔 기준이라 그대로 맞다).
+            _log.exception("code review supersede failed: repo=%s", resolved_repo)
+
         # ── 스캔 런 자체를 증적으로 — 0건이어도 "이 repo@commit 를 언제 스캔했다"를 남긴다 ──
         scan_recorded = False
         promoted = 0
@@ -512,7 +552,8 @@ def register_sources(ctx: RouteContext) -> None:
                       "delta_type": "code_review_scan", "cve": "",
                       "summary": f"코드 보안 리뷰 스캔: {resolved_repo or '?'}@{short} — findings {len(findings)}건{pii_note}",
                       "source": "code_review", "envelope": provenance, "received_at": now_iso,
-                      "findings_count": len(findings), "pii_seeded": pii_seeded}
+                      "findings_count": len(findings), "pii_seeded": pii_seeded,
+                      "finding_ids": finding_ids}
             from mori_soc.services.provenance import attach_provenance
             attach_provenance(record)   # 출처 태그(Semgrep=RULE·CODE / Claude=AI) — 모리다움
             try:
@@ -538,7 +579,7 @@ def register_sources(ctx: RouteContext) -> None:
         return {"ok": True, "records_collected": report.records_collected,
                 "entities_saved": report.entities_saved, "repo": resolved_repo,
                 "commit": commit or None, "pr": pr or None, "run_url": run_url or None,
-                "scan_recorded": scan_recorded, "provenance_verified": verified,
+                "scan_recorded": scan_recorded, "provenance_verified": verified, "superseded": superseded_n,
                 "evidence_promoted": promoted, "privacy_flow_seeded": pii_seeded}
 
     # ── 고객 배포용 code-review-fullscan.yml 템플릿 (UI 도움말의 "파일 예시") ───────
@@ -598,21 +639,32 @@ def register_sources(ctx: RouteContext) -> None:
         cur_env = cur_ev.get("envelope") or {}
         prev_env = (prev_ev or {}).get("envelope") or {}
 
-        def _findings_for(commit: str) -> list[dict[str, Any]]:
-            out: list[dict[str, Any]] = []
-            for a in get_query_service().store.alerts:
-                if a.source != "code_review":
-                    continue
-                rp = a.raw_payload or {}
-                prov = rp.get("_provenance") or {}
-                if str(prov.get("repo") or "") == repo and str(prov.get("commit") or "") == str(commit or ""):
-                    out.append(rp)
-            return out
+        from mori_soc.services.scan_diff import (
+            latest_scan_findings,
+            scan_of,
+            summarize_diff,
+        )
 
-        from mori_soc.services.scan_diff import summarize_diff
-        result = summarize_diff(prev_env, cur_env,
-                                _findings_for(str(prev_env.get("commit") or "")),
-                                _findings_for(str(cur_env.get("commit") or "")))
+        alerts = [a for a in get_query_service().store.alerts
+                  if a.source == "code_review" and scan_of(a)[0] == repo]
+        latest = latest_scan_findings(alerts)   # 작업 큐 건수와 같은 기준(N2)
+
+        def _findings_for(ev: dict[str, Any] | None) -> tuple[list[dict[str, Any]], bool]:
+            """그 스캔의 findings 와 '정확한 목록인지'. 같은 커밋을 여러 번 스캔해도 스캔별로 가른다."""
+            ev = ev or {}
+            ids = ev.get("finding_ids")
+            if isinstance(ids, list):           # 인제스트 때 기록한 목록 — 정확
+                want = set(ids)
+                return [a.raw_payload or {} for a in alerts if a.alert_id in want], True
+            # 목록 기록 전 스캔: 아직 그 scan_time 이 찍힌 행만 안다. 최신 스캔이면 그게 전부(정확),
+            # 이전 스캔이면 이후 스캔에 다시 나온 건이 빠져 있다(부정확 — 화면에 알린다).
+            ts = str((ev.get("envelope") or {}).get("scan_time") or "")
+            return [a.raw_payload or {} for a in (latest if ev is events[0] else alerts) if scan_of(a)[1] == ts], ev is events[0]
+
+        prev_f, prev_exact = _findings_for(prev_ev)
+        cur_f, cur_exact = _findings_for(cur_ev)
+        result = summarize_diff(prev_env, cur_env, prev_f, cur_f)
+        result["exact"] = prev_exact and cur_exact
         # envelope 기준 findings 수 델타(개별 finding 이 보존 안 돼도 항상 제공).
         result["count_delta"] = int(cur_ev.get("findings_count") or 0) - int(prev_ev.get("findings_count") or 0) if prev_ev else 0
         return {"ok": True, "repo": repo, **result}
@@ -916,14 +968,21 @@ def register_sources(ctx: RouteContext) -> None:
             raise HTTPException(status_code=503, detail="evidence requires a configured state backend")
 
         capped = max(1, min(int(limit or 200), 1000))
+        # 거른 뒤에 limit 를 건다 — 먼저 자르면 다른 종류 이벤트가 많을 때 스캔 이력이 limit 보다 적게 보였다.
+        # shortcut: 거를 때는 최근 5000건 안에서 찾는다, 이벤트가 그보다 많아지면 저장소 조회에 필터를 넘긴다.
         try:
-            events = state_repo.load_evidence_events(limit=capped)
+            events = state_repo.load_evidence_events(limit=5000 if (host or delta) else capped)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"evidence unavailable: {exc}") from exc
         if host:
             events = [e for e in events if e.get("host_id") == host]
         if delta:
             events = [e for e in events if e.get("delta_type") == delta]
+        if delta == "code_review_scan":
+            # findings_count(늘 정수) · findings_vary(같은 입력인데 결과가 다름)는 서버가 정한다(J-20)
+            from mori_soc.services.metrics import scan_event_rows
+            events = scan_event_rows(events)
+        events = events[:capped]
         return {"source": "evidence", "count": len(events), "events": events}
 
 

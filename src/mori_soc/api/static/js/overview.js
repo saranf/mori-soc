@@ -25,13 +25,22 @@
   function collectorBadges(item) {
     return U.statusBadge('collector', item.status || 'unknown', { small: true }) + (item.is_stale ? ' ' + U.statusBadge('collector', 'stale', { small: true }) : '');
   }
-  var HOST_STATUS_ORDER = { offline: 0, unknown: 1, online: 2 };   // 상태 정렬: 조치가 필요한 것부터
+  var HOST_STATUS_ORDER = { offline: 0, unknown: 1, stale: 1, online: 2 };   // 상태 정렬: 조치가 필요한 것부터
   var SEVERITY_ORDER = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4, UNKNOWN: 5 };
   function sevRank(v) { var r = SEVERITY_ORDER[String(v || 'UNKNOWN').toUpperCase()]; return r == null ? 9 : r; }
   function col(name, ko) { return tt('ui.ov.col.' + name, ko); }
   function timeCell(k) { return function (r) { return esc(fmt(r[k])); }; }
   var hostNameCol = function () {
     return { key: 'hostname', label: col('host', '호스트'), sortable: true, primary: true, cls: 'ov-host', value: function (r) { return r.hostname || r.host_id; }, render: hostCell };
+  };
+  // 위험점수 — 서버가 정한 값만(열린 취약점 위험 매트릭스 점수 1~9 의 최댓값 + 등급). 취약점 탭과 같은 'N점 · 등급' 배지.
+  // 0 = 열린 취약점 없음, null = 위험 열람 권한 없음('-').
+  var riskCol = function () {
+    return { key: 'risk_score', label: col('risk_score', '위험점수'), num: true, sortable: true, render: function (r) {
+      if (r.risk_score == null) return '-';
+      if (!r.risk_score || !r.risk_level) return esc(r.risk_score);
+      return U.statusBadge('risk', r.risk_level, { small: true, label: r.risk_score + tt('ui.ov.risk_pt', '점') + ' · ' + U.statusLabel('risk', r.risk_level) });
+    } };
   };
   function entityLabel(v) { return tt('ui.ov.entity.' + v, v || '-'); }
 
@@ -47,7 +56,7 @@
         hostNameCol(),
         { key: 'status', label: col('status', '상태'), sortable: true, value: function (r) { var s = HOST_STATUS_ORDER[r.status]; return s == null ? 9 : s; },
           render: function (r) { return U.statusBadge('host', r.status || 'unknown', { small: true }); } },
-        { key: 'risk_score', label: col('risk_score', '위험점수'), num: true, sortable: true },
+        riskCol(),
         { key: 'last_seen_at', label: col('last_seen', '마지막 확인'), cls: 'muted nowrap', render: timeCell('last_seen_at') },
       ].concat(o.extraHostCols ? o.extraHostCols() : []);
     }
@@ -135,8 +144,8 @@
       offline_hosts: [hostCols, '즉시 확인이 필요한 offline 호스트 목록입니다.', 'hosts', '표시할 호스트가 없습니다.'],
       alerts_24h: [alertCols, '최근 24시간 high / critical alert 목록입니다.', 'alerts_24h', '최근 24시간 high / critical alert가 없습니다.'],
       critical_vulns: [vulnCols, '현재 critical 취약점 목록입니다.', 'critical_vulns', 'critical 취약점이 없습니다.'],
-      sources_reporting: [sourceCols, '호스트를 보고 중인 source 목록입니다.', 'sources', '표시할 source 상태가 없습니다.'],
-      sources_healthy: [sourceCols, '최근 sync가 success인 collector 목록입니다.', 'sources', '표시할 source 상태가 없습니다.'],
+      sources_reporting: [sourceCols, '수집 기록이 있거나 호스트를 보고한 source 목록입니다.', 'sources', '표시할 source 상태가 없습니다.'],
+      sources_healthy: [sourceCols, '보고 중인 source 가운데 최근 sync가 success이고 오래되지 않은 collector 목록입니다.', 'sources', '표시할 source 상태가 없습니다.'],
       ingested_records: [ingestedCols, '저장된 엔터티 타입별 레코드 수입니다.', 'ingested', '수집된 레코드가 없습니다.'],
     };
     /** 요약 카드 key 의 상세 모달. details = 서버 overview_details */
@@ -164,8 +173,8 @@
       };
       U.table(el, [
         hostNameCol(),
-        { key: 'risk_score', label: col('risk_score', '위험점수'), num: true, sortable: true },
-        { key: 'alert_count_24h', label: col('alerts_24h', '경보 24h'), num: true, sortable: true },
+        riskCol(),
+        { key: 'alert_count_24h', label: col('alerts_24h', '경보 24h (전체 심각도)'), num: true, sortable: true },
         { key: 'critical_alert_count_24h', label: col('crit_alerts', '치명 경보'), num: true },
         { key: 'high_alert_count_24h', label: col('high_alerts', '높음 경보'), num: true },
         // .ov-vsum — 콘솔은 숫자 뒤 (치명 n · 높음 n) 를 한 줄로 (console.css)

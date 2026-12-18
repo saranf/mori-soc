@@ -131,7 +131,9 @@ def build_connectors(
             "last_sync_at": cov.get("last_sync_at"),
             # 미설정 커넥터는 "오래됨"을 겹쳐 표시하지 않는다(B13)
             "is_stale": (bool(cov.get("is_stale", False)) if cov else None) if state != "not_configured" else None,
-            "records_collected": received,
+            # 수집기 표와 같은 원값 두 개 — 예전엔 수집 0 이면 저장 수를 "레코드"로 보여 표와 달랐다
+            "records_collected": int(cov.get("records_collected") or 0),
+            "entities_saved": int(cov.get("entities_saved") or 0),
             "message": cov.get("message"),
         })
     return cards

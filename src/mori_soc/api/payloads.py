@@ -9,7 +9,6 @@ from __future__ import annotations
 import heapq
 import json
 import os
-import re
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -28,8 +27,26 @@ from mori_soc.api.templates import (
     docs_portal_default,
 )
 from mori_soc.services.intent_parser import NaturalLanguageQueryParser
+from mori_soc.services.metrics import (
+    MetricSnapshot,
+    access_record_coverage_sets,
+    asset_name_keys,
+    build_metric_snapshot,
+    hosts_without_owner,
+    is_my_asset,
+    is_scan_artifact,
+    pct_int,
+    reporting_sources,
+    source_rows,
+    to_z,
+)
+from mori_soc.services.metrics import iso_z as _isoformat
 from mori_soc.services.query_service import InMemoryQueryStore, QueryService
-from mori_soc.services.views import host_risk_summary_view, latest_host_status_view
+from mori_soc.services.views import (
+    _risk_of,
+    host_risk_summary_view,
+    latest_host_status_view,
+)
 
 
 def build_query_request(payload: Mapping[str, Any]) -> QueryRequest:
@@ -64,39 +81,47 @@ def build_dashboard_payload(
     *,
     asset_owners: Mapping[str, dict[str, Any]] | None = None,
     vuln_actions: Mapping[str, Mapping[str, Any]] | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    metrics: MetricSnapshot | None = None,
 ) -> dict[str, Any]:
+    """host_risk: ``risk_assessment.host_risk_scores`` 결과(hostname → 점수·등급). None 이면 위험 열람 권한이
+    없는 요청 — risk_score 를 None 으로 싣는다(0 은 "열린 취약점 없음"이라는 뜻이라 쓰지 않는다).
+    metrics: 요청의 지표 스냅샷(없으면 여기서 만든다) — 소스·호스트 수는 모두 여기서 읽는다."""
     store = service.store
     _owners: Mapping[str, dict[str, Any]] = asset_owners or {}
     _vuln_actions: Mapping[str, Mapping[str, Any]] = vuln_actions or {}
-    now = datetime.now(tz=timezone.utc)
-    since_24h = now - timedelta(hours=24)
-    since_12h = now - timedelta(hours=12)
-    status_rows = sorted(latest_host_status_view(store), key=_latest_status_sort_key)
-    risk_rows = host_risk_summary_view(store)
-    source_coverage = _source_coverage(store)
+    m = metrics or build_metric_snapshot(store, asset_owners=_owners, vuln_actions=_vuln_actions)
+    now = m.now
+    status_rows = sorted(latest_host_status_view(store, host_risk, m.hosts), key=_latest_status_sort_key)
+    risk_rows = host_risk_summary_view(store, host_risk=host_risk, metrics=m)
+    source_coverage, reporting, healthy = m.sources.rows, m.sources.reporting, m.sources.healthy
     hostnames = {host.host_id: host.hostname for host in store.hosts}
 
-    alerts_24h = [
-        alert for alert in store.alerts if alert.observed_at >= since_24h and alert.severity in {"high", "critical"}
-    ]
-    alerts_12h = [alert for alert in alerts_24h if alert.observed_at >= since_12h]
+    # 운영 경보(코드 리뷰 제외) 중 높음 이상 — 분류 화면과 같은 모집단(D-15)
+    alerts_24h, alerts_12h = m.alerts.high_24h, m.alerts.high_12h
+    open_all = m.vulns.severity("all")
+    hc = m.hosts.counts
     overview = {
-        "total_hosts": len(status_rows),
-        "online_hosts": sum(1 for row in status_rows if row.status == "online"),
-        "offline_hosts": sum(1 for row in status_rows if row.status == "offline"),
-        "unknown_hosts": sum(1 for row in status_rows if row.status not in {"online", "offline"}),
+        "total_hosts": hc["total"],
+        "online_hosts": hc["online"],
+        "offline_hosts": hc["offline"],
+        # 알 수 없음 ⊇ 오래된 데이터(stale_hosts) — 현재 상태를 모르는 것이라 online 으로 세지 않는다
+        "unknown_hosts": hc["unknown"],
+        "stale_hosts": hc["stale"],
         "alerts_24h": len(alerts_24h),
         "alerts_12h": len(alerts_12h),
-        "critical_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None),
-        "high_vulns": sum(1 for vuln in store.vulnerabilities if vuln.severity == "high" and vuln.resolved_at is None),
-        "sources_reporting": sum(1 for item in source_coverage if item["host_count"] > 0),
+        # 모든 소스의 열린 취약점 — /assets 의 vulns_open.all 과 같은 값(I3). Trivy 탭은 그 일부
+        "critical_vulns": open_all["critical"],
+        "high_vulns": open_all["high"],
+        # N1: 정상 수집기는 보고 중인 소스의 부분집합 — 카드가 "정상 n / 보고 중 m개 가운데" 로 읽히므로 늘 n ≤ m.
+        "sources_reporting": len(reporting),
         # 카드 부제용 실제 목록(B5) — 예전엔 JS 에 "fleet / wazuh / zabbix / trivy / host_log" 고정 문자열
-        "sources_reporting_list": [str(item.get("source")) for item in source_coverage if item["host_count"] > 0],
-        "sources_healthy": sum(1 for item in source_coverage if item["status"] == "success" and not item.get("is_stale")),
-        "ingested_records": len(store.alerts)
-        + len(store.vulnerabilities)
-        + len(store.query_results)
-        + len(store.observations),
+        "sources_reporting_list": [str(item.get("source")) for item in reporting],
+        "sources_healthy": len(healthy),
+        "sources_unhealthy": m.sources.unhealthy,
+        "ingested_records": m.sources.ingested["total"],
+        "ingested_alert_window_days": m.sources.ingested["alert_window_days"],
+        "is_empty": m.is_empty,
     }
 
     return {
@@ -107,9 +132,10 @@ def build_dashboard_payload(
             "offline_hosts": _status_detail_rows([row for row in status_rows if row.status == "offline"]),
             "alerts_24h": _alert_detail_rows(alerts_24h, hostnames, _owners),
             "critical_vulns": _critical_vuln_detail_rows(store, hostnames, _owners, _vuln_actions),
-            "sources_reporting": [item for item in source_coverage if item["host_count"] > 0],
-            "sources_healthy": [item for item in source_coverage if item["status"] == "success" and not item.get("is_stale")],
-            "ingested_records": _ingested_record_rows(store),
+            "sources_reporting": reporting,
+            "sources_healthy": healthy,
+            "ingested_records": [{"entity_type": k, "count": m.sources.ingested[k]}
+                                 for k in ("alerts", "vulnerabilities", "query_results", "observations")],
         },
         "source_coverage": source_coverage,
         "latest_status": _status_detail_rows(status_rows[:8]),
@@ -118,6 +144,7 @@ def build_dashboard_payload(
                 "host_id": row.host_id,
                 "hostname": row.hostname,
                 "risk_score": row.risk_score,
+                "risk_level": row.risk_level,
                 "alert_count_24h": row.alert_count_24h,
                 "critical_alert_count_24h": row.critical_alert_count_24h,
                 "high_alert_count_24h": row.high_alert_count_24h,
@@ -137,241 +164,51 @@ def build_pdca_payload(
     *,
     vuln_actions: Mapping[str, Mapping[str, Any]] | None = None,
     alert_triage: Mapping[str, Mapping[str, Any]] | None = None,
+    catalog: Mapping[str, Any] | None = None,
+    metrics: MetricSnapshot | None = None,
 ) -> dict[str, Any]:
-    """Compliance PDCA 대시보드용 집계 데이터를 생성한다.
+    """Compliance PDCA 대시보드용 집계 — 숫자는 모두 지표 스냅샷(services.metrics)의 pdca · categories.
 
-    `vuln_actions`/`alert_triage`가 주어지면 Trivy critical/high 취약점과
-    미해결 critical/high alerts를 pending_remediations에 source 태그와 함께 추가한다.
+    pending_remediations 는 전체 목록(통제 점검 + Trivy critical/high + 높음 이상 경보 + 코드 리뷰, source 태그).
+    catalog: 카테고리 표의 유니버스(통제 트리와 같은 병합 카탈로그). 없으면 패키지 카탈로그.
     """
-    store = service.store
-    checks = store.control_checks
-    now = datetime.now(tz=timezone.utc)
-    vuln_actions_map: Mapping[str, Mapping[str, Any]] = vuln_actions or {}
-    alert_triage_map: Mapping[str, Mapping[str, Any]] = alert_triage or {}
-
-    # Status 별 카운트
-    status_counts: dict[str, int] = {"pass": 0, "fail": 0, "warning": 0, "not_applicable": 0, "not_checked": 0}
-    for c in checks:
-        status_counts[c.status] = status_counts.get(c.status, 0) + 1
-
-    total = len(checks)
-    checked = total - status_counts["not_checked"] - status_counts["not_applicable"]
-    pass_rate = round(status_counts["pass"] / checked * 100, 1) if checked > 0 else 0.0
-
-    # Control category 별 집계 — 카탈로그 트리와 '통제 개수'로 매칭. (핵심)
-    # 트리는 통제 개수(매핑됨/전체)를 세는데 표는 점검 '건수'를 세서 합계가 안 맞았다.
-    # → 카탈로그 통제를 기준 유니버스로 잡고, 통제별로 점검 상태를 1건으로 집계하면
-    #   섹션·도메인 total 이 트리의 분모(예: 2.보호대책 64)와 정확히 일치한다.
-    from mori_soc.services.control_catalog import load_catalog
-    _catalog = load_catalog()
-
-    # control_id → 그 통제에 달린 점검 상태들
-    _statuses_of: dict[str, list[str]] = {}
-    for c in checks:
-        _statuses_of.setdefault(c.control_id, []).append(c.status)
-
-    def _agg_status(sts: list[str]) -> str:
-        # 통제 1개의 대표 상태: 실패 > 경고 > 통과 > 미적용 > 미점검 우선순위
-        if not sts:
-            return "not_checked"
-        for s in ("fail", "warning", "pass", "not_applicable"):
-            if s in sts:
-                return s
-        return "not_checked"
-
-    by_category: dict[str, dict[str, int]] = {}
-    cat_fw: dict[str, str] = {}
-    cat_dom: dict[str, str] = {}
-    for cc in _catalog.get("controls", []):
-        cid = str(cc.get("id", ""))
-        sec = cc.get("section") or cc.get("domain") or (cid.rsplit(".", 1)[0] if "." in cid else cid)
-        dom = cc.get("domain") or sec
-        cat_fw.setdefault(sec, cc.get("framework", ""))
-        cat_dom.setdefault(sec, dom)
-        bucket = by_category.setdefault(sec, {"pass": 0, "fail": 0, "warning": 0, "not_applicable": 0, "not_checked": 0, "total": 0})
-        bucket[_agg_status(_statuses_of.get(cid, []))] += 1
-        bucket["total"] += 1
-
-    def _sort_key(cat: str):
-        # 프레임워크(ISMS-P 먼저) → 섹션 번호 자연 정렬 ("2.5"가 "2.10"보다 앞)
-        fw_rank = 0 if cat_fw.get(cat, "") == "isms-p" else 1
-        head = cat.split(" ", 1)[0]  # "2.5" 또는 "A.8"
-        key = [(0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"[.\-]", head)]
-        return (fw_rank, key)
-
-    categories = [
-        {"category": cat, "framework": cat_fw.get(cat, ""), "domain": cat_dom.get(cat, cat), **counts}
-        for cat, counts in sorted(by_category.items(), key=lambda kv: _sort_key(kv[0]))
-    ]
-
-    # 미조치 항목 (fail + warning, remediation_due_at 기준 정렬)
-    pending: list[dict[str, Any]] = []
-    for c in checks:
-        if c.status in {"fail", "warning"}:
-            pending.append({
-                "check_id": c.check_id,
-                "control_id": c.control_id,
-                "entity_type": c.entity_type,
-                "entity_id": c.entity_id,
-                "status": c.status,
-                "checked_at": _isoformat(c.checked_at),
-                "owner": c.owner or "",
-                "note": c.note or "",
-                "remediation_due_at": _isoformat(c.remediation_due_at) if c.remediation_due_at else None,
-                "overdue": c.remediation_due_at is not None and c.remediation_due_at < now and c.resolved_at is None,
-                "source": "control_check",
-            })
-
-    # ── Trivy critical/high 취약점 → 미조치 ───────────────────────────────────
-    hostnames = {h.host_id: h.hostname for h in store.hosts}
-    trivy_high_count = 0
-    for v in store.vulnerabilities:
-        if v.source != "trivy" or v.severity not in {"critical", "high"}:
-            continue
-        if v.resolved_at is not None:
-            continue
-        action = vuln_actions_map.get(v.vuln_id, {})
-        ex_until_str = str(action.get("exception_until", "")).strip()
-        ex_active = False
-        if ex_until_str:
-            try:
-                ex_dt = datetime.fromisoformat(ex_until_str.replace("Z", "+00:00"))
-                if ex_dt.tzinfo is None:
-                    ex_dt = ex_dt.replace(tzinfo=timezone.utc)
-                ex_active = ex_dt > now
-            except ValueError:
-                ex_active = False
-        if ex_active:
-            continue
-        plan_target_str = str(action.get("plan_target_date", "")).strip()
-        due_dt = None
-        if plan_target_str:
-            try:
-                due_dt = datetime.fromisoformat(plan_target_str.replace("Z", "+00:00"))
-                if due_dt.tzinfo is None:
-                    due_dt = due_dt.replace(tzinfo=timezone.utc)
-            except ValueError:
-                due_dt = None
-        cve_label = v.cve or v.vuln_id
-        pkg_label = f" · {v.package_name}" if v.package_name else ""
-        pending.append({
-            "check_id": v.vuln_id,
-            "control_id": "A.8.8",
-            "entity_type": "host",
-            "entity_id": hostnames.get(v.host_id, v.host_id),
-            "status": "fail" if v.severity == "critical" else "warning",
-            "checked_at": _isoformat(v.detected_at) if v.detected_at else None,
-            "owner": str(action.get("plan_updated_by", "") or ""),
-            "note": f"{cve_label} ({v.severity}){pkg_label}",
-            "remediation_due_at": _isoformat(due_dt) if due_dt else None,
-            "overdue": due_dt is not None and due_dt < now,
-            "source": "trivy",
-        })
-        trivy_high_count += 1
-
-    # ── 미해결 critical/high alerts → 미조치 (최근 7일) ───────────────────────
-    # code_review(SDLC) findings 는 인프라 경보와 분리 집계 — 개발보안(2.8) 증적 공백.
-    alert_window_start = now - timedelta(days=7)
-    alert_high_count = 0
-    code_review_high_count = 0
-    for a in store.alerts:
-        if a.severity not in {"critical", "high"}:
-            continue
-        # 운영 경보는 최근 7일만, 정적 코드 결함(code_review)은 시간이 지나도 미조치면 공백(B6) —
-        # 트리아지 화면에서도 빠지므로 7일 창까지 적용하면 어디에도 남지 않았다.
-        if a.source != "code_review" and a.observed_at < alert_window_start:
-            continue
-        triage = alert_triage_map.get(a.alert_id, {})
-        if str(triage.get("status", "")).strip() == "resolved":
-            continue
-        is_code_review = a.source == "code_review"
-        pending.append({
-            "check_id": a.alert_id,
-            "control_id": "2.8.1" if is_code_review else "A.5.24",
-            "entity_type": "application" if is_code_review else "host",
-            "entity_id": hostnames.get(a.host_id or "", a.host_id or "-"),
-            "status": "fail" if a.severity == "critical" else "warning",
-            "checked_at": _isoformat(a.observed_at),
-            "owner": str(triage.get("analyst", "") or ""),
-            "note": f"[{a.source}] {a.message}",
-            "remediation_due_at": None,
-            "overdue": False,
-            "source": "code_review" if is_code_review else "alert",
-        })
-        if is_code_review:
-            code_review_high_count += 1
-        else:
-            alert_high_count += 1
-
-    pending.sort(key=lambda x: (0 if x["overdue"] else 1, x.get("remediation_due_at") or "9999"))
-
-    # PDCA 단계 매핑 — Trivy/Alert 미조치도 Do 단계에 포함
-    pdca = {
-        "plan": status_counts["not_checked"],
-        "do": status_counts["warning"] + status_counts["fail"] + trivy_high_count + alert_high_count + code_review_high_count,
-        "check": checked,
-        "act": status_counts["pass"],
-    }
-
+    m = metrics or build_metric_snapshot(service.store, vuln_actions=vuln_actions, alert_triage=alert_triage,
+                                         catalog=catalog)
+    p = m.pdca
     return {
-        "generated_at": _isoformat(now),
-        "total_checks": total,
-        "status_counts": status_counts,
-        "pass_rate": pass_rate,
-        "pdca": pdca,
-        "categories": categories,
-        "pending_remediations": pending,
-        "pending_count": len(pending),
-        "overdue_count": sum(1 for p in pending if p["overdue"]),
-        "pending_sources": {
-            "control_check": sum(1 for p in pending if p["source"] == "control_check"),
-            "trivy": trivy_high_count,
-            "alert": alert_high_count,
-            "code_review": code_review_high_count,
-        },
+        "generated_at": _isoformat(m.now),
+        "total_checks": p.total_checks,
+        "status_counts": dict(p.status_counts),
+        "status_pct": dict(p.status_pct),
+        "pass_rate": p.pass_rate,
+        "readiness_pct": p.readiness_pct,
+        "weakness_pct": p.weakness_pct,
+        "pdca": dict(p.phases),
+        "categories": m.categories,
+        "pending_remediations": list(p.pending),
+        "pending_count": p.pending_count,
+        "overdue_count": p.overdue_count,
+        "pending_sources": dict(p.pending_sources),
     }
 
 
-def access_record_coverage_sets(server_ids: "set[str]", log_source_ids: "set[str]") -> "tuple[set[str], set[str]]":
-    """(접속기록 소스가 붙은 서버, 안 붙은 서버) — 접속기록 커버리지 대사의 순수 로직.
-
-    MORI다운 판단: raw 로그를 들지 않고 자산 인벤토리 × 로그 소스만으로 '어느 서버가
-    접속기록을 안 남기나'를 가려낸다(안전조치 제8조 / ISMS-P 2.9.4).
-    """
-    s = set(server_ids)
-    ls = set(log_source_ids)
-    return s & ls, s - ls
-
-
-def asset_name_keys(store: InMemoryQueryStore) -> set[str]:
-    """자산을 가리키는 이름들(호스트명·host_id·소스 별칭, 소문자) — 계정 수집 호스트↔자산 대사용(B16)."""
-    keys = {str(h.hostname).strip().lower() for h in store.hosts if h.hostname}
-    keys |= {str(h.host_id).strip().lower() for h in store.hosts}
-    all_ids = {h.host_id for h in store.hosts}
-    keys |= {str(a.alias_value).strip().lower() for a in store.host_aliases if a.host_id in all_ids and a.alias_value}
-    return keys
-
-
-def build_crosscheck_payload(service: QueryService, account_hosts: Any = None) -> dict[str, Any]:
+def build_crosscheck_payload(service: QueryService, account_hosts: Any = None,
+                             metrics: MetricSnapshot | None = None) -> dict[str, Any]:
     """소스 간 교차 검증 데이터를 생성한다.
 
     account_hosts: 계정 수집(/ingest/accounts·Fleet)으로 들어온 호스트 키들. 어떤 자산과도 이름이 맞지
     않으면 '미매핑 자산'에 포함한다(B16 — 예전엔 계정이 자산과 연결되지 않아도 미매핑 0).
+    미매핑·접속기록 집합은 지표 스냅샷(reconciliation) — 작업 큐 타일과 같은 값.
     """
     store = service.store
-    now = datetime.now(tz=timezone.utc)
-
-    # Host IDs grouped by source (실제 등록된 호스트만)
-    all_host_ids = {h.host_id for h in store.hosts}
-    source_host_ids: dict[str, set[str]] = {}
-    for alias in store.host_aliases:
-        if alias.host_id in all_host_ids:
-            source_host_ids.setdefault(alias.source, set()).add(alias.host_id)
+    m = metrics or build_metric_snapshot(store, account_hosts=account_hosts)
+    now = m.now
+    rec = m.reconciliation
+    all_host_ids = rec.all_host_ids   # 같은 호스트명 1대 — 대표 host_id (대시보드 "전체 호스트"와 같은 수, D-18)
+    canon = rec.canonical_of
     hostnames = {h.host_id: h.hostname for h in store.hosts}
-    fleet_ids = source_host_ids.get("fleet", set())
-    zabbix_ids = source_host_ids.get("zabbix", set())
-    trivy_ids = source_host_ids.get("trivy", set())
-    wazuh_ids = source_host_ids.get("wazuh", set())
+    fleet_ids = rec.by_source.get("fleet", set())
+    zabbix_ids = rec.by_source.get("zabbix", set())
 
     # 1) Zabbix vs Fleet
     zabbix_only = zabbix_ids - fleet_ids
@@ -379,37 +216,26 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None) -
     zabbix_fleet_both = zabbix_ids & fleet_ids
 
     # 2) Source coverage vs total hosts
-    any_source = set()
-    for ids in source_host_ids.values():
-        any_source |= ids
-    no_source = all_host_ids - any_source
-    known_names = asset_name_keys(store)
-    account_unmapped = sorted({str(h) for h in (account_hosts or []) if str(h).strip().lower() not in known_names})
+    any_source, no_source, account_unmapped = rec.covered, rec.no_source, rec.account_unmapped
 
     # 3) Vuln hosts vs recent observation hosts (30d)
     since_30d = now - timedelta(days=30)
-    vuln_host_ids = {v.host_id for v in store.vulnerabilities}
+    vuln_host_ids = {canon.get(v.host_id, v.host_id) for v in store.vulnerabilities}
     # 실제 등록된 호스트에 대한 관측만 카운트 (고아 observation 제외)
-    recent_obs_ids = {o.host_id for o in store.observations if o.observed_at >= since_30d and o.host_id in all_host_ids}
+    recent_obs_ids = {canon[o.host_id] for o in store.observations if o.observed_at >= since_30d and o.host_id in canon}
     vuln_no_obs = vuln_host_ids - recent_obs_ids
-
-    # 4) LDAP accounts vs host owners (if any directory accounts exist)
-    ldap_accounts = {a.username for a in store.directory_accounts}
 
     # 5) 접속기록 소스 커버리지 — in-scope 서버 중 접속기록 로그 소스(Wazuh/Loki/host_log)가
     #    안 붙은 서버 = 접속기록 미수집 의심. MORI다움: raw 로그 없이 '어디가 비었나'를 증명.
-    server_ids = zabbix_ids | {h for h in all_host_ids if h.startswith("server-")}
-    log_source_ids = (source_host_ids.get("wazuh", set())
-                      | source_host_ids.get("loki", set())
-                      | source_host_ids.get("host_log", set()))
-    access_covered, access_uncovered = access_record_coverage_sets(server_ids, log_source_ids)
+    server_ids, access_covered, access_uncovered = rec.server_ids, rec.access_covered, rec.access_uncovered
 
     # Sources per host for detail
     sources_per_host: dict[str, list[str]] = {}
     for alias in store.host_aliases:
-        sources_per_host.setdefault(alias.host_id, [])
-        if alias.source not in sources_per_host[alias.host_id]:
-            sources_per_host[alias.host_id].append(alias.source)
+        hid = canon.get(alias.host_id, alias.host_id)
+        sources_per_host.setdefault(hid, [])
+        if alias.source not in sources_per_host[hid]:
+            sources_per_host[hid].append(alias.source)
 
     def _host_row(hid: str) -> dict[str, Any]:
         return {"host_id": hid, "hostname": hostnames.get(hid, hid), "sources": sources_per_host.get(hid, [])}
@@ -435,7 +261,7 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None) -
                 "description": "모든 수집 소스에서 한 번도 관측되지 않은 자산을 찾습니다.",
                 "total_hosts": len(all_host_ids),
                 "covered_hosts": len(any_source),
-                "uncovered_hosts": len(no_source) + len(account_unmapped),
+                "uncovered_hosts": rec.unmapped_assets,
                 # 계정 수집 호스트 중 자산과 연결 안 된 것(호스트명이 Zabbix/Fleet 자산명과 다름) — B16
                 "account_unmapped_count": len(account_unmapped),
                 "account_unmapped": account_unmapped[:50],
@@ -468,7 +294,9 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None) -
                 "title": "LDAP/AD 계정 현황",
                 "description": "디렉터리 계정 수와 권한 바인딩 현황을 요약합니다.",
                 "total_accounts": len(store.directory_accounts),
-                "privileged_accounts": sum(1 for a in store.directory_accounts if a.is_privileged),
+                "privileged_accounts": (dir_priv := sum(1 for a in m.directory if a["is_privileged"])),
+                # 같은 값의 분명한 이름 — 계정 탭의 "특권"(로컬 계정, local_privileged)과 다른 모집단(D-21)
+                "directory_privileged_accounts": dir_priv,
                 "total_privilege_bindings": len(store.privilege_bindings),
                 "total_group_memberships": len(store.group_memberships),
             },
@@ -481,31 +309,25 @@ def build_assets_payload(
     owners: dict[str, dict[str, Any]] | None = None,
     plans: dict[str, dict[str, Any]] | None = None,
     vuln_actions: dict[str, dict[str, Any]] | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    metrics: MetricSnapshot | None = None,
+    profile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """host_risk: build_dashboard_payload 와 같은 뜻(None = 위험 열람 권한 없음 → risk_score None).
+    profile: 요청한 사용자의 프로필(담당 서버 · 표시 이름) — 행마다 is_mine 과 "내 서버" 요약(mine)을 싣는다.
+    취약점 건수 · 조치 상태(remediation_state · remediation_counts)는 지표 스냅샷의 vulns.
+
+    PC·서버 목록과 그 합계는 지표 스냅샷(hosts)을 따른다 — 같은 호스트명은 1대, 호스트 1대는 한 종류에만
+    (PC + 서버 + 기타 = 대시보드 "전체 호스트"). 상태도 스냅샷의 값(소스가 오래되면 stale)."""
     from mori_soc.services.asset_classifier import classify_server_as_dict
 
     owners = owners or {}
     plans = plans or {}
     vuln_actions = vuln_actions or {}
     store = service.store
-    now = datetime.now(tz=timezone.utc)
-
-    # Build sets of host IDs by source using aliases
-    fleet_host_ids: set[str] = set()
-    zabbix_host_ids: set[str] = set()
-    for alias in store.host_aliases:
-        if alias.source == "fleet":
-            fleet_host_ids.add(alias.host_id)
-        elif alias.source == "zabbix":
-            zabbix_host_ids.add(alias.host_id)
-
-    # Also classify by host_id prefix for hosts without aliases
-    for host in store.hosts:
-        hid = host.host_id
-        if hid.startswith("pc-") and hid not in fleet_host_ids and hid not in zabbix_host_ids:
-            fleet_host_ids.add(hid)
-        elif hid.startswith("server-") and hid not in zabbix_host_ids and hid not in fleet_host_ids:
-            zabbix_host_ids.add(hid)
+    m = metrics or build_metric_snapshot(store, asset_owners=owners, vuln_actions=vuln_actions, host_plans=plans)
+    now = m.now
+    hm, vm = m.hosts, m.vulns
 
     hostnames = {h.host_id: h.hostname for h in store.hosts}
     # 호스트마다 전체 목록을 다시 훑지 않게 한 번에 묶는다(호스트 100 × 결과 5만 = 요청당 500만 회였다).
@@ -517,9 +339,7 @@ def build_assets_payload(
 
     # Fleet hosts (PC assets) — PC는 자산 분류 불필요, 담당자만 표시
     fleet_hosts = []
-    for host in store.hosts:
-        if host.host_id not in fleet_host_ids:
-            continue
+    for host in hm.of_kind("pc"):
         qr_count = qr_counts[host.host_id]
         owner_info = owners.get(host.hostname, {})
         plan = plans.get(host.host_id, {})
@@ -529,24 +349,24 @@ def build_assets_payload(
             "asset_type": "PC",
             "platform": host.platform or "-",
             "primary_ip": host.primary_ip or "-",
-            "status": host.status,
-            "risk_score": host.risk_score,
+            "status": hm.status_of[host.host_id],
+            "sources": hm.sources_of.get(host.host_id, []),
+            "risk_score": _risk_of(host_risk, host.hostname)[0],
+            "risk_level": _risk_of(host_risk, host.hostname)[1],
             "last_seen_at": _isoformat(host.last_seen_at) if host.last_seen_at else None,
             "query_result_count": qr_count,
             "owner": owner_info.get("owner", ""),
             "team": owner_info.get("team", ""),
-            "exception_until": owner_info.get("exception_until", ""),
+            "is_mine": is_my_asset(host.hostname, owner_info.get("owner"), profile),
+            "exception_until": to_z(owner_info.get("exception_until", "")),
             "exception_reason": owner_info.get("exception_reason", ""),
-            "action_plan": plan.get("text", ""),
-            "action_target_date": plan.get("target_date", ""),
+            **_host_plan_fields(plan, m),
         })
     fleet_hosts.sort(key=lambda h: (h["status"] != "offline", h["hostname"]))
 
     # Zabbix hosts (Server assets) — 호스트명 기반 자동 분류 + 담당자
     zabbix_hosts = []
-    for host in store.hosts:
-        if host.host_id not in zabbix_host_ids:
-            continue
+    for host in hm.of_kind("server"):
         obs = sorted(zbx_obs.get(host.host_id, []), key=lambda o: o.observed_at, reverse=True)
         classification = classify_server_as_dict(host.hostname)
         owner_info = owners.get(host.hostname, {})
@@ -564,18 +384,20 @@ def build_assets_payload(
             "iso27001_control": classification.get("iso27001_control", ""),
             "platform": host.platform or "-",
             "primary_ip": host.primary_ip or "-",
-            "status": host.status,
-            "risk_score": host.risk_score,
+            "status": hm.status_of[host.host_id],
+            "sources": hm.sources_of.get(host.host_id, []),
+            "risk_score": _risk_of(host_risk, host.hostname)[0],
+            "risk_level": _risk_of(host_risk, host.hostname)[1],
             "last_seen_at": _isoformat(host.last_seen_at) if host.last_seen_at else None,
             "latest_metric": obs[0].metric_name if obs else None,
             "latest_value": obs[0].metric_value if obs else None,
             "observation_count": len(obs),
             "owner": owner_info.get("owner", ""),
             "team": owner_info.get("team", ""),
-            "exception_until": owner_info.get("exception_until", ""),
+            "is_mine": is_my_asset(host.hostname, owner_info.get("owner"), profile),
+            "exception_until": to_z(owner_info.get("exception_until", "")),
             "exception_reason": owner_info.get("exception_reason", ""),
-            "action_plan": plan.get("text", ""),
-            "action_target_date": plan.get("target_date", ""),
+            **_host_plan_fields(plan, m),
         })
     zabbix_hosts.sort(key=lambda h: (
         {"상": 0, "중": 1, "하": 2}.get(h["importance"], 1),
@@ -587,8 +409,8 @@ def build_assets_payload(
     vuln_by_host: dict[str, dict] = {}
     vuln_lists: dict[str, list[dict[str, Any]]] = {}
     sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
-    for vuln in store.vulnerabilities:
-        if vuln.source != "trivy" or vuln.resolved_at is not None:  # 재스캔에서 사라진(조치된) 건 제외
+    for vuln in vm.open:   # 열린 취약점만 — 재스캔에서 사라진(조치된) 건 제외
+        if vuln.source != "trivy":
             continue
         hid = vuln.host_id
         if hid not in vuln_by_host:
@@ -602,10 +424,14 @@ def build_assets_payload(
                 "total": 0,
                 "latest_cve": None,
                 "latest_detected_at": None,
-                "action_plan": plan.get("text", ""),
-                "action_target_date": plan.get("target_date", ""),
+                # 호스트 위험점수 — PC·서버 표와 같은 서버 값(모든 소스의 최댓값). 권한 밖이면 None
+                "risk_score": _risk_of(host_risk, hostname_val)[0],
+                "risk_level": _risk_of(host_risk, hostname_val)[1],
+                "owner": owner_info.get("owner", ""),
+                "is_mine": is_my_asset(hostname_val, owner_info.get("owner"), profile),
+                **_host_plan_fields(plan, m),
                 "action_updated_by": plan.get("updated_by", ""),
-                "exception_until": owner_info.get("exception_until", ""),
+                "exception_until": to_z(owner_info.get("exception_until", "")),
             }
             vuln_lists[hid] = []
         entry = vuln_by_host[hid]
@@ -617,6 +443,9 @@ def build_assets_payload(
             entry["latest_cve"] = vuln.cve
         action = vuln_actions.get(vuln.vuln_id, {})
         vuln_lists[hid].append({
+            # 조치 상태는 서버 값(metrics.remediation_state) — CVE 에 값이 없으면 호스트 단위 계획·예외(host_level)
+            "remediation_state": vm.state_of[vuln.vuln_id],
+            "remediation_host_level": vuln.vuln_id in vm.host_level,
             "vuln_id": vuln.vuln_id,
             "cve": vuln.cve or "",
             "severity": sev,
@@ -625,12 +454,12 @@ def build_assets_payload(
             "fixed_version": vuln.fixed_version or "",
             "detected_at": _isoformat(vuln.detected_at) if vuln.detected_at else "",
             "plan_text": action.get("plan_text", ""),
-            "plan_target_date": action.get("plan_target_date", ""),
+            "plan_target_date": to_z(action.get("plan_target_date", "")),
             "plan_updated_by": action.get("plan_updated_by", ""),
-            "exception_until": action.get("exception_until", ""),
+            "exception_until": to_z(action.get("exception_until", "")),
             "exception_reason": action.get("exception_reason", ""),
             "exception_updated_by": action.get("exception_updated_by", ""),
-            "action_updated_at": action.get("updated_at", ""),
+            "action_updated_at": to_z(action.get("updated_at", "")),
         })
 
     trivy_rows = sorted(vuln_by_host.values(), key=lambda r: (-r["critical"], -r["high"], -r["total"]))
@@ -650,29 +479,47 @@ def build_assets_payload(
         row["vuln_exceptions_count"] = exceptions_count
         row["has_vuln_plans"] = plans_count > 0
         row["has_vuln_exceptions"] = exceptions_count > 0
+        # 조치 계획이나 예외가 적힌(호스트 단위 포함) 취약점 수 — "내 서버 조치율"의 분자
+        row["actioned"] = sum(1 for v in vlist if v["remediation_state"] != "no_plan")
+
+    trivy_open = vm.severity("trivy")
+    mine_rows = [r for r in trivy_rows if r["is_mine"] and r["total"] > 0]
+    mine_total, mine_done = sum(r["total"] for r in mine_rows), sum(r["actioned"] for r in mine_rows)
 
     return {
         "generated_at": _isoformat(now),
-        "fleet": {
-            "hosts": fleet_hosts,
-            "total": len(fleet_hosts),
-            "online": sum(1 for h in fleet_hosts if h["status"] == "online"),
-            "offline": sum(1 for h in fleet_hosts if h["status"] == "offline"),
-        },
-        "zabbix": {
-            "hosts": zabbix_hosts,
-            "total": len(zabbix_hosts),
-            "online": sum(1 for h in zabbix_hosts if h["status"] == "online"),
-            "offline": sum(1 for h in zabbix_hosts if h["status"] == "offline"),
-        },
+        # 수집된 호스트 전체(같은 호스트명 1대) — 대시보드 "전체 호스트"와 같은 값. by_kind: pc + server + other = total
+        "hosts": {**hm.counts, "by_kind": hm.by_kind},
+        "fleet": {"hosts": fleet_hosts, **hm.by_kind["pc"]},
+        "zabbix": {"hosts": zabbix_hosts, **hm.by_kind["server"]},
         "trivy": {
             "rows": trivy_rows,
-            "total_vulns": sum(r["total"] for r in trivy_rows),
-            "critical": sum(r["critical"] for r in trivy_rows),
-            "high": sum(r["high"] for r in trivy_rows),
+            "total_vulns": trivy_open["total"],
+            "critical": trivy_open["critical"],
+            "high": trivy_open["high"],
             "affected_hosts": len(trivy_rows),
+            # Trivy Critical/High 를 조치 상태별로 — 조치 화면 KPI 가 이 값을 그대로 표시한다(J-23)
+            "remediation_counts": dict(vm.remediation_counts),
+        },
+        # 열린 취약점 수(소스별 · all = 모든 소스) — 대시보드 "Critical 취약점"은 all, Trivy 탭은 trivy (I3)
+        "vulns_open": {src: dict(c) for src, c in vm.by_source.items()},
+        # "내 서버" — 프로필의 담당 서버이거나 담당자가 나인 자산. 조치율은 대상이 없으면 None(화면은 '–')
+        "mine": {
+            "assets": sum(1 for h in fleet_hosts if h["is_mine"]) + sum(1 for h in zabbix_hosts if h["is_mine"]),
+            "vulns_total": mine_total, "vulns_actioned": mine_done, "actioned_pct": pct_int(mine_done, mine_total),
+            "hosts": [{"hostname": r["hostname"], "host_id": r["host_id"], "total": r["total"], "done": r["actioned"],
+                       "pct": pct_int(r["actioned"], r["total"]), "critical": r["critical"], "high": r["high"]}
+                      for r in sorted(mine_rows, key=lambda r: (-r["critical"], -r["total"]))],
         },
     }
+
+
+def _host_plan_fields(plan: Mapping[str, Any], m: MetricSnapshot) -> dict[str, Any]:
+    """호스트 단위 조치 계획 칸 — 기한 지남(action_overdue)은 서버가 정한다(metrics.day_of 규칙)."""
+    from mori_soc.services.metrics import day_of
+    due = day_of(plan.get("target_date"))
+    return {"action_plan": plan.get("text", ""), "action_target_date": to_z(plan.get("target_date", "")),
+            "action_overdue": due is not None and due < m.today}
 
 
 def _assets_csv(payload: dict[str, Any], source: str) -> str:
@@ -816,93 +663,9 @@ def _query_csv_filename(intent: str) -> str:
     return f"mori-query-{safe_intent}-{timestamp}.csv"
 
 
-# ── 소스별 stale 판단 기준 (docs/collection-standards.md 기준) ──────
-_SOURCE_STALE_THRESHOLDS: dict[str, int] = {
-    "zabbix": 300,       # 5분 (서버: 30초 주기)
-    "fleet": 864000,     # 10일 (PC: 하루 1회 수집)
-    "wazuh": 600,        # 10분
-    "trivy": 604800,     # 7일
-    "ldap": 28800,       # 8시간
-    "host_log": 600,     # 10분 (기본)
-    "code_review": None,  # 푸시형·이벤트 기반(스캔할 때만 보낸다) — SLA 없음(B14)
-}
-_DEFAULT_STALE_THRESHOLD = 600  # 기준표에 없는 소스는 10분
-
-
-def is_scan_artifact(hostname: str) -> bool:
-    """호스트명이 '실제 호스트'가 아니라 **스캔 대상 아티팩트**(예: Trivy 이미지 alpine:3.19)인가.
-
-    휴리스틱: 'name:tag' 형태(콜론 뒤가 포트 숫자가 아님). 'host:8080' 같은 host:port 는 아티팩트 아님.
-    R8 — 호스트 카운트에 이미지 스캔 대상이 섞여 보이는 혼선을 표기용으로 식별(카운트는 안 바꿈).
-    """
-    name = str(hostname or "").strip()
-    if ":" not in name:
-        return False
-    tail = name.rsplit(":", 1)[1]
-    return not tail.isdigit()
-
-
-def hosts_without_owner(store: InMemoryQueryStore, owners: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """담당자가 없는 수집 자산(스캔 대상 이미지 제외) 호스트명 — 등록 자산이 아니라 수집된 전체 기준(B8)."""
-    out = set()
-    for h in store.hosts:
-        name = str(h.hostname or h.host_id or "")
-        if not name or is_scan_artifact(name):
-            continue
-        if not str((owners.get(name) or {}).get("owner") or "").strip():
-            out.add(name)
-    return sorted(out)
-
-
 def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:
-    now = datetime.now(tz=timezone.utc)
-    all_host_ids = {h.host_id for h in store.hosts}
-    hostnames_map = {h.host_id: h.hostname.lower() for h in store.hosts}
-    ordered_sources = ["fleet", "wazuh", "zabbix", "trivy", "host_log"]
-    # hostname 기준으로 중복 제거 (동일 호스트가 여러 host_id를 가질 수 있음)
-    sources: dict[str, set[str]] = {source: set() for source in ordered_sources}
-    for alias in store.host_aliases:
-        # 실제 등록된 호스트만 카운트 (고아 alias 제외)
-        if alias.host_id in all_host_ids:
-            hostname_key = hostnames_map.get(alias.host_id, alias.host_id)
-            sources.setdefault(alias.source, set()).add(hostname_key)
-    sync_map = {item.source: item for item in store.source_syncs}
-    for source in sync_map:
-        sources.setdefault(source, set())
-    rows: list[dict[str, Any]] = []
-    for source, host_ids in sources.items():
-        sync = sync_map.get(source)
-        # stale 판단: last_success_at 이 stale_threshold 이상 경과
-        stale_threshold = _SOURCE_STALE_THRESHOLDS.get(source, _DEFAULT_STALE_THRESHOLD)
-        if sync is None:
-            # 수집 기록이 한 번도 없음 = 미설정/비활성 — "오래됨"을 겹쳐 표시하지 않는다(B13)
-            is_stale = False
-        elif stale_threshold is None:
-            is_stale = False   # SLA 없는 이벤트형 소스(B14)
-        elif sync.last_success_at:
-            is_stale = (now - sync.last_success_at).total_seconds() > stale_threshold
-        else:
-            is_stale = True    # 기록은 있는데 성공이 한 번도 없음
-        rows.append(
-            {
-                "source": source,
-                "host_count": len(host_ids),
-                # R8: host_count 중 이미지 스캔 대상(아티팩트) 수 — 부가 필드(카운트 불변, 파급 없음).
-                "scan_artifacts": sum(1 for h in host_ids if is_scan_artifact(h)),
-                "status": sync.status if sync else "inactive",
-                "is_stale": is_stale,
-                "stale_threshold_seconds": stale_threshold,
-                "last_sync_at": _isoformat(sync.last_sync_at) if sync else None,
-                "last_success_at": _isoformat(sync.last_success_at) if sync else None,
-                "last_error_at": _isoformat(sync.last_error_at) if sync else None,
-                "last_error_message": getattr(sync, "last_error_message", None) if sync else None,   # B22
-                "message": sync.message if sync else None,
-                "records_collected": sync.records_collected if sync else 0,
-                "envelopes_normalized": sync.envelopes_normalized if sync else 0,
-                "entities_saved": sync.entities_saved if sync else 0,
-            }
-        )
-    return rows
+    """소스별 수집 상태 행 — services.metrics.source_rows 의 옛 이름(호출부 호환)."""
+    return source_rows(store)
 
 
 def _status_detail_rows(rows: list[Any]) -> list[dict[str, Any]]:
@@ -912,9 +675,11 @@ def _status_detail_rows(rows: list[Any]) -> list[dict[str, Any]]:
             "hostname": row.hostname,
             "status": row.status,
             "risk_score": row.risk_score,
+            "risk_level": row.risk_level,
             "last_seen_at": _isoformat(row.last_seen_at),
             "last_alert_at": _isoformat(row.last_alert_at),
             "last_observation_at": _isoformat(row.last_observation_at),
+            "sources": list(row.sources),
             "source_url": _host_source_url(row.host_id, row.hostname),
         }
         for row in rows
@@ -977,15 +742,6 @@ def _critical_vuln_detail_rows(store: InMemoryQueryStore, hostnames: Mapping[str
             "exception_updated_by": str(action.get("exception_updated_by", "") or ""),
         })
     return rows
-
-
-def _ingested_record_rows(store: InMemoryQueryStore) -> list[dict[str, Any]]:
-    return [
-        {"entity_type": "alerts", "count": len(store.alerts)},
-        {"entity_type": "vulnerabilities", "count": len(store.vulnerabilities)},
-        {"entity_type": "query_results", "count": len(store.query_results)},
-        {"entity_type": "observations", "count": len(store.observations)},
-    ]
 
 
 GRAFANA_BASE_URL = os.getenv("MORI_GRAFANA_URL", "http://localhost:13000")
@@ -1124,8 +880,8 @@ def _recommended_queries() -> list[dict[str, Any]]:
 
 
 def _latest_status_sort_key(row: Any) -> tuple[int, int, float]:
-    status_rank = {"offline": 0, "unknown": 1, "online": 2}
-    return (status_rank.get(row.status, 3), -row.risk_score, -_timestamp(row.last_seen_at))
+    status_rank = {"offline": 0, "unknown": 1, "stale": 1, "online": 2}
+    return (status_rank.get(row.status, 3), -(row.risk_score or 0), -_timestamp(row.last_seen_at))
 
 
 def _timestamp(value: datetime | None) -> float:
@@ -1134,10 +890,7 @@ def _timestamp(value: datetime | None) -> float:
     return value.timestamp()
 
 
-def _isoformat(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
 
 
 def _optional_string(value: object) -> str | None:

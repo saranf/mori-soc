@@ -28,6 +28,7 @@ from mori_soc.api.templates import (
     render_user_dashboard_html,
 )
 from mori_soc.api.templates._theme import theme_from_request
+from mori_soc.services.metrics import healthy_sources, reporting_sources
 from mori_soc.services.query_catalog import PHASE1_QUERY_CATALOG
 
 logger = logging.getLogger("mori_soc.api.pages")
@@ -117,18 +118,20 @@ def register_pages(ctx: RouteContext) -> None:
             raise HTTPException(status_code=503, detail=f"query service unavailable: {exc}") from exc
 
         # ── Source freshness summary (counts only — full detail at /dashboard/summary) ──
-        coverage_summary: dict[str, int] = {"total": 0, "healthy": 0, "stale": 0, "error": 0, "unknown": 0}
+        # healthy = "정상 수집기"(services.metrics.healthy_sources) — 콘솔 카드와 같은 정의. 나머지 행은 error → stale → unknown.
+        coverage_summary: dict[str, int] = {"total": 0, "reporting": 0, "healthy": 0, "stale": 0, "error": 0, "unknown": 0}
         try:
             coverage = _source_coverage(query_service.store)
+            healthy = {r["source"] for r in healthy_sources(coverage)}
+            coverage_summary["total"] = len(coverage)
+            coverage_summary["reporting"] = len(reporting_sources(coverage))
             for row in coverage:
-                coverage_summary["total"] += 1
-                status_val = row.get("status") or "unknown"
-                if status_val == "error":
+                if row["source"] in healthy:
+                    coverage_summary["healthy"] += 1
+                elif (row.get("status") or "unknown") == "error":
                     coverage_summary["error"] += 1
                 elif row.get("is_stale"):
                     coverage_summary["stale"] += 1
-                elif status_val in ("success", "running"):
-                    coverage_summary["healthy"] += 1
                 else:
                     coverage_summary["unknown"] += 1
         except Exception:

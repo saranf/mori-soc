@@ -425,6 +425,6 @@ class EnvelopeEntityMapper:
 
     def _host_status(self, value: object) -> str:
         status = self._string_value(value)
-        if status in {"online", "offline", "unknown"}:
+        if status in {"online", "offline", "unknown", "stale"}:
             return status
         return "unknown"

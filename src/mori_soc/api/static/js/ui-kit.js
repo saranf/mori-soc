@@ -10,7 +10,7 @@
 //   note(el, tone, text)          상태 글자 한 줄 — 알림 띠(alert) · text 가 비면 지움
 //   respDetail(res)               (async) 응답 본문 detail 글자, 없으면 'HTTP <코드>' (422 목록 detail 은 msg 를 이어 붙임)
 //   httpError(res)                (async) Error — .status · .detail · .code · .retryable(5xx · 429)
-//   remState(v, today) · REM_ORDER   취약점 조치 상태(overdue|no_plan|exception_expired|planned|exception) · 할 일 순서
+//   REM_ORDER · day(v)   취약점 조치 상태(서버 remediation_state: overdue|no_plan|exception_expired|planned|exception)의 할 일 순서 · 기한/예외일 날짜
 //   impLabel(v)                   중요도 상/중/하 → 지금 언어 글자 (ui.importance.*)
 //   tabs(nav, {attr, onShow, vertical, visible})  WAI-ARIA 탭 목록(로빙 tabindex) → show(name) 함수
 //   showDialog(el) · closeDialog(el)  <dialog> 열기(열려 있으면 다시 열지 않음) · 닫기
@@ -74,10 +74,10 @@
   }
 
   // ── KPI ───────────────────────────────────────────────
-  /** {label, value, unit, sub, tone, icon, attrs, progress(0~100 → 아래에 진행 막대)} — attrs 가 있으면 눌러지는 <button> (예: 'onclick="switchTab(\'triage\')"') */
+  /** {label, value, unit, sub, tone, icon, attrs, title(툴팁 — 숫자 읽는 법), progress(0~100 → 아래에 진행 막대)} — attrs 가 있으면 눌러지는 <button> (예: 'onclick="switchTab(\'triage\')"') */
   function kpi(o) {
     var tag = o.attrs ? 'button' : 'div';
-    return '<' + tag + ' class="ui-kpi' + (o.tone ? ' t-' + o.tone : '') + '"' + (o.attrs ? ' type="button" ' + o.attrs : '') + '>' +
+    return '<' + tag + ' class="ui-kpi' + (o.tone ? ' t-' + o.tone : '') + '"' + (o.attrs ? ' type="button" ' + o.attrs : '') + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' +
       '<span class="k">' + (o.icon ? icon(o.icon) : '') + esc(o.label) + '</span>' +
       '<span class="v">' + esc(o.value == null ? '-' : o.value) + (o.unit ? '<small>' + esc(o.unit) + '</small>' : '') + '</span>' +
       (o.sub ? '<span class="s">' + esc(o.sub) + '</span>' : '') +
@@ -488,13 +488,8 @@
       }, function () { return err; });
     });
   }
-  /** CVE 조치 상태 — v = 취약점 1건 (평평한 필드), 날짜는 YYYY-MM-DD 문자열로 비교 */
-  function remState(v, todayStr) {
-    var exc = (v.exception_until || '').slice(0, 10), due = (v.plan_target_date || '').slice(0, 10);
-    if (exc) return exc >= todayStr ? 'exception' : 'exception_expired';
-    if (v.plan_text) return due && due < todayStr ? 'overdue' : 'planned';
-    return 'no_plan';
-  }
+  /** 기한 · 예외일의 날짜 'YYYY-MM-DD' — 서버(metrics.day_of)와 같은 규칙: 값에 적힌 날짜(UTC). 조치 상태 판정은 서버 remediation_state */
+  function day(v) { return String(v || '').substring(0, 10); }
   var REM_ORDER = { overdue: 0, no_plan: 1, exception_expired: 2, planned: 3, exception: 4 };   // 할 일이 위로
   var IMP_KEY = { '상': 'high', '중': 'mid', '하': 'low' };
   /** 중요도 상/중/하 → 지금 언어 글자. 모르는 값은 그대로 */
@@ -1000,12 +995,17 @@
     });
     dockEl.hidden = false;
     document.body.classList.add('has-dock');
+    dockAway();
   }
+  // 독에 단추가 없는 패널(행 상세 · 경보 처리 …)이 열려 있으면 독을 숨긴다 — 패널 왼쪽에 붙은 독이 뒤 목록 표(좁은 화면은 패널 바닥 단추)를 가렸다(N10).
+  // 독에서 연 패널(질의 · 도움말 · 진단 …)은 눌린 단추가 있으므로 그대로 — 그 단추로 닫고 서로 바꾼다
+  function dockAway() { if (dockEl) dockEl.classList.toggle('is-away', !!openName && !dockEl.querySelector('[aria-pressed="true"]')); }
   function dockPressed() {
     if (!dockEl) return;
     dockEl.querySelectorAll('[data-dock-panel]').forEach(function (b) { b.setAttribute('aria-pressed', openName === b.getAttribute('data-dock-panel') ? 'true' : 'false'); });
     dockEl.querySelectorAll('[data-dock-help]').forEach(function (b) { b.setAttribute('aria-pressed', openName === 'help' ? 'true' : 'false'); });
     dockEl.querySelectorAll('[data-dock-slot]').forEach(function (b) { var s = SLOTS[b.getAttribute('data-dock-slot')]; if (s && s.panel) b.setAttribute('aria-pressed', openName === s.panel ? 'true' : 'false'); });
+    dockAway();
   }
   var dock = {
     render: dockRender, currentTab: currentTab,
@@ -1056,7 +1056,7 @@
     table: table, modal: modal, confirm: confirmDialog, backdropClose: backdropClose,
     ring: ring, code: code,
     safeHref: safeHref, fmtTime: fmtTime, fmtTimeCell: fmtTimeCell, today: today, note: note, respDetail: respDetail, httpError: httpError,
-    remState: remState, REM_ORDER: REM_ORDER, impLabel: impLabel, tabs: tabs, showDialog: showDialog, closeDialog: closeDialog,
+    day: day, REM_ORDER: REM_ORDER, impLabel: impLabel, tabs: tabs, showDialog: showDialog, closeDialog: closeDialog,
     range: range, menu: menu, panel: panel, dock: dock, help: help,
   };
 })();

@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from fastapi import Depends, HTTPException, Request
 
+from mori_soc.services.metrics import MetricSnapshot, build_metric_snapshot
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mori_soc.api.auth import AuthConfig
 
@@ -138,7 +140,16 @@ class RouteContext:
         cookies = getattr(request, "cookies", None)
         token = cookies.get("mori_session", "") if cookies else ""
         # truthiness 아님: 영속 세션은 로컬 dict 가 비어 있어도 DB 에 있을 수 있다.
-        return self.sessions.get(token) if token and self.sessions is not None else None
+        sess = self.sessions.get(token) if token and self.sessions is not None else None
+        # /ingest/* 는 세션 미들웨어(만료 검사)를 우회하므로 여기서도 만료를 본다.
+        if sess is not None:
+            import time
+
+            from mori_soc.api.auth import _session_expired
+            if _session_expired(sess, time.time()):
+                self.sessions.pop(token, None)
+                return None
+        return sess
 
     def revoke_user_sessions(self, username: str) -> None:
         """username 의 모든 세션 폐기 — 역할 변경·삭제·비번 재설정 즉시 권한 회수."""
@@ -229,6 +240,67 @@ class RouteContext:
         if origin and not _origin_allowed(origin, request.headers.get("host", "")):
             raise HTTPException(status_code=403, detail="CSRF: cross-origin state change blocked")
         self.require_admin_or_security(request, detail="ingest via session requires admin/security")
+
+    def host_risk(self, request: Any, store: Any = None,
+                  metrics: "Optional[MetricSnapshot]" = None) -> "Optional[dict[str, dict[str, Any]]]":
+        """호스트 위험점수(hostname → 점수·등급, 열린 취약점 위험 매트릭스 점수의 최댓값) — 지표 스냅샷의 risk.host.
+
+        위험 평가는 admin·security 전용이라 그 밖의 역할에는 None(화면은 '-'). ``metrics`` 를 주면 그 스냅샷을 쓴다.
+        """
+        if self.auth_enabled and self.session_role(request) not in ADMIN_SECURITY:
+            return None
+        return (metrics or self.metric_snapshot()).risk.host
+
+    def merged_catalog(self) -> dict[str, Any]:
+        """통제 카탈로그 병합본 — **정본은 governance**, 없으면 콘텐츠 패키지로 폴백(ADR-0001).
+
+        읽기 순서:
+          1) governance(`gov_control_definitions`) 에 통제가 있으면 그걸 구 카탈로그 모양으로
+             변환해 쓴다. 정본이 하나여야 "어느 쪽이 맞나"가 사라진다.
+          2) 아직 import 되지 않은 환경(신규 설치 등)이면 `controls_catalog.json` 으로 폴백한다.
+             빈 governance 를 사실로 내보내 "통제 0개" 화면을 만들지 않는다.
+        어느 경로든 admin/NLP 오버레이는 그대로 위에 얹는다. 구 DB 에는 쓰지 않는다(ADR-0002).
+        트리·카테고리 표·성숙도·"오늘 채울 통제"가 모두 이 한 카탈로그를 본다.
+        """
+        from mori_soc.services.control_catalog import load_catalog, merge_edits
+        from mori_soc.services.governance_catalog_adapter import load_catalog_from_repo
+        base = load_catalog()
+        governed = load_catalog_from_repo(self.state_repo, base_catalog=base)
+        return merge_edits(governed or base, self.catalog_edits or {})
+
+    def metric_snapshot(self, service: Any = None) -> MetricSnapshot:
+        """이 요청의 지표 스냅샷(services.metrics) — 화면 숫자는 모두 여기서 읽는다.
+
+        store 스냅샷 1개 + 운영 상태(조치·트리아지·담당자·증적·계정 호스트)를 묶는다. 계산은 도메인을
+        읽을 때 한 번(카탈로그도 카테고리 표를 읽을 때만 불러온다).
+        """
+        import os
+
+        from mori_soc.api.routes.settings import read_risk_doa
+        from mori_soc.repositories.postgres import _alert_window_days
+        svc = service or self.get_query_service()   # type: ignore[misc]
+        return build_metric_snapshot(
+            svc.store, vuln_actions=self.vuln_actions, alert_triage=self.triage_store,
+            asset_owners=self.asset_owners, control_evidence=self.control_evidence,
+            account_hosts=list((self.host_accounts or {}).keys()), catalog=self.merged_catalog,
+            host_accounts=self.host_accounts or {}, account_approvals=self.account_approvals or {},
+            settings=self.settings,
+            alert_window_days=_alert_window_days() if os.getenv("MORI_DATABASE_URL", "").strip() else None,
+            host_plans=self.action_plans, risk_register=self.risk_register, risk_doa=read_risk_doa(self.settings),
+            scan_events=self._scan_events,
+        )
+
+    def _scan_events(self) -> list[dict[str, Any]]:
+        """코드 리뷰 스캔 기록(증적 이벤트) — 레포별 최신 스캔 판정용. 못 읽으면 빈 목록(행의 scan_time 으로 판정).
+
+        shortcut: 최근 증적 이벤트 1000건 안의 스캔만 본다(scan-diff 와 같은 창), 그보다 오래된 스캔만 있는 레포는
+        행 기준으로 판정된다 — 이벤트가 그보다 많아지면 저장소 조회에 delta_type 필터를 넘긴다."""
+        if self.state_repo is None:
+            return []
+        try:
+            return list(self.state_repo.load_evidence_events(limit=1000))
+        except Exception:
+            return []
 
     def require_admin_or_security(self, request: Any, *, detail: str) -> Optional[str]:
         """가장 흔한 게이트({admin, security}) 축약 — 증적·개인정보·위험 조회 계열 공용."""

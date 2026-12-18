@@ -7,7 +7,11 @@ from pathlib import Path
 
 from mori_soc.api.payloads import build_crosscheck_payload
 from mori_soc.models import Host, HostAlias
-from mori_soc.services.account_recon import is_system_account, normalize_account, reconcile
+from mori_soc.services.account_recon import (
+    is_system_account,
+    normalize_account,
+    reconcile,
+)
 from mori_soc.services.query_service import InMemoryQueryStore, QueryService
 
 NOW = datetime.now(tz=timezone.utc)

@@ -32,7 +32,7 @@ jobs:
 
       - name: Start SSH agent
         if: steps.guard.outputs.run == 'true'
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387 # v0.9.0
         with:
           ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
 
@@ -58,6 +58,7 @@ jobs:
             --exclude '.env' \
             --exclude 'certs/' \
             --exclude 'reports/' \
+            --exclude 'backups/' \
             --exclude 'config/wazuh_indexer_ssl_certs/' \
             ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
 
@@ -75,11 +76,9 @@ jobs:
           ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" <<EOF
           set -e
           cd "$DEPLOY_PATH"
-          mkdir -p certs reports config/wazuh_indexer_ssl_certs
-          if [ ! -f config/wazuh_indexer_ssl_certs/root-ca.pem ]; then
-            docker compose -f generate-indexer-certs.yml run --rm generator
-          fi
+          # Wazuh 인증서는 compose 의 generate-indexer-certs 서비스(bundled/wazuh 프로필)가 멱등 생성한다.
+          mkdir -p certs reports backups config/wazuh_indexer_ssl_certs
           docker compose pull
-          docker compose up -d --remove-orphans
+          docker compose up -d --build --remove-orphans
           docker compose ps
           EOF

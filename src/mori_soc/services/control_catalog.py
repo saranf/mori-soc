@@ -88,8 +88,10 @@ def merge_edits(catalog: dict[str, Any], edits: dict[str, dict[str, Any]] | None
 
 
 def _coverage(controls: list[dict], sources: set[str]) -> dict[str, Any]:
+    """검토 완료(reviewed) 통제 중 ``sources`` 로 증적 소스가 지정된 통제 비율 — 초안은 소스가 적혀 있어도 세지 않는다."""
     total = len(controls)
-    covered = sum(1 for c in controls if set(c.get("evidence_sources") or []) & sources)
+    covered = sum(1 for c in controls
+                  if str(c.get("status", "draft")) == "reviewed" and set(c.get("evidence_sources") or []) & sources)
     pct = round(covered / total * 100, 1) if total else 0.0
     # 어떤 소스 집합으로 센 숫자인지 같이 싣는다 — lite/full 두 숫자의 차이를 화면에서 설명(B19)
     return {"total": total, "covered": covered, "pct": pct, "sources": sorted(sources)}
@@ -144,6 +146,16 @@ def maturity_summary(auto_ids: set[str] | None = None,
             "total": len(controls), "controls": per}
 
 
+def _head_counts(controls: Any) -> dict[str, int]:
+    """트리 머리 숫자 — 검토 완료 + 증적 소스 / 초안인데 증적 소스 / 전체(화면이 세지 않게 서버가 싣는다)."""
+    out = {"reviewed_mapped": 0, "draft_mapped": 0, "total": 0}
+    for c in controls:
+        out["total"] += 1
+        if c["mapped"]:
+            out["reviewed_mapped" if c["status"] == "reviewed" else "draft_mapped"] += 1
+    return out
+
+
 def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     """UI용 트리 + 커버리지 요약을 만든다."""
     cat = catalog or load_catalog()
@@ -186,11 +198,13 @@ def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
             for snode in dnode["sections"].values():
                 snode["controls"].sort(key=lambda x: _sort_key(x["id"]))
                 sections.append(snode)
-            domains.append({"domain": dnode["domain"], "sections": sections})
-        tree.append({"framework": fw, "domains": domains})
+            domains.append({"domain": dnode["domain"], "sections": sections,
+                            "counts": _head_counts(c for s in sections for c in s["controls"])})
+        tree.append({"framework": fw, "domains": domains,
+                     "counts": _head_counts(c for d in domains for s in d["sections"] for c in s["controls"])})
 
-    # 카탈로그 검토 진척도(정직성): reviewed vs draft. 커버리지 %는 reviewed+증적 연결
-    # 통제만 집계되지만, 전체 194 중 몇 %가 실제 검토됐는지를 별도로 노출한다.
+    # 카탈로그 검토 진척도(정직성): reviewed vs draft. 커버리지 %는 reviewed+증적 소스 지정
+    # 통제만 집계하고(_coverage), 전체 중 몇 %가 실제 검토됐는지를 별도로 노출한다.
     total = len(controls)
     reviewed = sum(1 for c in controls if str(c.get("status", "draft")) == "reviewed")
     return {

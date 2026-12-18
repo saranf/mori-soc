@@ -40,7 +40,7 @@
 | `platform` | text | macos/linux/windows |
 | `primary_ip` | inet/text | 대표 IP |
 | `status` | text | online/offline/unknown |
-| `risk_score` | integer | 단순 집계 기반 위험 점수 |
+| `risk_score` | integer | 쓰지 않는 옛 칸(늘 0). 화면의 호스트 위험점수는 저장하지 않고 읽을 때 계산한다 — 열린 취약점의 위험 매트릭스 점수(영향도 × 발생가능성, 1~9) 중 최댓값(`services/risk_assessment.host_risk_scores`) |
 | `first_seen_at` | timestamptz | 최초 관측 |
 | `last_seen_at` | timestamptz | 마지막 관측 |
 | `created_at` | timestamptz | 생성 시각 |

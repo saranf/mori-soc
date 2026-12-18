@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from mori_soc.api.routes.context import LOG_VIEW, RouteContext
+from mori_soc.services.evidence import is_reference_record
 
 # action_audit_log 액션 중 인증(로그인) 계열 — 통합 로그에서 별도 분류로 표시.
 _LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGOUT"}
@@ -42,7 +43,8 @@ def register_audit(ctx: RouteContext) -> None:
         logs = list(reversed(action_audit_log))
         if username:
             logs = [e for e in logs if e["username"] == username]
-        return {"logs": logs[:limit], "total": len(logs)}
+        # scope: 이 total 은 메모리에 둔 최근 창(≤2000건)의 수 — 체인 검증 건수(/admin/audit-log/verify.count)와 다른 모집단
+        return {"logs": logs[:limit], "total": len(logs), "scope": "memory_window"}
 
     @app.post("/admin/action-audit-log", tags=["Admin"])
     def record_action_audit(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -77,18 +79,24 @@ def register_audit(ctx: RouteContext) -> None:
         DB 영속 로그가 있으면 그 전체 체인을, 없으면 인메모리 최근 창을 검증한다.
         """
         from mori_soc.api.server import verify_audit_chain
+        limit = 100000
         entries = action_audit_log
         source = "memory"
         repo = getattr(ctx, "state_repo", None)
         if repo is not None:
             try:
-                persisted = repo.load_audit_events(limit=100000)
+                persisted = repo.load_audit_events(limit=limit)
                 if persisted:
                     entries, source = persisted, "db"
             except Exception:
                 pass
-        result = verify_audit_chain(entries)
+        # DB 전체를 불러왔으면(limit 미만) 첫 항목이 GENESIS·seq 1 이어야 한다(가장 오래된 행 삭제 감지).
+        full = source == "db" and len(entries) < limit
+        result = verify_audit_chain(entries, full=full)
         result["source"] = source
+        result["full"] = full   # False = 최근 창만 검증(체인 시작점 미확인)
+        # 영속 실패로 아직 체인에 못 들어간 항목 수 — 0 이 아니면 DB 장애로 기록이 보류 중이다.
+        result["unpersisted"] = len(getattr(app.state, "audit_pending", None) or [])
         # 검증 대상은 행동 감사로그(hash chain) 뿐 — 통합 이력(여러 저장소 조회)은 체인 대상이 아니다(B4)
         result["scope"] = "action_audit"
         return result
@@ -155,7 +163,7 @@ def register_audit(ctx: RouteContext) -> None:
         for c in (ctx.control_evidence or {}).values():
             ts = c.get("created_at") or c.get("collected_at")
             actor = c.get("created_by") or c.get("collected_by")
-            events.append(_ev(ts, actor, "control_evidence", f"증적 {c.get('source', '')}", c.get("control_id"), c.get("title"), "control_evidence"))
+            events.append(_ev(ts, actor, "control_evidence", f"증적 {'reference' if is_reference_record(c) else c.get('source', '')}", c.get("control_id"), c.get("title"), "control_evidence"))
 
         return events
 
@@ -192,7 +200,9 @@ def register_audit(ctx: RouteContext) -> None:
             ]
         events.sort(key=lambda e: e["ts"], reverse=True)
         total = len(events)
-        return {"logs": events[: max(0, limit)], "total": total, "categories": _LOG_CATEGORIES}
+        # scope: total 은 출처별 최근 창을 합친 수(DB 전체 건수가 아니다) — 체인 검증 건수와 비교하지 않는다(D-20 · I10)
+        return {"logs": events[: max(0, limit)], "total": total, "categories": _LOG_CATEGORIES,
+                "scope": "unified_window"}
 
 
 __all__ = ["register_audit"]

@@ -123,7 +123,8 @@ fi
 # 5) Start worker (background, optional — mori-api uses same image)
 echo ""
 echo "🔄 Starting worker (if available)..."
-docker compose up -d mori-worker 2>/dev/null || echo "   ⚠️  Worker skipped (dependency not ready — OK for demo mode)"
+# --build: 워커는 api 와 별도 이미지라 빌드 없이 올리면 예전 코드로 뜬다.
+docker compose up -d --build mori-worker || echo "   ⚠️  Worker skipped (dependency not ready — OK for demo mode)"
 
 # 5.5) Zabbix 실전 시나리오 데모 problem 생성 (best-effort)
 #      Zabbix problem → mori-worker 수집 → Alert Triage → Incident → 증적 export 를

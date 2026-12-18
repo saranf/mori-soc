@@ -18,7 +18,10 @@ class DocsPortalTests(unittest.TestCase):
             self.assertEqual(docs_portal_default(), "https://docs.example.com")
 
     def test_empty_docs_url_hides_links(self) -> None:
-        from mori_soc.api.templates import render_query_console_html, render_user_dashboard_html
+        from mori_soc.api.templates import (
+            render_query_console_html,
+            render_user_dashboard_html,
+        )
         dash = render_user_dashboard_html(docs_url="")
         self.assertNotIn("menu-docs-link", dash)
         self.assertNotIn("portal-link", dash)

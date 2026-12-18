@@ -1,5 +1,7 @@
 import json
 import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from mori_soc.collectors import ZabbixEventCollector
@@ -229,6 +231,9 @@ class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
 
     WEB_HOST = {"hostid": "10871", "host": "rohee-rohigraphy", "name": "rohee · rohigraphy.co.kr",
                 "status": "0", "active_available": "0", "interfaces": [], "httpTests": "1"}
+    FRESH = "1797520000"
+    OLD = "1790000000"  # 약 87일 전
+    NOW = datetime.fromtimestamp(1797520060, tz=timezone.utc)  # 수집 시각 — FRESH 의 60초 뒤
 
     def _run(self, hosts, items=None, item_error=None):
         collector = ZabbixEventCollector(api_url="http://zabbix.example/api_jsonrpc.php", token="api-token")
@@ -252,13 +257,65 @@ class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
 
         with patch.object(collector, "_api_call", side_effect=fake_api_call):
             records = collector._collect_api()
-        statuses = {r.payload["hostid"]: collector._normalize_host(r).normalized["status"]
+        # 수집 시각(레코드 observed_at)을 고정해 신선도 판정을 결정적으로 만든다
+        statuses = {r.payload["hostid"]: collector._normalize_host(replace(r, observed_at=self.NOW)).normalized["status"]
                     for r in records if r.record_type == "host"}
         return statuses, calls
 
+    def _status(self, *scenarios):
+        statuses, _ = self._run([self.WEB_HOST], items=[
+            {"hostid": "10871", "key_": f"web.test.fail[s{i}]", "lastvalue": value, "lastclock": clock}
+            for i, (value, clock) in enumerate(scenarios)])
+        return statuses["10871"]
+
+    def test_old_success_is_stale_not_online(self) -> None:
+        self.assertEqual(self._status(("0", self.OLD)), "stale")
+
+    def test_old_failure_is_stale_not_offline(self) -> None:
+        self.assertEqual(self._status(("2", self.OLD)), "stale")
+
+    def test_empty_failed_step_is_unknown(self) -> None:
+        self.assertEqual(self._status(("", self.FRESH)), "unknown")
+
+    def test_garbage_failed_step_is_unknown(self) -> None:
+        self.assertEqual(self._status(("abc", self.FRESH)), "unknown")
+
+    def test_combination_is_conservative(self) -> None:
+        self.assertEqual(self._status(("0", self.FRESH), ("3", self.FRESH)), "offline")
+        self.assertEqual(self._status(("abc", self.FRESH), ("3", self.FRESH)), "offline")
+        self.assertEqual(self._status(("0", self.FRESH), ("abc", self.FRESH)), "unknown")
+        self.assertEqual(self._status(("0", self.FRESH), ("0", self.OLD)), "unknown")
+        self.assertEqual(self._status(("0", self.FRESH), ("0", self.FRESH)), "online")
+
+    def test_freshness_limit_is_configurable(self) -> None:
+        collector = ZabbixEventCollector(web_scenario_stale_seconds=30)
+        payload = {"web_scenarios": [{"failed_step": "0", "lastclock": self.FRESH}]}
+        self.assertEqual(collector._web_scenario_status(payload, now=self.NOW), "stale")
+
+    def test_poller_passes_source_stale_threshold(self) -> None:
+        from mori_soc.pollers.zabbix import ZabbixPoller
+        env = {"MORI_ZABBIX_API_URL": "http://z/api", "MORI_ZABBIX_API_TOKEN": "t", "MORI_ZABBIX_STALE_SECONDS": "900"}
+        with patch.dict("os.environ", env):
+            collector = ZabbixPoller().build_collector()
+        self.assertEqual(collector._web_scenario_stale_seconds, 900)
+
+    def test_stale_host_is_not_counted_online_in_payloads(self) -> None:
+        from mori_soc.api.payloads import build_assets_payload, build_dashboard_payload
+        from mori_soc.models import Host, HostAlias
+        from mori_soc.services.query_service import InMemoryQueryStore, QueryService
+        store = InMemoryQueryStore(
+            hosts=[Host(host_id="h1", hostname="web", status="stale", last_seen_at=self.NOW)],
+            host_aliases=[HostAlias(alias_id="a1", host_id="h1", source="zabbix", alias_type="hostname", alias_value="web")],
+        )
+        overview = build_dashboard_payload(QueryService(store))["overview"]
+        self.assertEqual((overview["online_hosts"], overview["offline_hosts"], overview["unknown_hosts"]), (0, 0, 1))
+        zabbix = build_assets_payload(QueryService(store))["zabbix"]
+        self.assertEqual((zabbix["total"], zabbix["online"], zabbix["offline"]), (1, 0, 0))
+        self.assertEqual(zabbix["hosts"][0]["status"], "stale")
+
     def test_passing_web_scenario_marks_host_online(self) -> None:
         statuses, calls = self._run([self.WEB_HOST], items=[
-            {"hostid": "10871", "key_": "web.test.fail[rohigraphy.co.kr]", "lastvalue": "0", "lastclock": "1797520000"}])
+            {"hostid": "10871", "key_": "web.test.fail[rohigraphy.co.kr]", "lastvalue": "0", "lastclock": self.FRESH}])
         self.assertEqual(statuses["10871"], "online")
         self.assertIn("item.get", calls)
 

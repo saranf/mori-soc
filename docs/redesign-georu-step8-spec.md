@@ -62,7 +62,7 @@
 | API | 필드 (실제 값) |
 |---|---|
 | `GET /assets` | `generated_at` · `fleet{hosts[3], total:3, online:2, offline:1}` · `zabbix{hosts[7], total:7, online:7, offline:0}` · `trivy{rows[5], total_vulns:6, critical:2, high:2, affected_hosts:5}` |
-| 〃 `fleet.hosts[]` | `host_id · hostname · asset_type:"PC" · platform · primary_ip · status · risk_score(0~100) · last_seen_at · query_result_count · owner · team · exception_until · exception_reason · action_plan · action_target_date` — **`importance` · `category` 없음** |
+| 〃 `fleet.hosts[]` | `host_id · hostname · asset_type:"PC" · platform · primary_ip · status · risk_score(1~9 위험 매트릭스 최댓값 · 열린 취약점 없으면 0 · 위험 열람 권한 없으면 null) · risk_level · last_seen_at · query_result_count · owner · team · exception_until · exception_reason · action_plan · action_target_date` — **`importance` · `category` 없음** |
 | 〃 `zabbix.hosts[]` | 위 + `category · importance("상"\|"중"\|없음) · isms_control · iso27001_control · latest_metric · latest_value · observation_count` (`query_result_count` 없음) |
 | 〃 `trivy.rows[]` | `host_id · hostname · critical · high · medium · low · info · total · latest_cve · latest_detected_at · action_plan · action_target_date · action_updated_by · exception_until · vuln_plans_count · vuln_exceptions_count · has_vuln_plans · has_vuln_exceptions · vulns[]` — **`owner` · `team` · `importance` 없음** |
 | 〃 `vulns[]` | `vuln_id · cve · severity("critical"\|"high"\|"medium"…) · package_name · installed_version · fixed_version · detected_at · plan_text · plan_target_date · plan_updated_by · exception_until · exception_reason · exception_updated_by · action_updated_at` |

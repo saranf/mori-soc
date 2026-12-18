@@ -1087,7 +1087,8 @@ class _AccountsMock:
             if path == "/accounts/overview":
                 return self._json(route, self.overview)
             if path == "/accounts/approvals":
-                return self._json(route, {"approvals": self.approvals, "total": len(self.approvals)})
+                return self._json(route, {"approvals": self.approvals, "total": len(self.approvals),   # pending = 서버 값(metrics.pending_account_approvals)
+                                          "pending": sum(1 for a in self.approvals if a.get("status") == "pending")})
             if path == "/accounts/access-trail":
                 return self._json(route, self.trail)
             self.unknown_gets.append(path)
@@ -1587,6 +1588,24 @@ def _fake_me(role: str, tabs: list):
     return _me
 
 
+def _strip_risk(node) -> None:
+    """서버가 admin · security 밖 역할에 싣는 모양 그대로 — 행의 risk_score=None · risk_level=''(ctx.host_risk → views._risk_of)."""
+    if isinstance(node, dict):
+        if "risk_score" in node:
+            node["risk_score"], node["risk_level"] = None, ""
+        node = list(node.values())
+    for v in node if isinstance(node, list) else ():
+        _strip_risk(v)
+
+
+def _as_unprivileged(route) -> None:
+    """로그인은 admin 이라 서버가 위험점수를 싣는다 — /auth/me 만 바꾼 역할 시나리오에서는 그 역할이 실제로 받는 응답 모양으로 맞춘다
+    (서버가 실제로 빼는지는 tests/test_metric_invariants.py::test_risk_fields_do_not_reach_other_roles 가 지킨다)."""
+    data = route.fetch().json()
+    _strip_risk(data)
+    route.fulfill(status=200, content_type="application/json", body=json.dumps(data, ensure_ascii=False))
+
+
 def scenario_dashboard_roles(browser) -> None:
     for role, tabs in _ROLE_TABS.items():
         s = Session(browser)
@@ -1594,6 +1613,8 @@ def scenario_dashboard_roles(browser) -> None:
             page = s.page
 
             page.route(lambda u: urlsplit(u).path == "/auth/me", _fake_me(role, tabs))
+            if role != "security":
+                page.route(lambda u: urlsplit(u).path in ("/dashboard/summary", "/assets"), _as_unprivileged)
             seen = _home_count_requests(s)
             s.open_ui()
             page.wait_for_function(f"_currentUserRole === '{role}'")
@@ -2031,11 +2052,92 @@ def scenario_assets_filter(browser) -> None:
         s.close()
 
 
+def _dock_visible(page) -> bool:
+    """독 막대가 실제로 보이는가 — 독에 단추가 없는 패널(행 상세 · 경보 처리)이 열린 동안은 숨는다(N10)."""
+    return page.evaluate("() => { const d = document.getElementById('ui_dock'); return !!d && d.checkVisibility(); }")
+
+
+def _pin_host_status(page, pins: dict) -> None:
+    """/assets 응답에서 서버(Zabbix) 호스트의 status 만 고정한다 — 나머지는 서버 응답 그대로.
+    데모에는 실제 Zabbix 가 없어 시드 5분 뒤 소스가 stale 이 되고 호스트 상태도 (정직하게) stale 로 바뀐다 → 배지 글자 검사가 시각에 기대지 않게."""
+    def _h(route) -> None:
+        if route.request.method != "GET" or "format=csv" in route.request.url:
+            return route.continue_()
+        data = route.fetch().json()
+        seen = set()
+        for h in data["zabbix"]["hosts"]:
+            if h["hostname"] in pins:
+                h["status"] = pins[h["hostname"]]
+                seen.add(h["hostname"])
+        expect(seen == set(pins), f"/assets lacks hosts to pin: {set(pins) - seen}")
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(data, ensure_ascii=False))
+    page.route(lambda u: urlsplit(u).path == "/assets", _h)
+
+
+def _host_badge(page, table: str, hostname: str):
+    """표에서 그 호스트 행의 상태 배지 [data-status, 글자] (행이 없으면 None)."""
+    return page.evaluate("""([t, n]) => { const tr = [...document.querySelectorAll(t + ' tbody tr[data-i]')]
+        .find((r) => ((r.querySelector('strong') || {}).textContent || '').trim() === n);
+      const b = tr && tr.querySelector("[data-status^='host:']"); return b ? [b.getAttribute('data-status'), b.textContent.trim()] : null; }""", [table, hostname])
+
+
+_HOST_FIX = "db-replica"     # 고정 응답으로 여는 호스트(상태 = stale 로 고정)
+_REMED_FIX = {"hostname": _HOST_FIX, "total": 4, "buckets": {
+    "exception_expired": {"count": 0, "items": []}, "overdue": {"count": 0, "items": []},
+    "no_plan": {"count": 2, "items": [
+        {"kind": "vuln", "id": "fx-1", "label": "CVE-2026-78410", "severity": "high", "remediation_state": "no_plan", "package_name": "libssl3",
+         "installed_version": "3.0.2", "fixed_version": "3.0.13", "exception_until": "", "plan_target_date": ""},
+        {"kind": "vuln", "id": "fx-2", "label": "CVE-2026-78410", "severity": "high", "remediation_state": "no_plan", "package_name": "openssl",
+         "installed_version": "3.0.2", "fixed_version": "", "exception_until": "", "plan_target_date": ""}]},
+    "planned": {"count": 1, "items": [
+        {"kind": "vuln", "id": "fx-3", "label": "CVE-2026-00001", "severity": "critical", "remediation_state": "planned", "package_name": "curl",
+         "installed_version": "8.5.0", "fixed_version": "8.6.0", "exception_until": "", "plan_target_date": "2099-01-01T00:00:00Z"}]},
+    "alerts": {"count": 1, "items": [
+        {"kind": "alert", "id": "fx-a", "label": "disk_usage_high", "severity": "high", "exception_until": "", "plan_target_date": ""}]}}}
+_ACCT_FIX = {"host_key": _HOST_FIX, "accounts": [], "count": 0, "flagged": 0,
+             "inventory_hosts": 5, "unlinked_hosts": ["a-host", "b-host", "ubuntu"], "unlinked_total": 5}
+_HOST_FIX_TEXT = {
+    "ko": {"stale": "오래된 데이터", "kpis": ["예외 만료", "조치기한 초과", "조치 계획 없음", "조치 예정(기한 전)", "미해결 경보"],
+           "acct": "이 자산과 연결된 계정 없음 — 계정 수집 호스트명이 자산명과 다를 수 있어요(미연결 호스트: a-host, b-host, ubuntu 외 2)"},
+    "en": {"stale": "Stale data", "kpis": ["Exception expired", "Overdue", "No remediation plan", "Planned (not yet due)", "Unresolved alerts"],
+           "acct": "No accounts linked to this asset — the account collection hostname may differ from the asset name (unlinked hosts: a-host, b-host, ubuntu +2 more)"},
+}
+
+
+def _host_detail_fixture_checks(page, lang: str) -> None:
+    """서버 표(#zabbix_table)가 떠 있고 _HOST_FIX 가 stale 로 고정된 상태에서 — 오래된 데이터 배지(표 · 상세, ui kit),
+    조치현황 버킷 이름 · 줄마다 패키지/버전(N9), 미연결 계정 호스트 안내(N8), 상세 패널이 열린 동안 독 숨김(N10). 응답은 고정값 — 화면은 서버 필드만 옮긴다."""
+    want = _HOST_FIX_TEXT[lang]
+    page.route(lambda u: urlsplit(u).path == f"/dashboard/host-remediation/{_HOST_FIX}", _make_one_arg(json.dumps(_REMED_FIX)))
+    page.route(lambda u: urlsplit(u).path == f"/accounts/host/{_HOST_FIX}", _make_one_arg(json.dumps(_ACCT_FIX)))
+    b = _host_badge(page, "#zabbix_table", _HOST_FIX)
+    expect(b == ["host:stale", want["stale"]], f"stale host badge in table = {b}")
+    expect(_dock_visible(page), "dock not visible before opening the host panel")
+    _open_row(page, "#zabbix_table", _HOST_FIX)
+    _wait_shown(page, "#host_detail_modal")
+    page.wait_for_function("() => (document.getElementById('host_detail_remed')?.textContent || '').includes('libssl3')")
+    page.wait_for_function("() => !!document.querySelector('#host_detail_acct .ui-empty')")
+    st = page.evaluate("""() => ({
+      badge: (document.querySelector("#host_detail_body [data-status^='host:']") || {}).textContent || '',
+      kpis: [...document.querySelectorAll('#host_detail_remed .ui-kpi')].map((k) => [k.querySelector('.k').textContent.trim(), k.querySelector('.v').textContent.trim()]),
+      rows: [...document.querySelectorAll('#host_detail_remed .asset-remed li')].map((li) => [li.querySelector('.lbl').textContent.trim(), (li.querySelector('.mono') || {}).textContent || '']),
+      acct: document.querySelector('#host_detail_acct .ui-empty').textContent.trim() })""")
+    expect(st["badge"].strip() == want["stale"], f"stale badge in host detail = {st['badge']!r}")
+    expect(st["kpis"] == [[k, n] for k, n in zip(want["kpis"], ["0", "0", "2", "1", "1"])], f"remediation KPIs = {st['kpis']}")
+    expect(st["rows"] == [["CVE-2026-78410", "libssl3 3.0.2 → 3.0.13"], ["CVE-2026-78410", "openssl 3.0.2"],
+                          ["CVE-2026-00001", "curl 8.5.0 → 8.6.0"], ["disk_usage_high", ""]], f"remediation rows = {st['rows']}")
+    expect(want["acct"] in st["acct"], f"unlinked-accounts message = {st['acct']!r}")
+    expect(not _dock_visible(page), "dock still visible while the host detail panel is open (covers the list)")
+    _close_modal(page, "host_detail_modal")
+    expect(_dock_visible(page), "dock did not come back after closing the host panel")
+
+
 # ── 27. 호스트 상세 → 담당자 수정 (M9 → M3) ─────────────
 def scenario_assets_host_detail(browser) -> None:
     s = Session(browser)
     try:
         page = s.page
+        _pin_host_status(page, {_HOST_FIX: "stale"})   # 첫 로드 전에 고정 — /assets 는 캐시돼 나중에 걸면 안 먹는다
         _assets_open(s, "zabbix")
         remed = page.request.get(f"{BASE}/dashboard/host-remediation/db-primary").json()
         _open_row(page, "#zabbix_table", "db-primary")
@@ -2076,6 +2178,18 @@ def scenario_assets_host_detail(browser) -> None:
         expect(not _vis(page, "#owner_modal_category_row") and not _vis(page, "#owner_modal_importance_row"), "PC: category/importance rows visible")
         _cancel_modal(page, "owner_modal")
         _close_modal(page, "host_detail_modal")
+        # 로컬 계정이 비었을 때 — 수집이 정말 없으면(서버 inventory_hosts = 0) "수집된 계정 없음", 있으면 연결 안내 (N8, 서버 값 그대로)
+        acct = page.request.get(f"{BASE}/accounts/host/ops-win-01").json()
+        if not acct["count"]:
+            _open_row(page, "#fleet_table", "ops-win-01")
+            _wait_shown(page, "#host_detail_modal")
+            page.wait_for_selector("#host_detail_acct .ui-empty")
+            msg = page.inner_text("#host_detail_acct .ui-empty")
+            expect(("수집된 계정 없음" in msg) == (acct["inventory_hosts"] == 0), f"empty-accounts message {msg!r} vs inventory_hosts={acct['inventory_hosts']}")
+            _close_modal(page, "host_detail_modal")
+        # 오래된 데이터 배지 · 조치현황 패키지/버킷 · 미연결 계정 호스트 · 독 숨김 (고정 응답)
+        _assets_open(s, "zabbix")
+        _host_detail_fixture_checks(page, "ko")
         s.assert_clean()
     finally:
         s.close()
@@ -2674,6 +2788,7 @@ def scenario_assets_saves(browser) -> None:
         expect(len(mock.of("PUT", "/plan")) == 1 + n, f"bulk plan PUTs = {len(mock.of('PUT', '/plan')) - 1} (expected {n})")
         # ③ 예외 해제 — MoriUI 확인 상자: [취소] → DELETE 0, [확인] → DELETE 1, 네이티브 confirm 0번
         vid = row["vulns"][0]["vuln_id"]
+        page.wait_for_load_state("networkidle")   # ② 저장 뒤 /assets 다시 받기가 끝난 다음에 — 늦게 온 응답이 아래에서 넣은 예외일을 덮으면 [예외 해제]가 안 보인다(경합)
         page.evaluate("(id) => { for (const r of _assetCache.trivy) for (const v of (r.vulns || [])) if (v.vuln_id === id) v.exception_until = '2026-12-31'; }", vid)
         page.evaluate("(id) => openVulnActionModal(id, 'exception')", vid)
         _wait_shown(page, "#vuln_action_modal")
@@ -2756,6 +2871,14 @@ def _assets_fake() -> dict:
                       "plan_target_date": "2020-01-01" if i % 8 == 0 else ("2099-01-01" if i % 4 == 0 else ""), "plan_updated_by": "",
                       "exception_until": "2099-01-01" if i % 5 == 1 else ("2020-01-01" if i % 5 == 2 else ""),
                       "exception_reason": _XSS if i % 5 == 1 else "", "exception_updated_by": "", "action_updated_at": ""})
+    for v in vulns:      # 서버 값(metrics.remediation_state) — 화면은 이 칸만 읽는다. 날짜는 2020(지남) · 2099(남음) 뿐이라 문자열 비교로 충분
+        if v["exception_until"]:
+            v["remediation_state"] = "exception" if v["exception_until"] > "2050" else "exception_expired"
+        elif v["plan_text"]:
+            v["remediation_state"] = "overdue" if "" < v["plan_target_date"] < "2050" else "planned"
+        else:
+            v["remediation_state"] = "no_plan"
+        v["remediation_host_level"] = False
     host = {"host_id": _XSS_Q, "hostname": _XSS, "asset_type": "server", "platform": "linux", "primary_ip": "10.0.0.9", "status": "online",
             "risk_score": 50, "last_seen_at": "2026-11-28T00:00:00Z", "owner": _XSS, "team": _XSS, "category": _XSS, "importance": "상",
             "exception_until": "", "exception_reason": "", "action_plan": "", "action_target_date": ""}
@@ -2851,6 +2974,8 @@ def scenario_assets_english(browser) -> None:
     s = Session(browser, lang="en")
     try:
         page = s.page
+        # 호스트 상태는 고정값으로 — 데모 Zabbix 소스는 시드 5분 뒤 stale 이 되어 실데이터의 'Online' 은 시각에 기댄다. 배지의 영어 글자 검사는 그대로(더 엄격히: 정확히 일치)
+        _pin_host_status(page, {"db-primary": "online", _HOST_FIX: "stale"})
         _assets_open(s)
         page.wait_for_function("document.querySelectorAll('#fleet_kpis .ui-kpi').length === 3")
         for t in ("fleet", "zabbix", "trivy", "mine"):
@@ -2892,7 +3017,7 @@ def scenario_assets_english(browser) -> None:
         _wait_shown(page, "#host_detail_modal")
         page.wait_for_timeout(400)
         st = page.inner_text("#host_detail_body [data-status^='host:']") if page.locator("#host_detail_body [data-status^='host:']").count() else ""
-        expect(st == "" or "Online" in st, f"host status badge = {st!r}")
+        expect(st.strip() == "Online", f"host status badge = {st!r}")
         hits = _asset_hangul(page, "#host_detail_modal h2, #host_detail_modal h3, #host_detail_modal dt, #host_detail_modal .ui-btn, #host_detail_modal .ui-kpi .k")
         expect(not hits, f"host detail Hangul: {hits}")
         page.locator("#host_detail_body [data-host-edit]").click()
@@ -2901,8 +3026,12 @@ def scenario_assets_english(browser) -> None:
         expect(not hits, f"owner modal Hangul: {hits}")
         _cancel_modal(page, "owner_modal")
         _close_modal(page, "host_detail_modal")
-        badge = page.inner_text("#zabbix_table [data-status^='host:']")
-        expect(badge.strip() == "Online", f"host status badge in table = {badge!r}")
+        badge = _host_badge(page, "#zabbix_table", "db-primary")
+        expect(badge == ["host:online", "Online"], f"host status badge in table = {badge!r}")
+        hits = _asset_hangul(page, "#zabbix_table [data-status^='host:']")
+        expect(not hits, f"host status badges Hangul: {hits}")
+        # 오래된 데이터(Stale data) 배지 · 조치현황 패키지/버킷 · 미연결 계정 호스트 · 독 숨김 — 영어
+        _host_detail_fixture_checks(page, "en")
         s.assert_clean()
     finally:
         s.close()
@@ -3390,10 +3519,10 @@ _CMP_PF_FAKE = {
     "/privacy/flow-opts": {"route_match": False, "orm_extra": True},
 }
 _CMP_SCAN_EVENTS = {"source": "code_review_scan", "count": 2, "events": [
-    {"id": "s2", "host_id": "h", "summary": "findings 5", "received_at": "2026-11-28T10:00:00Z", "findings_count": 5, "provenance": ["CODE", "AI"],
+    {"id": "s2", "host_id": "h", "summary": "findings 5", "received_at": "2026-11-28T10:00:00Z", "findings_count": 5, "findings_vary": True, "provenance": ["CODE", "AI"],
      "envelope": {"repo": _CMP_REPO_XSS, "commit": "abcdef1234567", "tool": "claude", "verified": False, "run_url": "javascript:window.__xss=1",
                   "input_signature": "sig1", "scanner": "x", "model": "m"}},
-    {"id": "s1", "host_id": "h", "summary": "findings 3", "received_at": "2026-11-27T10:00:00Z", "findings_count": 3, "provenance": ["CODE"],
+    {"id": "s1", "host_id": "h", "summary": "findings 3", "received_at": "2026-11-27T10:00:00Z", "findings_count": 3, "findings_vary": True, "provenance": ["CODE"],
      "envelope": {"repo": _CMP_REPO_XSS, "commit": "abcdef1234567", "tool": "claude", "verified": True, "run_url": "https://github.com/acme/app/actions/runs/1",
                   "input_signature": "sig1"}}]}
 
@@ -3818,8 +3947,54 @@ def scenario_ui_panels(browser) -> None:
         page.click("dialog.ui-modal.danger[open] .ui-btn.danger")   # 버리고 넘어감
         page.wait_for_function("(t) => document.querySelector('#triage_modal .p-title').textContent.trim() !== t", arg=t2)
         expect(page.input_value("#triage_modal_note") != "phase-b guard", "edited note survived after discarding")
+        expect(not _dock_visible(page), "dock still visible while the alert panel is open (covers the list)")   # N10
         _press_escape_closes(page, "#triage_modal")
         expect(page.locator("#triage_table tbody tr[aria-current=true]").count() == 0, "aria-current row left after closing")
+        expect(_dock_visible(page), "dock did not come back after closing the alert panel")
+        # N11 — 상태를 바꿔도 바로 저장하지 않는다(요청 0 · 배지 그대로) → 고친 것으로 보고 Esc 전에 확인 → [저장] 한 번 = PATCH 1건(상태 · 메모 같이).
+        #        PATCH 는 여기서 가로채 로컬 응답(서버 쓰기 0) — 서버가 PATCH 1건에 이력 1건을 남기는지는 tests/test_qa_host_detail_triage.py
+        patches: list = []
+
+        def _triage_patch(route) -> None:
+            patches.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(status=200, content_type="application/json", body='{"alert_id": "x", "triage": {}}')
+
+        is_triage = lambda u: re.fullmatch(r"/alerts/[^/]+/triage", urlsplit(u).path) is not None   # noqa: E731
+        page.route(is_triage, _triage_patch)
+        s.local_writes = lambda req: req.method == "PATCH" and is_triage(req.url)
+        rows.first.click()
+        _wait_open(page, "triage_modal")
+        badge0 = page.get_attribute("#triage_modal_alert_info [data-status^='triage:']", "data-status")
+        new = "reviewing" if page.input_value("#triage_modal_status") != "reviewing" else "resolved"
+        page.select_option("#triage_modal_status", new)
+        page.wait_for_timeout(500)
+        expect(patches == [], f"status change saved immediately: {patches}")
+        expect(page.get_attribute("#triage_modal_alert_info [data-status^='triage:']", "data-status") == badge0, "status badge changed before saving")
+        hint = page.inner_text("#triage_modal .field:has(#triage_modal_status) .hint")
+        expect("바로 저장" not in hint and "[저장]" in hint, f"status hint = {hint!r}")
+        page.keyboard.press("Escape")                            # 상태만 고쳐도 '고친 내용' — 닫기 전에 확인
+        page.wait_for_selector("dialog.ui-modal.danger[open]")
+        page.keyboard.press("Escape")
+        page.wait_for_function("!document.querySelector('dialog[open]')")
+        expect(_ui_panel_state(page)["open"] == "alert" and page.input_value("#triage_modal_status") == new, "status edit lost after cancelling the guard")
+        page.fill("#triage_modal_note", "n11 one save")
+        page.click("#triage_modal_save")
+        page.wait_for_function("!document.getElementById('triage_modal').classList.contains('is-open')")
+        expect(len(patches) == 1 and patches[0]["status"] == new and patches[0]["note"] == "n11 one save", f"[저장] requests = {patches}")
+        # [저장 후 다음] — 역시 1건, 다음 경보로 넘어가고 그 경보는 고친 것 없음(Esc 가 확인 없이 닫음)
+        _wait_table(page, "#triage_table")
+        _data_rows(page, "#triage_table").first.click()
+        _wait_open(page, "triage_modal")
+        t3 = _ui_panel_state(page)["title"]
+        page.select_option("#triage_modal_status", "reviewing" if page.input_value("#triage_modal_status") != "reviewing" else "resolved")
+        page.click("#triage_modal_save_next")
+        page.wait_for_function("(t) => document.querySelector('#triage_modal .p-title').textContent.trim() !== t", arg=t3)
+        expect(len(patches) == 2, f"[저장 후 다음] sent {len(patches) - 1} requests (expected 1)")
+        _press_escape_closes(page, "#triage_modal")
+        expect(not page.locator("dialog[open]").count(), "guard asked after save & next although nothing was edited")
+        expect(s.local_write_seen == 2, f"intercepted writes = {s.local_write_seen} (expected 2)")
+        page.unroute(is_triage)
+        s.local_writes = None
         # 인시던트 ↓
         s.tab("incidents")
         _wait_table(page, "#incidents_list")
@@ -3928,7 +4103,9 @@ def scenario_ui_mobile_cards(browser) -> None:
         _data_rows(page, "#triage_table").first.click()
         _wait_open(page, "triage_modal")
         expect(_ui_panel_state(page)["width"] >= 388, f"panel is not full width at 390px: {_ui_panel_state(page)['width']}")
+        expect(not _dock_visible(page), "dock still floats over the full-width alert panel at 390px")   # N10 — 패널 바닥 단추를 가렸다
         _press_escape_closes(page, "#triage_modal")
+        expect(_dock_visible(page), "dock did not come back at 390px")
         s.assert_clean()
     finally:
         s.close()
@@ -4041,6 +4218,16 @@ def scenario_console_panels(browser) -> None:
         page.keyboard.press("Escape")
         _wait_panel(page, "request", False)
         expect(not page.evaluate("window.__xss"), "XSS via guide preview")
+        # N10 — 독에 단추가 없는 행 상세 패널(감사 로그)이 열린 동안 독은 숨는다(목록 표를 가리지 않게), 닫으면 돌아온다
+        s.open_admin("#logs")
+        _wait_grid(page, "#ulog_list")
+        expect(_dock_visible(page), "/admin logs: no dock")
+        _data_rows(page, "#ulog_list").first.click()
+        _wait_panel(page, "log", True)
+        expect(not _dock_visible(page), "/admin: dock still visible while the log detail panel is open")
+        page.keyboard.press("Escape")
+        _wait_panel(page, "log", False)
+        expect(_dock_visible(page), "/admin: dock did not come back after closing the log panel")
         s.assert_clean()
     finally:
         s.close()
@@ -4132,8 +4319,10 @@ def scenario_console_mobile(browser) -> None:
         _wait_panel(page, "log", True)
         st = _panel_state(page, "log")
         expect(st["w"] >= st["vw"] - 1, f"log panel @390 not full width: {st}")
+        expect(not _dock_visible(page), "/admin: dock still floats over the log panel at 390px")   # N10
         page.keyboard.press("Escape")
         _wait_panel(page, "log", False)
+        expect(_dock_visible(page), "/admin: dock did not come back at 390px")
         s.assert_clean()
     finally:
         s.close()

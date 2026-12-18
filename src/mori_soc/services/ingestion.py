@@ -36,4 +36,7 @@ class CollectorIngestionService:
             scopes = getattr(collector, "scanned_scopes", None)
             if scopes:  # 전체 스캔 결과 — 이번에 안 보인 기존 취약점은 조치된 것
                 self.repository.resolve_missing_vulnerabilities(collector.source_name, scopes)
+            seen_directory = getattr(collector, "synced_directory", None)
+            if seen_directory:  # 완전한 LDAP 동기화 — 사라진 멤버십·권한·계정 정리
+                self.repository.resolve_missing_directory(seen_directory)
         return report

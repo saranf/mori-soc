@@ -18,8 +18,15 @@ from fastapi import HTTPException, Request
 from mori_soc.api.auth import _ALL_ROLES, parse_account_view_roles
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
-from mori_soc.services.account_recon import FINDING_KINDS, normalize_account, reconcile
+from mori_soc.services.account_recon import FINDING_KINDS, normalize_account
 from mori_soc.services.csv_export import csv_streaming_response
+from mori_soc.services.metrics import (
+    account_governance,
+    dormant_days,
+    pending_account_approvals,
+    unlinked_account_hosts,
+    z_times,
+)
 
 # 계정 수집 설정(ui_settings, schema/008). admin 이 어드민 콘솔에서 조정.
 _COLLECT_ENABLED_KEY = "account_collect_enabled"   # "true"(기본) | "false"
@@ -37,6 +44,11 @@ def register_accounts_gov(ctx: RouteContext) -> None:
 
     def _require_gov(request: Request) -> str:
         ctx.require_account_view(request)  # 열람 역할은 동적(admin 이 조정)
+        return ctx.session_username(request)
+
+    def _require_gov_write(request: Request) -> str:
+        # 열람 역할(동적)은 쓰기 권한이 아니다 — 승인 등록·승인·반려·삭제는 admin/security.
+        ctx.require_admin_or_security(request, detail="계정 승인 등록·처리는 admin/security 전용입니다.")
         return ctx.session_username(request)
 
     def _require_admin(request: Request) -> str:
@@ -59,21 +71,6 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             raise HTTPException(status_code=403, detail="account collection is disabled by admin")
         ctx.require_ingest_auth(request)
 
-    def _directory() -> list[dict[str, Any]]:
-        """LDAP/AD directory accounts from the query store (ldap_sync), if any."""
-        try:
-            store = ctx.get_query_service().store
-        except Exception:
-            return []
-        out: list[dict[str, Any]] = []
-        for d in getattr(store, "directory_accounts", []) or []:
-            out.append({
-                "username": getattr(d, "username", "") or "",
-                "status": getattr(d, "status", "active") or "active",
-                "is_privileged": bool(getattr(d, "is_privileged", False)),
-            })
-        return out
-
     def _ip_list() -> list[dict[str, Any]]:
         try:
             store = ctx.get_query_service().store
@@ -91,10 +88,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         return rows
 
     def _dormant_days() -> int:
-        try:
-            return max(1, int(str(ctx.settings.get("accounts_dormant_days", "90")).strip()))
-        except (TypeError, ValueError):
-            return 90
+        return dormant_days(ctx.settings)
 
     # ── Ingest (osquery push) ─────────────────────────────────────────────────
     @app.post("/ingest/accounts", tags=["Sources"])
@@ -127,10 +121,12 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     # ── Overview (governance) ─────────────────────────────────────────────────
     def _overview() -> dict[str, Any]:
         now = datetime.now(tz=timezone.utc)
-        # 승인 완료(approved)만 이상 검출 기준선에 반영. 대기(pending) 요청은 억제하지 않음.
-        approved = [a for a in account_approvals.values() if a.get("status", "approved") == "approved"]
-        result = reconcile(host_accounts, _directory(), approved,
-                          now=now, dormant_days=_dormant_days())
+        # 대사 계산은 지표 서비스 한 곳(account_governance) — 계정/권한 리포트·월간 리포트가 같은 함수를 쓴다(N5).
+        try:
+            dir_store = ctx.get_query_service().store   # LDAP/AD 디렉터리(없으면 디렉터리 없이 대사)
+        except Exception:
+            dir_store = None
+        result = account_governance(dir_store, host_accounts, account_approvals, ctx.settings, now)
         # 계정 호스트가 자산(Zabbix/Fleet)과 이름으로 연결되는지 — 화면에 "자산 미연결" 표시(B16)
         try:
             from mori_soc.api.payloads import asset_name_keys
@@ -139,15 +135,21 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             known = None
         for row in result.get("accounts", []):
             row["asset_linked"] = None if known is None else str(row.get("host_key", "")).strip().lower() in known
+        result["asset_link"] = unlinked_account_hosts(host_accounts, known)
         result["ip_list"] = _ip_list()
         result["dormant_days"] = _dormant_days()
+        # 화면이 목록을 세지 않게 서버가 싣는다(J-18). local_privileged = privileged 의 분명한 이름 —
+        # 리포트·대사의 directory_privileged_accounts(디렉터리 계정)와 다른 모집단(D-21)
+        summary = result.setdefault("summary", {})
+        summary["pending_approvals"] = pending_account_approvals(account_approvals)
+        summary["local_privileged"] = summary.get("privileged", 0)
         return result
 
     @app.get("/accounts/overview", tags=["Accounts"])
     def accounts_overview(request: Request) -> dict[str, Any]:
         """접근권한 거버넌스 — findings + 통합 계정 목록 + IP 리스트. admin·security 전용."""
         _require_gov(request)
-        return _overview()
+        return z_times(_overview())
 
     @app.get("/accounts/access-trail", tags=["Accounts"])
     def accounts_access_trail(request: Request, limit: int = 30) -> dict[str, Any]:
@@ -172,20 +174,21 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         _require_gov(request)
         ov = _overview()
         rows = [a for a in ov["accounts"] if a["host_key"] == host_key]
+        # 계정이 0건일 때 화면이 진짜 이유를 말하게: 수집 자체가 없는지 / 수집 호스트명이 자산명과 달라 안 이어졌는지(N8)
         return {"host_key": host_key, "accounts": rows, "count": len(rows),
-                "flagged": sum(1 for a in rows if a["findings"])}
+                "flagged": sum(1 for a in rows if a["findings"]), **ov["asset_link"]}
 
     # ── Approvals allow-list ──────────────────────────────────────────────────
     @app.get("/accounts/approvals", tags=["Accounts"])
     def list_approvals(request: Request) -> dict[str, Any]:
         _require_gov(request)
         items = sorted(account_approvals.values(), key=lambda a: (a.get("username", ""), a.get("kind", "")))
-        return {"approvals": items, "total": len(items)}
+        return {"approvals": items, "total": len(items), "pending": pending_account_approvals(account_approvals)}
 
     @app.post("/accounts/approvals", tags=["Accounts"])
     def add_approval(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """허용 계정/sudo 승인 등록 {username, kind, scope?, host_key?, reason?, expires?}."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         username = str(payload.get("username", "")).strip()
         if not username:
             raise HTTPException(status_code=400, detail="username 이 필요합니다.")
@@ -212,7 +215,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
 
     @app.delete("/accounts/approvals/{approval_id}", tags=["Accounts"])
     def delete_approval(approval_id: str, request: Request) -> dict[str, Any]:
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         if approval_id not in account_approvals:
             raise HTTPException(status_code=404, detail="승인 항목을 찾을 수 없습니다.")
         rec = account_approvals.pop(approval_id)
@@ -299,7 +302,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     @app.post("/accounts/approvals/{approval_id}/approve", tags=["Accounts"])
     def approve_request(approval_id: str, request: Request) -> dict[str, Any]:
         """대기 요청 승인 (admin·보안). status→approved 로 전환하면 이상 검출에서 제외."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         rec = account_approvals.get(approval_id)
         if not rec:
             raise HTTPException(status_code=404, detail="요청을 찾을 수 없습니다.")
@@ -315,7 +318,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     @app.post("/accounts/approvals/{approval_id}/reject", tags=["Accounts"])
     def reject_request(approval_id: str, request: Request) -> dict[str, Any]:
         """대기 요청 거절 (admin·보안). 레코드 삭제."""
-        actor = _require_gov(request)
+        actor = _require_gov_write(request)
         rec = account_approvals.pop(approval_id, None)
         if not rec:
             raise HTTPException(status_code=404, detail="요청을 찾을 수 없습니다.")

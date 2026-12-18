@@ -17,6 +17,11 @@ MORI 를 "ISMS-P 체크리스트"가 아니라 **기준 버전·조직 통제·�
   섞지 않는다(ControlDefinition.interpretations).
 - **증적 상태 ≠ 통제 평가 상태**: `evidence_status`(missing…approved) 와
   `assessment_status`(not_assessed…effective)는 별도 필드. 증적 approved 여도 평가 effective 아님.
+  `POST /governance/cycle-controls/{id}/update` 는 reviewed·approved·superseded 를 거부(400) — 이 셋은
+  증적 승인 워크플로(`/controls/evidence/{id}/transition`)로만. 평가 판단의 근거 `evidence_set_hash` 는
+  요청값을 무시하고 서버가 계산하며(증적 승인과 같은 함수 — 참고 기록 제외), 직무분리(SoD)를 켜면
+  담당자·증적 상태를 올린 사람은 판단할 수 없다(409).
+  이벤트 원장 기록이 실패하면 projection 도 저장하지 않고 503.
 - **자동 승계 금지**: 새 운영주기는 담당자·적용성·매핑만 승계하고 평가·승인·과거증적은 초기화.
 - **AI 는 후보만**: diff·매핑·영향은 후보 제안, 사람이 확정(모리다움).
 
@@ -87,7 +92,8 @@ POST /assurance-cycles/{id}/initialize-from/{prev} · /controls/{id}/overlay-vie
 - **append-only 이벤트 원장(S3)**: `ui_control_governance` 는 projection, `ui_control_governance_events`
   (schema 018)가 진짜 변경 이력. 모든 저장이 `(revision·event_type·actor·payload·prev_hash·hash)`
   이벤트를 append — 감사로그와 동일 **hash chain** 으로 변조·삭제·재배열 검증
-  (`GET /governance/events/verify`).
+  (`GET /governance/events/verify` — 첫 이벤트가 GENESIS 에 연결돼야 통과하므로 가장 오래된 행 삭제도 잡는다.
+  최신 행(꼬리) 삭제는 체인만으로는 알 수 없다 — 외부 서명 head 필요). DB 트리거(schema 035)가 UPDATE/DELETE 거부.
 - **실 Postgres E2E(S4)**: 2019 등록→2025 운영→2023 버전변경→2026 이관→**재시작**→객체·이벤트·
   history 보존·chain 무결·as-of 재현까지 실 DB 로 검증.
 - **동시성/이력 유실 방지**: projection(`ui_control_governance`)은 last-write-wins 최신 뷰지만,

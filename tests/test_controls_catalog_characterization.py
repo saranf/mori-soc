@@ -97,9 +97,9 @@ class TreeShapeCharacterizationTest(unittest.TestCase):
     def test_leaf_control_node_shape(self) -> None:
         """트리 말단 통제 노드의 키 — UI 가 직접 참조하므로 이름이 바뀌면 화면이 빈다."""
         for fw in self.tree["tree"]:
-            self.assertEqual(set(fw), {"framework", "domains"})
+            self.assertEqual(set(fw), {"framework", "domains", "counts"})   # counts: 머리줄 건수(서버 값, J-16)
             for dom in fw["domains"]:
-                self.assertEqual(set(dom), {"domain", "sections"})
+                self.assertEqual(set(dom), {"domain", "sections", "counts"})
                 for sec in dom["sections"]:
                     self.assertEqual(set(sec), {"section", "controls"})
                     for c in sec["controls"]:

@@ -11,12 +11,13 @@ PHASE1_LOGICAL_SCHEMA.md §5 뷰 후보 3개를 Python 집계 함수로 구현�
 
 from __future__ import annotations
 
-from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from mori_soc.services.metrics import HostMetrics, MetricSnapshot
     from mori_soc.services.query_service import InMemoryQueryStore
 
 
@@ -32,21 +33,38 @@ class LatestHostStatusRow:
     host_id: str
     hostname: str
     status: str
-    risk_score: int
+    risk_score: int | None   # 열린 취약점 위험 매트릭스 점수(1~9)의 최댓값 · 없으면 0 · 열람 권한 밖이면 None
+    risk_level: str
     last_seen_at: datetime | None
     last_alert_at: datetime | None
     last_observation_at: datetime | None
+    sources: list[str] = field(default_factory=list)   # 이 호스트를 보고하는 수집 소스
 
 
-def latest_host_status_view(store: InMemoryQueryStore) -> list[LatestHostStatusRow]:
+def _risk_of(host_risk: Mapping[str, Mapping[str, Any]] | None, hostname: str) -> tuple[int | None, str]:
+    """host_risk(``risk_assessment.host_risk_scores`` 결과)에서 (점수, 등급). host_risk 가 None 이면 (None, "")."""
+    if host_risk is None:
+        return None, ""
+    r = host_risk.get(hostname) or {}
+    return int(r.get("score") or 0), str(r.get("level") or "")
+
+
+def latest_host_status_view(
+    store: InMemoryQueryStore,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    hosts: HostMetrics | None = None,
+) -> list[LatestHostStatusRow]:
     """호스트별 최신 상태와 마지막 관측 시각을 집계한다.
 
     SQL 뷰 ``latest_host_status_view`` 의 Python 구현체입니다.
 
-    같은 물리 호스트가 구형 host_id (prefix 없음) 와 신형 host_id (server-/pc- prefix)
-    로 중복 저장된 경우 hostname 기준으로 dedup 하고, last_seen_at 이 가장 최신인 행만
-    남긴다.
+    어떤 호스트를 1대로 세고(같은 호스트명 dedup) 상태를 무엇으로 보는지는 지표 스냅샷의 hosts
+    (``services.metrics``)가 정한다 — ``hosts`` 를 주지 않으면 store 로 만든다.
     """
+    if hosts is None:
+        from mori_soc.services.metrics import build_metric_snapshot
+        hosts = build_metric_snapshot(store).hosts
+
     last_alert: dict[str, datetime] = {}
     for alert in store.alerts:
         if alert.host_id:
@@ -60,33 +78,21 @@ def latest_host_status_view(store: InMemoryQueryStore) -> list[LatestHostStatusR
         if prev is None or obs.observed_at > prev:
             last_obs[obs.host_id] = obs.observed_at
 
-    _epoch = datetime.min.replace(tzinfo=timezone.utc)
-
-    # hostname → best row (most recent last_seen_at; prefer prefixed host_id on tie)
-    best: dict[str, LatestHostStatusRow] = {}
-    for h in store.hosts:
-        row = LatestHostStatusRow(
+    rows: list[LatestHostStatusRow] = []
+    for h in hosts.canonical:
+        risk_score, risk_level = _risk_of(host_risk, h.hostname)
+        rows.append(LatestHostStatusRow(
             host_id=h.host_id,
             hostname=h.hostname,
-            status=h.status,
-            risk_score=h.risk_score,
+            status=hosts.status_of[h.host_id],
+            risk_score=risk_score,
+            risk_level=risk_level,
             last_seen_at=h.last_seen_at,
             last_alert_at=last_alert.get(h.host_id),
             last_observation_at=last_obs.get(h.host_id),
-        )
-        key = h.hostname.lower()
-        existing = best.get(key)
-        if existing is None:
-            best[key] = row
-        else:
-            row_ts = row.last_seen_at or _epoch
-            existing_ts = existing.last_seen_at or _epoch
-            # prefer newer timestamp; on tie, prefer prefixed (canonical) host_id
-            has_prefix = any(h.host_id.startswith(p) for p in ("server-", "pc-", "neutral-"))
-            if row_ts > existing_ts or (row_ts == existing_ts and has_prefix):
-                best[key] = row
-
-    return list(best.values())
+            sources=hosts.sources_of.get(h.host_id, []),
+        ))
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +106,8 @@ class HostRiskSummaryRow:
 
     host_id: str
     hostname: str
-    risk_score: int
+    risk_score: int | None   # LatestHostStatusRow.risk_score 와 같은 값
+    risk_level: str
     alert_count_24h: int
     critical_alert_count_24h: int
     high_alert_count_24h: int
@@ -111,65 +118,30 @@ class HostRiskSummaryRow:
 
 def host_risk_summary_view(
     store: InMemoryQueryStore,
-    window: timedelta | None = None,
+    host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    metrics: MetricSnapshot | None = None,
 ) -> list[HostRiskSummaryRow]:
-    """alert 수 + vuln 수 기반 위험 요약을 집계한다.
+    """호스트별 위험 요약 — 최근 24시간 경보 수 + 열린 취약점 수 + 위험점수.
 
-    SQL 뷰 ``host_risk_summary_view`` 의 Python 구현체입니다.
-
-    Parameters
-    ----------
-    store:
-        조회 대상 InMemoryQueryStore
-    window:
-        alert 집계 창 (기본값: 24시간)
+    SQL 뷰 ``host_risk_summary_view`` 의 Python 구현체입니다. 행은 지표 스냅샷의 호스트(같은 호스트명 1대)이고
+    건수도 스냅샷의 호스트명 기준 합(``alerts.by_host_24h`` · ``vulns.by_host``) — 위험점수와 같은 범위라
+    "위험점수 9 인데 취약점 0건" 이 생기지 않는다(D-16).
     """
-    if window is None:
-        window = timedelta(hours=24)
-    since = datetime.now(tz=timezone.utc) - window
-
-    alert_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for alert in store.alerts:
-        if alert.host_id and alert.observed_at >= since:
-            alert_counts[alert.host_id]["total"] += 1
-            alert_counts[alert.host_id][alert.severity] += 1
-
-    vuln_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for vuln in store.vulnerabilities:
-        if vuln.resolved_at is not None:
-            continue
-        vuln_counts[vuln.host_id]["total"] += 1
-        vuln_counts[vuln.host_id][vuln.severity] += 1
-
-    # Build rows and deduplicate by hostname (same logic as latest_host_status_view)
-    _epoch = datetime.min.replace(tzinfo=timezone.utc)
-    best: dict[str, HostRiskSummaryRow] = {}
-    for h in store.hosts:
-        row = HostRiskSummaryRow(
-            host_id=h.host_id,
-            hostname=h.hostname,
-            risk_score=h.risk_score,
-            alert_count_24h=alert_counts[h.host_id]["total"],
-            critical_alert_count_24h=alert_counts[h.host_id]["critical"],
-            high_alert_count_24h=alert_counts[h.host_id]["high"],
-            vuln_count=vuln_counts[h.host_id]["total"],
-            critical_vuln_count=vuln_counts[h.host_id]["critical"],
-            high_vuln_count=vuln_counts[h.host_id]["high"],
-        )
-        key = h.hostname.lower()
-        existing = best.get(key)
-        if existing is None:
-            best[key] = row
-        else:
-            # prefer higher risk_score; on tie prefer prefixed host_id
-            has_prefix = any(h.host_id.startswith(p) for p in ("server-", "pc-", "neutral-"))
-            if row.risk_score > existing.risk_score or (
-                row.risk_score == existing.risk_score and has_prefix
-            ):
-                best[key] = row
-
-    rows = list(best.values())
-    return sorted(rows, key=lambda r: (r.risk_score, r.alert_count_24h), reverse=True)
+    if metrics is None:
+        from mori_soc.services.metrics import build_metric_snapshot
+        metrics = build_metric_snapshot(store)
+    alerts, vulns = metrics.alerts.by_host_24h, metrics.vulns.by_host
+    rows: list[HostRiskSummaryRow] = []
+    for h in metrics.hosts.canonical:
+        risk_score, risk_level = _risk_of(host_risk, h.hostname)
+        a, v = alerts.get(h.hostname.lower(), {}), vulns.get(h.hostname.lower(), {})
+        rows.append(HostRiskSummaryRow(
+            host_id=h.host_id, hostname=h.hostname, risk_score=risk_score, risk_level=risk_level,
+            alert_count_24h=a.get("total", 0), critical_alert_count_24h=a.get("critical", 0),
+            high_alert_count_24h=a.get("high", 0), vuln_count=v.get("total", 0),
+            critical_vuln_count=v.get("critical", 0), high_vuln_count=v.get("high", 0),
+        ))
+    return sorted(rows, key=lambda r: (r.risk_score or 0, r.alert_count_24h), reverse=True)
 
 
 # ---------------------------------------------------------------------------

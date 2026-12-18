@@ -11,6 +11,7 @@ closures; only the unpacking preamble (binding shared stores + the
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -22,6 +23,9 @@ from mori_soc.api.payloads import _assets_csv, _isoformat, build_assets_payload
 from mori_soc.api.routes.context import RouteContext
 
 logger = logging.getLogger("mori_soc.api")
+
+_REFRESH_COOLDOWN_S = 30.0
+_last_refresh: dict[str, float] = {}  # source -> monotonic 시각(동기 폴링 연타 방지)
 
 
 def register_assets(ctx: RouteContext) -> None:
@@ -52,7 +56,6 @@ def register_assets(ctx: RouteContext) -> None:
             DEFAULT_SCOPE_TAGS,
             compute_scope_coverage,
         )
-        from mori_soc.api.payloads import hosts_without_owner
         store = None
         try:
             store = get_query_service().store
@@ -62,7 +65,7 @@ def register_assets(ctx: RouteContext) -> None:
         cov = compute_scope_coverage(asset_owners.values(), monitored)
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
         # "담당자 없음" KPI 는 등록 자산이 아니라 수집된 전체 자산 기준(B8)
-        cov["assets_without_owner"] = len(hosts_without_owner(store, asset_owners)) if store is not None else 0
+        cov["assets_without_owner"] = len(ctx.metric_snapshot().hosts.without_owner) if store is not None else 0
         return cov
 
     def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:
@@ -176,9 +179,14 @@ def register_assets(ctx: RouteContext) -> None:
 
     # ── Asset Collection Board ───────────────────────────────────────────────
     @app.get("/assets", tags=["Assets"])
-    def assets_get(format: str = "json", source: str = "all") -> Any:
+    def assets_get(request: Request, format: str = "json", source: str = "all") -> Any:
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            service = get_query_service()
+            snap = ctx.metric_snapshot(service)
+            uname = ctx.session_username(request)
+            payload = build_assets_payload(service, owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           host_risk=ctx.host_risk(request, metrics=snap), metrics=snap,
+                                           profile=ctx.user_profiles.get(uname) if uname else None)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"assets unavailable: {exc}") from exc
         if format == "csv":
@@ -207,6 +215,11 @@ def register_assets(ctx: RouteContext) -> None:
         valid_sources = {"zabbix", "fleet", "wazuh", "trivy"}
         if source not in valid_sources:
             raise HTTPException(status_code=400, detail=f"source must be one of: {', '.join(sorted(valid_sources))}")
+        ctx.require_tab(request, "assets", detail="수집 새로고침은 자산 탭 권한이 있는 사용자만 할 수 있습니다.")
+        now = time.monotonic()
+        if now - _last_refresh.get(source, -_REFRESH_COOLDOWN_S) < _REFRESH_COOLDOWN_S:
+            raise HTTPException(status_code=429, detail=f"{source} 수집은 {int(_REFRESH_COOLDOWN_S)}초에 한 번만 요청할 수 있습니다.")
+        _last_refresh[source] = now
 
         from mori_soc.pollers.fleet import FleetPoller
         from mori_soc.pollers.trivy import TrivyPoller
@@ -231,9 +244,9 @@ def register_assets(ctx: RouteContext) -> None:
             username = _get_session_username(request) or "unknown"
             logger.info("[on-demand] %s refresh triggered by %s — %s", source, username, result.status)
             return {"status": result.status, "source": source, "message": result.message or "completed"}
-        except Exception as exc:
-            logger.error("[on-demand] %s refresh failed: %s", source, exc)
-            return {"status": "error", "source": source, "message": str(exc)}
+        except Exception:
+            logger.exception("[on-demand] %s refresh failed", source)  # 원문(내부 주소·자격 등)은 로그에만
+            return {"status": "error", "source": source, "message": ""}  # 화면은 status(error) 로 표시
 
 
 __all__ = ["register_assets"]

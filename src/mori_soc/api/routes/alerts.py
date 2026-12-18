@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 
 from mori_soc.api.payloads import _alert_detail_rows, _isoformat, _notify_all_webhooks
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.services.metrics import z_times
 
 
 def register_alerts(ctx: RouteContext) -> None:
@@ -42,24 +43,21 @@ def register_alerts(ctx: RouteContext) -> None:
         return _get_session_username(request) or "unknown"
 
     @app.get("/alerts", tags=["Alerts"])
-    def alerts_list(days: int = 7) -> dict[str, Any]:
-        store = get_query_service().store
-        hostnames = {host.host_id: host.hostname for host in store.hosts}
+    def alerts_list(request: Request, days: int = 7) -> dict[str, Any]:
+        ctx.require_tab(request, "triage", detail="경보 목록은 분류 탭 권한이 있는 사용자만 볼 수 있습니다.")
         # 분류 화면은 30초마다 다시 부른다 — 전체 이력이 아니라 최근 N일(기본 7, 최대 90)과
         # 아직 검토 중인 알림만 보낸다(수만 건이 쌓여도 응답 크기가 일정).
-        cutoff = datetime.now(tz=timezone.utc) - timedelta(days=max(1, min(int(days), 90)))
-
-        def _in_window(a: Any) -> bool:
-            ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
-            return ts >= cutoff or triage_store.get(a.alert_id, {}).get("status") == "reviewing"
-
         # code_review 는 통제 카탈로그/코드리뷰 증적에서 다루는 정적 코드 결함이라
         # 운영 경보(Zabbix·Wazuh 등) 중심의 Alert Triage 에는 노출하지 않는다.
-        ops_alerts = [a for a in store.alerts if getattr(a, "source", "") != "code_review" and _in_window(a)]
-        rows = _alert_detail_rows(ops_alerts, hostnames)
+        # 모집단·버킷·건수는 지표 스냅샷(triage_view) — 화면은 counts 와 행의 triage_bucket 을 그대로 쓴다(J-07).
+        snap = ctx.metric_snapshot()
+        view = snap.triage_view(days)
+        hostnames = {host.host_id: host.hostname for host in snap.store.hosts}
+        rows = _alert_detail_rows(view["alerts"], hostnames)
         for row in rows:
-            row["triage"] = triage_store.get(row["alert_id"], {"status": "pending"})
-        return {"alerts": rows, "total": len(rows)}
+            row["triage"] = z_times(triage_store.get(row["alert_id"], {"status": "pending"}))
+            row["triage_bucket"] = view["bucket_of"][row["alert_id"]]
+        return {"alerts": rows, "total": len(rows), "counts": view["counts"]}
 
     @app.patch("/alerts/{alert_id}/triage", tags=["Alerts"])
     def alert_triage_update(alert_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:

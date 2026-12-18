@@ -50,7 +50,7 @@ _TAB_DASHBOARD_HTML = """    <!-- ── Tab: Dashboard ── #redesign-georu 6
               <h2 data-i18n=\"dash.gap.title\">오늘의 작업 큐 (증적 공백)</h2>
               <span id=\"evidence_gap_ts\" class=\"dash-meta\"></span>
             </div>
-            <div class=\"subtext\" data-i18n=\"dash.gap.sub\">아직 증적이 안 남은 미조치 항목이에요. 카드를 누르면 해당 탭으로 가요.</div>
+            <div class=\"subtext\" data-i18n=\"dash.gap.sub\">아직 증적이 안 남은 미조치 항목이에요. 카드를 누르면 해당 탭으로 가요. 위 ‘증적 공백’ 숫자는 ‘(합계 제외)’가 붙지 않은 6개 타일의 합이에요.</div>
             <div id=\"evidence_gap_box\"></div>
           </section>
           <section class=\"card\" id=\"infra_status_section\">
