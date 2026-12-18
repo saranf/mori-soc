@@ -48,11 +48,11 @@ def register_assets(ctx: RouteContext) -> None:
 
         풀 범위관리 모듈이 아니라 태그 + 커버리지만(모리다움 — 작게, 증적 중심).
         """
+        from mori_soc.api.payloads import hosts_without_owner
         from mori_soc.services.scope_coverage import (
             DEFAULT_SCOPE_TAGS,
             compute_scope_coverage,
         )
-        from mori_soc.api.payloads import hosts_without_owner
         store = None
         try:
             store = get_query_service().store

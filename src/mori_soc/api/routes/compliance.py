@@ -356,7 +356,11 @@ def register_compliance(ctx: RouteContext) -> None:
         판정) · controls: 통제 점검 결과 ≥1 · gaps: 증적 공백 0 · report: 공백 0 이고 점검 실패·경고 0.
         """
         _require_ev(request)
-        from mori_soc.api.payloads import _source_coverage, hosts_without_owner, is_scan_artifact
+        from mori_soc.api.payloads import (
+            _source_coverage,
+            hosts_without_owner,
+            is_scan_artifact,
+        )
         gaps_resp, pdca, svc = _evidence_gaps_payload()
         store = svc.store
         reporting = sum(1 for r in _source_coverage(store) if r["host_count"] > 0)

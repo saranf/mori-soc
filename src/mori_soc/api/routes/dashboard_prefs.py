@@ -21,7 +21,6 @@ from mori_soc.api.payloads import (
 )
 from mori_soc.api.routes.context import ADMIN, RouteContext
 
-
 # 영속 키 — ui_settings 에 JSON 으로 저장해 재시작 후에도 유지(B12). 부팅 때 server.py 가 복원한다.
 ADMIN_PREFS_KEY = "dashprefs:__admin__"
 USER_PREFS_PREFIX = "dashprefs:"

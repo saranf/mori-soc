@@ -19,8 +19,8 @@ from mori_soc.api.auth import (
 )
 from mori_soc.api.payloads import (
     _default_dashboard_preferences,
-    _merge_dashboard_preferences,
     _isoformat,
+    _merge_dashboard_preferences,
     build_dashboard_payload,
     build_pdca_payload,
     build_query_request,
