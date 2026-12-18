@@ -139,8 +139,10 @@ class CoverageSourcesTests(unittest.TestCase):
     def test_lite_full_declare_sources(self) -> None:
         # B19 — lite/full 이 어떤 소스 집합으로 센 숫자인지 응답에 싣는다
         from mori_soc.services.control_catalog import _coverage
-        cov = _coverage([{"evidence_sources": ["zabbix"]}, {"evidence_sources": ["fleet"]}], {"zabbix", "trivy"})
-        self.assertEqual((cov["covered"], cov["total"], cov["sources"]), (1, 2, ["trivy", "zabbix"]))
+        controls = [{"evidence_sources": ["zabbix"], "status": "reviewed"}, {"evidence_sources": ["fleet"], "status": "reviewed"},
+                    {"evidence_sources": ["trivy"], "status": "draft"}]   # 초안은 소스가 적혀 있어도 커버리지에 세지 않는다
+        cov = _coverage(controls, {"zabbix", "trivy"})
+        self.assertEqual((cov["covered"], cov["total"], cov["sources"]), (1, 3, ["trivy", "zabbix"]))
 
 
 if __name__ == "__main__":

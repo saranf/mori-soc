@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 
+from mori_soc.services.metrics import DEFINITIONS as METRIC_DEFINITIONS
+
 # georu-design icons/icons.inline.json (Tabler, MIT) — currentColor · 24px. status_neutral 만 직접 그림.
 ICONS: dict[str, str] = {
     "status_success": "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0\"></path><path d=\"M9 12l2 2l4 -4\"></path>",
@@ -350,11 +352,9 @@ UI_TEXT: dict[str, tuple[str, str]] = {
     "ui.ov.desc.offline_hosts": ("즉시 확인이 필요한 offline 호스트 목록입니다.", "List of offline hosts that need immediate attention."),
     "ui.ov.desc.alerts_24h": ("최근 24시간 high / critical alert 목록입니다.", "List of high / critical alerts in the last 24h."),
     "ui.ov.desc.critical_vulns": ("현재 critical 취약점 목록입니다.", "List of current critical vulnerabilities."),
-    "ui.ov.desc.sources_reporting": ("수집 기록이 있거나 호스트를 보고한 source 목록입니다.",
-                                     "Sources with a sync record or at least one reported host."),
-    "ui.ov.desc.sources_healthy": ("보고 중인 source 가운데 최근 sync가 success이고 오래되지 않은 collector 목록입니다.",
-                                   "Reporting sources whose last sync succeeded and is not stale."),
-    "ui.ov.desc.ingested_records": ("저장된 엔터티 타입별 레코드 수입니다.", "Record counts by stored entity type."),
+    "ui.ov.desc.sources_reporting": (METRIC_DEFINITIONS["sources_reporting"]["ko"], METRIC_DEFINITIONS["sources_reporting"]["en"]),
+    "ui.ov.desc.sources_healthy": (METRIC_DEFINITIONS["sources_healthy"]["ko"], METRIC_DEFINITIONS["sources_healthy"]["en"]),
+    "ui.ov.desc.ingested_records": (METRIC_DEFINITIONS["ingested_records"]["ko"], METRIC_DEFINITIONS["ingested_records"]["en"]),
     "ui.ov.desc.default": ("선택한 카드의 상세 데이터입니다.", "Detailed data for the selected card."),
     "ui.ov.empty.hosts": ("표시할 호스트가 없습니다.", "No hosts to display."),
     "ui.ov.empty.alerts_24h": ("최근 24시간 high / critical alert가 없습니다.", "No high / critical alerts in the last 24h."),
@@ -376,6 +376,10 @@ def _build_i18n() -> dict[str, dict[str, str]]:
     for key, (ko, en) in UI_TEXT.items():
         out["ko"][key] = ko
         out["en"][key] = en
+    # 지표 정의(툴팁) — services.metrics.DEFINITIONS 가 단일 출처. JS 는 MoriUI.t('ui.metric.<이름>') 로 읽는다.
+    for name, text in METRIC_DEFINITIONS.items():
+        out["ko"][f"ui.metric.{name}"] = text["ko"]
+        out["en"][f"ui.metric.{name}"] = text["en"]
     return out
 
 

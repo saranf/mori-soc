@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mori_soc.services.csv_export import safe_dict_writer, safe_writer
+from mori_soc.services.metrics import effective_host_status
 from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
 from mori_soc.services.pdf import pdf_table  # re-export (하위호환)
 from mori_soc.services.query_service import QueryService
@@ -70,6 +71,7 @@ def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
     for alias in store.host_aliases:
         sources_per_host[alias.host_id].add(alias.source)
 
+    host_status = effective_host_status(store)   # 소스가 오래된 호스트는 online 이 아니라 stale(I14)
     hosts_data = []
     for h in store.hosts:
         hosts_data.append({
@@ -77,14 +79,14 @@ def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
             "hostname": h.hostname,
             "platform": h.platform,
             "primary_ip": h.primary_ip,
-            "status": h.status,
+            "status": host_status[h.host_id],
             # 위험점수는 싣지 않는다 — 위험 평가는 admin·security 전용(위험성 평가 대장)이고, 예전 값은 갱신된 적 없는 0 이었다(N3)
             "last_seen_at": _isoformat(h.last_seen_at),
             "mapped_sources": sorted(sources_per_host.get(h.host_id, set())),
             "source_count": len(sources_per_host.get(h.host_id, set())),
         })
 
-    status_dist = Counter(h.status for h in store.hosts)
+    status_dist = Counter(host_status.values())
     return {
         "report_type": "asset_inspection",
         "generated_at": _isoformat(now),
@@ -391,7 +393,7 @@ def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
         "period": {"from": _isoformat(since_30d), "to": _isoformat(now)},
         "assets": {
             "total_hosts": len(store.hosts),
-            "online": sum(1 for h in store.hosts if h.status == "online"),
+            "online": sum(1 for st in effective_host_status(store).values() if st == "online"),
             "offline": sum(1 for h in store.hosts if h.status == "offline"),
         },
         "alerts": {

@@ -17,14 +17,18 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from mori_soc.api.http_helpers import pdf_response
-from mori_soc.api.payloads import build_crosscheck_payload, build_pdca_payload
+from mori_soc.api.payloads import (
+    _isoformat,
+    build_crosscheck_payload,
+    build_pdca_payload,
+)
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.csv_export import (
     csv_streaming_response,
     csv_text_response,
     safe_writer,
 )
-from mori_soc.services.evidence import classify_as_reference, is_reference_record
+from mori_soc.services.evidence import classify_as_reference
 from mori_soc.services.evidence_approval import (
     canonical_evidence_json,
     evidence_set,
@@ -33,6 +37,10 @@ from mori_soc.services.evidence_approval import (
 )
 from mori_soc.services.evidence_approval import (
     current_approval_status as _current_approval_status,
+)
+from mori_soc.services.metrics import (
+    MetricSnapshot,
+    counts_as_evidence,
 )
 from mori_soc.services.reports import (
     REPORT_TYPES,
@@ -60,11 +68,6 @@ ANTHROPIC_KEY_SETTING = "anthropic_api_key"
 # 서버 목록만으로 '증적 있음'이 된다. 일괄 스냅샷은 이런 통제를 건너뛰고(scope 와 무관), 이미 생긴
 # 기록은 지우지 않고 classification="reference"(참고 기록)로 재분류해 증적 집계에서 뺀다. 원본 기록
 # (source·reference)과 content_hash 는 건드리지 않는다(BUG-01 — 판정은 services.evidence 단일 헬퍼).
-def counts_as_evidence(rec: dict[str, Any]) -> bool:
-    """증적 개수·신선도·월별 변경·번들·온보딩에 세는 기록인가 — 참고 기록(재분류)은 제외."""
-    return not is_reference_record(rec)
-
-
 def snapshot_eligible(control: dict[str, Any]) -> bool:
     """일괄 스냅샷 대상 — 증적 소스가 있고 draft 가 아닌 통제만."""
     return bool(control.get("evidence_sources")) and str(control.get("status") or "").lower() != "draft"
@@ -120,21 +123,7 @@ def register_compliance(ctx: RouteContext) -> None:
             user = ctx.get_session_username(request) or ""
         return user or "admin"
 
-    def _merged_catalog() -> dict[str, Any]:
-        """통제 카탈로그 병합본 — **정본은 governance**, 없으면 콘텐츠 패키지로 폴백(ADR-0001).
-
-        읽기 순서:
-          1) governance(`gov_control_definitions`) 에 통제가 있으면 그걸 구 카탈로그 모양으로
-             변환해 쓴다. 정본이 하나여야 "어느 쪽이 맞나"가 사라진다.
-          2) 아직 import 되지 않은 환경(신규 설치 등)이면 `controls_catalog.json` 으로 폴백한다.
-             빈 governance 를 사실로 내보내 "통제 0개" 화면을 만들지 않는다.
-        어느 경로든 admin/NLP 오버레이는 그대로 위에 얹는다. 구 DB 에는 쓰지 않는다(ADR-0002).
-        """
-        from mori_soc.services.control_catalog import load_catalog, merge_edits
-        from mori_soc.services.governance_catalog_adapter import load_catalog_from_repo
-        base = load_catalog()
-        governed = load_catalog_from_repo(ctx.state_repo, base_catalog=base)
-        return merge_edits(governed or base, ctx.catalog_edits or {})
+    _merged_catalog = ctx.merged_catalog   # 통제 카탈로그 병합본(정본 governance + 오버레이) — 정의는 RouteContext
 
     def _evidence_for(control_id: str) -> list[dict[str, Any]]:
         return [r for r in (ctx.control_evidence or {}).values()
@@ -266,84 +255,29 @@ def register_compliance(ctx: RouteContext) -> None:
         화면 목록은 앞(기한 초과 우선) 500건까지 — 개수(pending_count 등)는 전체 기준, 전체 목록은 CSV 로.
         """
         try:
-            payload = build_pdca_payload(
-                get_query_service(),
-                vuln_actions=vuln_actions,
-                alert_triage=triage_store,
-            )
+            snap = ctx.metric_snapshot()
+            payload = build_pdca_payload(get_query_service(), metrics=snap)
             payload["pending_truncated"] = len(payload["pending_remediations"]) > 500
             payload["pending_remediations"] = payload["pending_remediations"][:500]
             # 통제 점검(control_check_results)과 통제 증적(control_evidence)은 별개 — 점검이 0 이어도
-            # 증적이 연결된 통제 수를 따로 실어 "데이터 없음"으로 오해하지 않게(B18). 참고 기록은 제외.
-            payload["controls_with_evidence"] = len({str(r.get("control_id")) for r in (ctx.control_evidence or {}).values()
-                                                     if r.get("control_id") and counts_as_evidence(r)})
+            # 증적 기록이 있는 통제 수를 따로 실어 "데이터 없음"으로 오해하지 않게(B18). 참고 기록은 제외.
+            payload["controls_with_evidence"] = snap.evidence.controls_with_records
             return payload
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
 
-    def _evidence_gaps_payload() -> tuple[dict[str, Any], dict[str, Any], Any]:
-        """증적 공백 집계 (응답, pdca, 서비스) — /dashboard/evidence-gaps 와 /onboarding/readiness 공용(B7)."""
+    def _evidence_gaps_payload() -> tuple[dict[str, Any], MetricSnapshot]:
+        """증적 공백 집계 (응답, 지표 스냅샷) — /dashboard/evidence-gaps 와 /onboarding/readiness 공용(B7)."""
         try:
-            svc = get_query_service()   # PDCA·대사 두 계산이 같은 스냅샷을 쓴다(따로 받으면 DB 전체 로드 2회)
-            pdca = build_pdca_payload(svc, vuln_actions=vuln_actions, alert_triage=triage_store)
+            snap = ctx.metric_snapshot()   # PDCA·대사 두 계산이 같은 store 스냅샷을 쓴다
+            g = snap.gaps
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"evidence gaps unavailable: {exc}") from exc
-
-        now = datetime.now(tz=timezone.utc)
-        soon = now + timedelta(days=7)
-        expiring = 0
-        for action in vuln_actions.values():
-            raw = str(action.get("exception_until", "")).strip()
-            if not raw:
-                continue
-            try:
-                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-            except ValueError:
-                continue
-            if now <= dt <= soon:
-                expiring += 1
-
-        # 자산 대사(reconciliation): 어떤 소스에서도 관측 안 된 자산 = 관리 이탈/미매핑.
-        # Fleet 자산 식별(1.2.1)·자산 현행화(2.1.3) 증적의 핵심 공백 신호.
-        unmapped = 0
-        access_uncovered = 0
-        try:
-            cross = build_crosscheck_payload(svc, account_hosts=list((ctx.host_accounts or {}).keys()))
-            for chk in cross.get("checks", []) or []:
-                if chk.get("id") == "source_coverage":
-                    unmapped = int(chk.get("uncovered_hosts", 0) or 0)
-                elif chk.get("id") == "access_record_coverage":
-                    access_uncovered = int(chk.get("uncovered_hosts", 0) or 0)
-        except Exception:
-            unmapped = access_uncovered = 0
-
-        src = pdca.get("pending_sources", {}) or {}
-        gaps = {
-            "vuln_pending": int(src.get("trivy", 0) or 0),
-            "exceptions_expiring": expiring,
-            "untriaged_alerts": int(src.get("alert", 0) or 0),
-            "code_review_pending": int(src.get("code_review", 0) or 0),
-            "overdue": int(pdca.get("overdue_count", 0) or 0),
-            "control_pending": int(src.get("control_check", 0) or 0),
-            "unmapped_assets": unmapped,
-            "access_uncovered": access_uncovered,
-        }
-        # 트리아지 화면과 같은 기준의 "전체 미확인"(최근 7일 운영 경보, 심각도 무관, pending) — 위 타일은
-        # 높음 이상만 세므로 라벨만 정직하게 하고 전체 수는 부제로 함께 보인다(B9). total 에는 넣지 않는다.
-        week_ago = now - timedelta(days=7)
-        untriaged_all = 0
-        for a in svc.store.alerts:
-            if getattr(a, "source", "") == "code_review":
-                continue
-            ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
-            if ts >= week_ago and str((triage_store.get(a.alert_id) or {}).get("status", "pending")) == "pending":
-                untriaged_all += 1
-        resp = {"generated_at": pdca.get("generated_at"), "gaps": gaps, "untriaged_alerts_all": untriaged_all,
-                "total": gaps["vuln_pending"] + gaps["untriaged_alerts"] + gaps["code_review_pending"]
-                + gaps["control_pending"] + unmapped + access_uncovered}
-        return resp, pdca, svc
+        # tiles: 타일별 건수 + 합계 포함 여부(in_total). total = in_total 타일의 합 — 기한 초과(미조치의 일부)와
+        # 예외 만료 임박(아직 공백 아님)은 합계 밖이다. pending_total = 심사 준비 "미조치 합계"(= total − 미매핑 − 접속기록).
+        return {"generated_at": _isoformat(snap.now), "gaps": dict(g.gaps), "tiles": g.tiles,
+                "untriaged_alerts_all": g.untriaged_alerts_all, "total": g.total,
+                "pending_total": g.pending_total}, snap
 
     @app.get("/dashboard/evidence-gaps", tags=["Compliance"])
     def dashboard_evidence_gaps(request: Request) -> dict[str, Any]:
@@ -360,33 +294,16 @@ def register_compliance(ctx: RouteContext) -> None:
     def onboarding_readiness(request: Request) -> dict[str, Any]:
         """심사 준비 진행도(대시보드) — 5단계 판정을 서버에서(B7). 예전엔 dashboard.js 가 직접 판정해 테스트 불가.
 
-        sources: 호스트를 보고 중인 소스 ≥1 · owners: 담당자 없는 서버·PC 0대(B8 — 예전엔 소스 미매핑 수로
-        판정) · controls: 통제 점검 결과 ≥1 · gaps: 증적 공백 0 · report: 공백 0 이고 점검 실패·경고 0.
+        sources: 보고 중인 소스 ≥1(콘솔 "보고 중인 소스" 카드와 같은 수) · owners: 담당자 없는 서버·PC 0대(B8 —
+        예전엔 소스 미매핑 수로 판정) · controls: 통제 점검 결과 ≥1 · gaps: 증적 공백 0 · report: 공백 0 이고
+        점검 실패·경고 0. 판정·건수는 지표 스냅샷(readiness_steps).
         """
         _require_ev(request)
-        from mori_soc.api.payloads import (
-            _source_coverage,
-            hosts_without_owner,
-            is_scan_artifact,
-        )
-        gaps_resp, pdca, svc = _evidence_gaps_payload()
-        store = svc.store
-        reporting = sum(1 for r in _source_coverage(store) if r["host_count"] > 0)
-        assets = [h for h in store.hosts if not is_scan_artifact(str(h.hostname or ""))]
-        no_owner = hosts_without_owner(store, asset_owners)
-        sc = pdca.get("status_counts", {}) or {}
-        total_checks = int(pdca.get("total_checks", 0) or 0)
-        weak = int(sc.get("fail", 0) or 0) + int(sc.get("warning", 0) or 0)
-        gap_total = int(gaps_resp.get("total", 0) or 0)
-        steps = [
-            {"id": "sources", "done": reporting > 0, "count": reporting},
-            {"id": "owners", "done": bool(assets) and not no_owner, "count": len(no_owner)},
-            {"id": "controls", "done": total_checks > 0, "count": total_checks},
-            {"id": "gaps", "done": gap_total == 0, "count": gap_total},
-            {"id": "report", "done": gap_total == 0 and weak == 0, "count": weak},
-        ]
-        return {"steps": steps, "done": sum(1 for s in steps if s["done"]), "total": len(steps),
-                "assets": len(assets), "hosts_without_owner": no_owner}
+        _, snap = _evidence_gaps_payload()
+        steps = snap.readiness_steps
+        done = sum(1 for s in steps if s["done"])
+        return {"steps": steps, "done": done, "total": len(steps), "pct": round(done / len(steps) * 100),
+                "assets": snap.hosts.assets_total, "hosts_without_owner": snap.hosts.without_owner}
 
     @app.get("/controls/tree", tags=["Compliance"])
     def controls_tree(request: Request) -> dict[str, Any]:
@@ -450,11 +367,8 @@ def register_compliance(ctx: RouteContext) -> None:
         _require_ev(request)
         now_iso = _dt.now(tz=_tz.utc).isoformat()
         repo = ctx.state_repo
-        by_control: dict[str, list[dict[str, Any]]] = {}
-        for rec in (ctx.control_evidence or {}).values():
-            cid = str(rec.get("control_id") or "")
-            if cid and counts_as_evidence(rec):
-                by_control.setdefault(cid, []).append(rec)
+        ev = ctx.metric_snapshot().evidence
+        by_control = ev.by_control   # 참고 기록을 뺀, 통제 id 가 있는 증적 — "증적 연결 통제 수"와 같은 집합
 
         out: list[dict[str, Any]] = []
         # 승인 이력은 쿼리 한 번(통제마다 연결 65번이던 것), 해시는 묶어 둔 증적으로.
@@ -470,7 +384,8 @@ def register_compliance(ctx: RouteContext) -> None:
         order = {"evidence_stale": 0, "review_required": 1, "evidence_available": 2,
                  "human_verified": 3, "no_evidence": 4}
         out.sort(key=lambda r: (order.get(r["status"], 9), -(r["age_days"] or 0)))
-        return {"generated_at": now_iso, "controls": out}
+        # integrity: 증적 기록 수 · 참고 기록 수 · 저장된 content_hash 가 내용과 다른 기록 id(정상이면 빈 목록)
+        return {"generated_at": now_iso, "controls": out, "integrity": ev.integrity()}
 
     @app.post("/controls/audit-sample", tags=["Compliance"])
     def audit_sample(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -639,7 +554,7 @@ def register_compliance(ctx: RouteContext) -> None:
         repo = ctx.state_repo
         approvals = repo.load_evidence_approvals(None) if repo is not None else []
         gaps = repo.load_gaps() if repo is not None else []
-        evidence = [r for r in (ctx.control_evidence or {}).values() if counts_as_evidence(r)]
+        evidence = ctx.metric_snapshot().evidence.records   # 참고 기록 제외
         rep = build_evidence_change_report(start, end, evidence=evidence,
                                            approvals=approvals, gaps=gaps)
         rep["month"] = month
@@ -742,43 +657,9 @@ def register_compliance(ctx: RouteContext) -> None:
             raise HTTPException(status_code=503, detail=f"maturity unavailable: {exc}") from exc
 
     def _live_gaps() -> dict[str, Any]:
-        """evidence-gaps 카운트를 재계산(통제 증적 팩의 결함 수치용). 실패 시 빈 dict."""
+        """작업 큐 건수(통제 증적 팩의 결함 수치용) — /dashboard/evidence-gaps 와 같은 값. 실패 시 빈 dict."""
         try:
-            from datetime import timedelta
-            pdca = build_pdca_payload(get_query_service(), vuln_actions=vuln_actions, alert_triage=triage_store)
-            src = pdca.get("pending_sources", {}) or {}
-            now = datetime.now(tz=timezone.utc)
-            soon = now + timedelta(days=7)
-            expiring = 0
-            for action in vuln_actions.values():
-                raw = str(action.get("exception_until", "")).strip()
-                if not raw:
-                    continue
-                try:
-                    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
-                except ValueError:
-                    continue
-                if now <= dt <= soon:
-                    expiring += 1
-            unmapped = 0
-            access_uncovered = 0
-            try:
-                cross = build_crosscheck_payload(get_query_service(), account_hosts=list((ctx.host_accounts or {}).keys()))
-                for chk in cross.get("checks", []) or []:
-                    if chk.get("id") == "source_coverage":
-                        unmapped = int(chk.get("uncovered_hosts", 0) or 0)
-                    elif chk.get("id") == "access_record_coverage":
-                        access_uncovered = int(chk.get("uncovered_hosts", 0) or 0)
-            except Exception:
-                unmapped = access_uncovered = 0
-            return {"vuln_pending": int(src.get("trivy", 0) or 0), "exceptions_expiring": expiring,
-                    "untriaged_alerts": int(src.get("alert", 0) or 0),
-                    "code_review_pending": int(src.get("code_review", 0) or 0),
-                    "overdue": int(pdca.get("overdue_count", 0) or 0),
-                    "control_pending": int(src.get("control_check", 0) or 0), "unmapped_assets": unmapped,
-                    "access_uncovered": access_uncovered}
+            return dict(ctx.metric_snapshot().gaps.gaps)
         except Exception:
             return {}
 
@@ -1717,11 +1598,7 @@ def register_compliance(ctx: RouteContext) -> None:
     def compliance_pdca_pending_csv() -> Any:
         """미조치 / 기한 초과 항목(PDCA Do 단계)을 CSV로 다운로드."""
         try:
-            payload = build_pdca_payload(
-                get_query_service(),
-                vuln_actions=vuln_actions,
-                alert_triage=triage_store,
-            )
+            payload = build_pdca_payload(get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
         header_map = {
@@ -1748,7 +1625,7 @@ def register_compliance(ctx: RouteContext) -> None:
     def compliance_crosscheck() -> dict[str, Any]:
         """소스 간 교차 검증 데이터."""
         try:
-            return build_crosscheck_payload(get_query_service(), account_hosts=list((ctx.host_accounts or {}).keys()))
+            return build_crosscheck_payload(get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"crosscheck unavailable: {exc}") from exc
 

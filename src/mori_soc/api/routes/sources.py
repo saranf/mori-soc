@@ -191,7 +191,8 @@ def register_sources(ctx: RouteContext) -> None:
     def fleet_hosts_get() -> Any:
         """Fleet(PC 자산) 전용 호스트 목록 API (JSON). CSV 는 /assets?format=csv 로 일원화."""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"fleet hosts unavailable: {exc}") from exc
         return {"source": "fleet", **payload.get("fleet", {})}
@@ -201,7 +202,8 @@ def register_sources(ctx: RouteContext) -> None:
     def zabbix_hosts_get() -> Any:
         """Zabbix(서버 자산) 전용 호스트 목록 API (JSON). CSV 는 /assets?format=csv 로 일원화."""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"zabbix hosts unavailable: {exc}") from exc
         return {"source": "zabbix", **payload.get("zabbix", {})}
@@ -211,7 +213,8 @@ def register_sources(ctx: RouteContext) -> None:
     def trivy_vulnerabilities_get(format: str = "json", severity: str = "all") -> Any:
         """Trivy(취약점) 전용 취약점 목록 API. severity=critical|high|medium|low|all"""
         try:
-            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions)
+            payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
+                                           metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"trivy vulnerabilities unavailable: {exc}") from exc
         trivy_data = payload.get("trivy", {})
@@ -965,14 +968,17 @@ def register_sources(ctx: RouteContext) -> None:
             raise HTTPException(status_code=503, detail="evidence requires a configured state backend")
 
         capped = max(1, min(int(limit or 200), 1000))
+        # 거른 뒤에 limit 를 건다 — 먼저 자르면 다른 종류 이벤트가 많을 때 스캔 이력이 limit 보다 적게 보였다.
+        # shortcut: 거를 때는 최근 5000건 안에서 찾는다, 이벤트가 그보다 많아지면 저장소 조회에 필터를 넘긴다.
         try:
-            events = state_repo.load_evidence_events(limit=capped)
+            events = state_repo.load_evidence_events(limit=5000 if (host or delta) else capped)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"evidence unavailable: {exc}") from exc
         if host:
             events = [e for e in events if e.get("host_id") == host]
         if delta:
             events = [e for e in events if e.get("delta_type") == delta]
+        events = events[:capped]
         return {"source": "evidence", "count": len(events), "events": events}
 
 

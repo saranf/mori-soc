@@ -322,15 +322,15 @@
         const vh = bl['매우높음'] || 0, hi = bl['높음'] || 0, al = ovNum(o, 'alerts_24h'), cv = ovNum(o, 'critical_vulns');
         const tiles = [];
         if (_canViewEvidence()) {
-          const gapTotal = _gapTotal(gapData);                                        // B1: 서버 합계 (상태 띠와 같은 식)
+          const gapTotal = gapData ? gapData.total : 0;                               // 서버 합계(작업 큐 6종) — 화면에서 다시 더하지 않는다
           tiles.push({ label: tt('dash.stat.gap', '증적 공백'), value: gapData ? gapTotal : '–', unit: gapData ? tt('dash.dyn.unit_count', '건') : '', icon: 'data_checklist',
-            tone: gapData ? (gapTotal > 0 ? 'danger' : 'success') : '', attrs: _gotoAttr('compliance'),
+            tone: gapData ? (gapTotal > 0 ? 'danger' : 'success') : '', attrs: _gotoAttr('compliance'), title: _metricTip('gaps_total'),
             sub: gapData && _canOpenTab('compliance') ? (gapTotal > 0 ? tt('dash.stat.gap_go', '심사 준비에서 보기 →') : tt('dash.stat.cta_ready', '심사 준비 현황 →')) : '' });
         }
         if (pdca && pdca.total_checks > 0) {
-          const sc = pdca.status_counts || {}, readiness = Math.round((sc.pass || 0) / pdca.total_checks * 100);   // 상태 띠와 같은 식
+          const sc = pdca.status_counts || {}, readiness = pdca.readiness_pct;   // 서버 값(준비율 = 통과 ÷ 전체 점검) — 심사 준비 링과 같은 필드
           tiles.push({ label: tt('dash.stat.ready', '심사 준비'), value: readiness, unit: '%', icon: 'people_shield',
-            sub: U.t('dash.home.ready_sub', '점검 {t}개 중 통과 {p}개', { t: pdca.total_checks, p: sc.pass || 0 }), progress: readiness, attrs: _gotoAttr('compliance') });
+            sub: U.t('dash.home.ready_sub', '점검 {t}개 중 통과 {p}개', { t: pdca.total_checks, p: sc.pass || 0 }), progress: readiness, attrs: _gotoAttr('compliance'), title: _metricTip('readiness_pct') });
         }
         // 톤은 공용 상태표(kind risk)를 따른다: 매우높음 = critical. 0건이면 톤 없음
         tiles.push(
@@ -375,9 +375,9 @@
           if (seq !== _heroSeq) return;
           const tiles = [];
           if (pdca && pdca.total_checks > 0) {
-            const sc = pdca.status_counts || {}, readiness = Math.round((sc.pass || 0) / pdca.total_checks * 100);
+            const sc = pdca.status_counts || {}, readiness = pdca.readiness_pct;
             tiles.push({ label: tt('dash.stat.ready', '심사 준비'), value: readiness, unit: '%', icon: 'people_shield', progress: readiness,
-              sub: U.t('dash.home.ready_sub', '점검 {t}개 중 통과 {p}개', { t: pdca.total_checks, p: sc.pass || 0 }), attrs: _gotoAttr('compliance') });
+              sub: U.t('dash.home.ready_sub', '점검 {t}개 중 통과 {p}개', { t: pdca.total_checks, p: sc.pass || 0 }), attrs: _gotoAttr('compliance'), title: _metricTip('readiness_pct') });
           }
           tiles.push({ label: tt('dash.hero.alerts', '24h 경보'), value: al, tone: al > 0 ? 'danger' : '', icon: 'status_bell', attrs: _gotoAttr('triage') });
           el.innerHTML = U.kpis(tiles) + (_canOpenTab('compliance')
@@ -410,15 +410,13 @@
     window.renderSecurityHero = renderSecurityHero;
 
     /* 첫 방문 안내: 연결된 데이터 소스가 하나도 없을 때만 "무엇부터 하면 되는지" 안내.
-       실데이터(sources_reporting·total_hosts·ingested_records) 로 판정 — 가짜 상태 아님.
+       판정은 서버(/dashboard/summary overview.is_empty) — 가짜 상태 아님.
        비어 있지 않으면 안내를 숨기고 평소 대시보드를 그대로 보여준다. */
     function renderFirstRunGuide() {
       const box = document.getElementById('mori_first_run');
       if (!box) return;
       const o = _lastOverviewData || {};
-      const empty = (o.sources_reporting ?? 0) === 0
-        && (o.total_hosts ?? 0) === 0
-        && (o.ingested_records ?? 0) === 0;
+      const empty = o.is_empty === true;                // 서버 판정(보고 중인 소스 0 · 호스트 0 · 불러온 레코드 0)
       box.classList.toggle('hidden', !empty);
     }
     window.renderFirstRunGuide = renderFirstRunGuide;
@@ -426,12 +424,8 @@
     /* 상태 헤더 + 셋업 진행 레일 (시안 상단) — 전부 실데이터 바인딩, 가짜 숫자 없음.
        증적 층(증적 공백·통제) 판단은 히어로와 같은 정책으로 admin·security 만.
        실패해도 대시보드 안 깨지도록 각 fetch/전체를 try/catch 로 감쌈. */
-    const _GAP_TOTAL_KEYS = ['vuln_pending', 'untriaged_alerts', 'code_review_pending', 'control_pending', 'unmapped_assets', 'access_uncovered'];  // 서버 total 과 같은 6개 (routes/compliance.py) — overdue 는 부분집합, exceptions_expiring 은 공백 아님
-    function _gapTotal(data) {                // B1: 서버 합계를 쓴다. 옛 서버(필드 없음)면 같은 6개를 더한다
-      if (data && typeof data.total === 'number') return data.total;
-      const g = (data && data.gaps) || {};
-      return _GAP_TOTAL_KEYS.reduce((s, k) => s + Number(g[k] || 0), 0);
-    }
+    // 지표 정의 툴팁 — 서버 정의(services/metrics.py DEFINITIONS → ui.metric.<이름>)를 그대로 KPI 의 title 로
+    const _metricTip = (name) => MoriUI.t('ui.metric.' + name, '');
     let _gapsPromise = null;
     function _fetchGaps(force) {              // B10: 상태 띠 · 작업 큐가 같은 응답을 쓴다
       if (!_canViewEvidence()) return Promise.resolve(null);         // 서버가 403 을 주는 역할은 부르지 않는다
@@ -452,10 +446,8 @@
       if (!_canAssessRisk()) { hide(); return; }
       const U = MoriUI;
       const o = _lastOverviewData || {};
-      const hosts = o.total_hosts ?? 0;
-      const srcReporting = o.sources_reporting ?? 0;
       // 데이터가 아예 없으면(첫 방문) 헤더 숨김 — 첫 방문 안내 카드가 대신 뜬다
-      if (hosts === 0 && srcReporting === 0 && (o.ingested_records ?? 0) === 0) { hide(); return; }
+      if (o.is_empty === true) { hide(); return; }
 
       // ── 심사 준비 진행도 — 판정은 서버(/onboarding/readiness, B7). 예전엔 여기서 직접 판정해 테스트가 안 됐고
       //    "담당자 지정"이 소스 미매핑 수로 완료 판정됐다(B8) ──
@@ -469,8 +461,8 @@
       stripSec.classList.add('hidden');
 
       const steps = [
-        { t: tt('dash.setup.s1','소스 연결'), c: tt('dash.setup.c1', '호스트를 보고 중인 수집 소스가 1개 이상'), tab: 'assets', done: st('sources').done,
-          s: st('sources').done ? tt('dash.setup.s1d', '소스 {n}개 연결', { n: st('sources').count }) : tt('dash.setup.s1t','수집 소스 연결 필요') },
+        { t: tt('dash.setup.s1','소스 연결'), c: tt('dash.setup.c1', '수집 기록이 있거나 호스트를 보고한 수집 소스가 1개 이상'), tab: 'assets', done: st('sources').done,
+          s: st('sources').done ? tt('dash.setup.s1d', '보고 중인 소스 {n}개', { n: st('sources').count }) : tt('dash.setup.s1t','수집 소스 연결 필요') },
         { t: tt('dash.setup.s2','담당자 지정'), c: tt('dash.setup.c2', '수집된 서버·PC 모두에 담당자 지정'), tab: 'assets', done: st('owners').done,
           s: st('owners').count > 0 ? tt('dash.setup.s2_none', '담당자 없음 {n}대', { n: st('owners').count }) : tt('dash.setup.s2_ok', '담당자 지정 완료') },
         { t: tt('dash.setup.s3','통제 확인'), c: tt('dash.setup.c3', '통제 점검 결과(통과/실패 판정)가 1건 이상'), tab: 'compliance', done: st('controls').done,
@@ -481,7 +473,7 @@
           s: st('report').done ? tt('dash.setup.s5d','내려받기 가능') : tt('dash.setup.s5t','공백 0건에 열림') },
       ];
       let nowSet = false;
-      const doneCount = steps.filter((s) => s.done).length;
+      const doneCount = rd.done, totalSteps = rd.total;      // 서버가 센 값 — 화면에서 다시 세지 않는다
       const goHint = tt('dash.setup.go','클릭하면 이동');
       const railBody = document.getElementById('mori_setup_rail_body');
       if (railBody) {
@@ -493,10 +485,10 @@
           const tip = `${st.t} — ${st.c}` + (go ? ` · ${goHint}` : '');
           return { title: st.t, sub: st.s, state, attrs: (go ? `${go} ` : '') + `title="${escapeHtml(tip)}"` };
         }), { label: tt('dash.setup.title', '심사 준비 진행도') });
-        railBody.classList.toggle('hidden', doneCount === steps.length);   // D2: 다 끝나면 머리줄만
+        railBody.classList.toggle('hidden', doneCount === totalSteps);   // D2: 다 끝나면 머리줄만
       }
       const pctEl = document.getElementById('mori_setup_pct'), noteEl = document.getElementById('mori_setup_note');
-      if (pctEl) pctEl.textContent = `${doneCount} / 5 · ${Math.round(doneCount / 5 * 100)}%`;
+      if (pctEl) { pctEl.textContent = `${doneCount} / ${totalSteps} · ${rd.pct}%`; pctEl.title = _metricTip('readiness_steps'); }
       const nowStep = steps.find((s) => !s.done);
       if (noteEl) noteEl.textContent = nowStep
         ? tt('dash.setup.note', '— 다음: {t}', { t: nowStep.t })
@@ -572,8 +564,8 @@
         ['alerts_24h', n('alerts_24h'), tt('dash.home.card_sub.alerts_24h', '높음 + 치명'), n('alerts_24h') ? 'danger' : '', 'status_bell'],
         ['critical_vulns', n('critical_vulns'), U.t('dash.home.card_sub.critical_vulns', '높음 {n}', { n: n('high_vulns') }), n('critical_vulns') ? 'danger' : '', 'status_warning'],
         ['sources_reporting', n('sources_reporting'), (Array.isArray(ov.sources_reporting_list) && ov.sources_reporting_list.length) ? ov.sources_reporting_list.join(' / ') : '-', '', 'status_activity'],
-        ['sources_healthy', n('sources_healthy'), tt('dash.dyn.sub.sources_healthy', '최근 sync success 기준'), '', 'status_success'],
-        ['ingested_records', n('ingested_records'), tt('dash.home.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측'), '', 'nav_list'],
+        ['sources_healthy', n('sources_healthy'), U.t('dash.dyn.sub.sources_healthy', '보고 중 {n}개 가운데', { n: n('sources_reporting') }), '', 'status_success'],
+        ['ingested_records', n('ingested_records'), tt('dash.home.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측 · 누적 아님'), '', 'nav_list'],
       ].filter(([key]) => (userPreferences.cards || {})[key] !== false);
       // 카드가 모두 꺼져 있으면(기본값) 줄 자체를 숨긴다
       overviewCardsEl.classList.toggle('hidden', !cards.length);
@@ -2104,10 +2096,9 @@
       const subtitleEl = document.getElementById('pdca_do_modal_subtitle');
       const bodyEl = document.getElementById('pdca_do_modal_body');
       if (!bodyEl) return;
-      const overdue = items.filter((i) => i.overdue).length;
       // 번역 값을 HTML 로 넣지 않는다 — 글자로만 (§7)
       if (subtitleEl) {
-        subtitleEl.innerHTML = '<span>' + escapeHtml(U.t('dash.dyn.pdca.do_subtitle', '총 {n}건 조치 필요 (기한 초과 {o}건) · ', { n: items.length, o: overdue })
+        subtitleEl.innerHTML = '<span>' + escapeHtml(U.t('dash.dyn.pdca.do_subtitle', '총 {n}건 조치 필요 (기한 초과 {o}건) · ', { n: d.pending_count ?? 0, o: d.overdue_count ?? 0 })
           + _cmpPendSrcText(ps)) + '</span><button type="button" class="ui-btn sm" data-cmp="pending-csv">CSV</button>';
       }
       U.table(bodyEl, _pendCols(), {
@@ -3305,7 +3296,7 @@
       const tc = d.total_checks || 0, sc = d.status_counts || {};
       const head = _cmpEl('pdca_hero_headline'), cnt = _cmpEl('pdca_hero_counts'), chk = _cmpEl('pdca_hero_checked');
       if (tc > 0) {
-        const rp = Math.round((sc.pass || 0) / tc * 100);       // C1 그대로 — 홈 타일과 같은 값(D1)
+        const rp = d.readiness_pct;                             // 서버 값 — 홈 타일과 같은 필드
         _cmpRing(rp, tt('dash.pdca.ready_label', '준비됨'));
         if (head) head.textContent = U.t('dash.pdca.hero_headline', '점검 {t}건 중 통과 {p}건 · 준비율 {r}%', { t: tc, p: sc.pass || 0, r: rp });
         // D1: 서버 pass_rate(해당 없음 · 미점검 제외)를 이름 붙은 보조 숫자로 — 화면에서 다시 계산하지 않는다
@@ -3323,7 +3314,7 @@
         // 점검 결과(통과/실패 판정)와 통제 증적은 다른 것 — 증적이 있으면 그 수를 같이 보인다(B18)
         const evc = Number(d.controls_with_evidence || 0);
         if (head) head.innerHTML = escapeHtml(evc > 0
-          ? U.t('dash.pdca.hero_empty_with_ev', '통제 점검 결과(통과/실패 판정)가 아직 없어요. 증적은 {n}개 통제에 연결돼 있어요.', { n: evc })
+          ? U.t('dash.pdca.hero_empty_with_ev', '통제 점검 결과(통과/실패 판정)가 아직 없어요. 증적 기록은 {n}개 통제에 있어요.', { n: evc })
           : tt('dash.pdca.hero_empty', '통제 점검 결과(통과/실패 판정)가 아직 없어요. 통제 상태를 채우면 준비율이 바로 나와요.'))
           + (_canViewEvidence() ? ` <button type="button" class="ui-link" data-cmp="goto-catalog">${escapeHtml(tt('dash.pdca.fill_cta', '통제 상태 채우기 →'))}</button>` : '');
         if (chk) chk.textContent = '';
@@ -3338,16 +3329,16 @@
       const U = MoriUI, el = _cmpEl('pdca_cards');
       if (!el) return;
       const tc = d.total_checks || 0, sc = d.status_counts || {}, ps = d.pending_sources || {};
-      const weak = (sc.fail || 0) + (sc.warning || 0);
-      const wr = tc > 0 ? Math.round(weak / tc * 100) : null;  // C3 그대로
+      const wr = d.weakness_pct ?? null;                       // 서버 값((실패 + 경고) ÷ 전체 점검) — 점검이 없으면 null
       const pend = d.pending_count || 0, over = d.overdue_count || 0;
       el.innerHTML = [
         { label: tt('dash.dyn.pdca.pending_total_card', '미조치 합계'), value: pend, tone: pend > 0 ? 'warning' : '', icon: 'data_checklist',
-          sub: _cmpPendSrcText(ps), attrs: 'data-cmp="pdca-do"' },
+          sub: _cmpPendSrcText(ps), attrs: 'data-cmp="pdca-do"', title: _metricTip('pending_total') },
         { label: tt('dash.dyn.pdca.overdue_card', '기한초과'), value: over, tone: over > 0 ? 'danger' : '', icon: 'status_clock',
-          sub: tt('dash.dyn.pdca.combined_sources', '통제+Trivy+Alert'), attrs: 'data-cmp="pdca-do"' },
+          sub: tt('dash.dyn.pdca.combined_sources', '통제+Trivy+Alert'), attrs: 'data-cmp="pdca-do"', title: _metricTip('gaps_overdue') },
         { label: tt('dash.pdca.weakness_rate', '취약률 (Fail/Weakness)'), value: wr == null ? '–' : wr, unit: wr == null ? '' : '%', icon: 'status_activity',
-          tone: tc > 0 ? (weak / tc >= 0.3 ? 'danger' : 'warning') : '',            // 기준 30% 그대로
+          tone: wr == null ? '' : (wr >= 30 ? 'danger' : 'warning'),               // 표시 규칙: 30% 이상이면 위험 색
+          title: _metricTip('weakness_pct'),
           sub: tc > 0 ? U.t('dash.pdca.weak_sub', '실패 {f} · 경고 {w} / 점검 {t} (통과 {p})', { f: sc.fail || 0, w: sc.warning || 0, t: tc, p: sc.pass || 0 })
             : tt('dash.dyn.pdca.no_control_data', '통제 점검 데이터 없음') },
       ].map(U.kpi).join('');
@@ -3387,10 +3378,10 @@
     function _renderCmpStatus(d) {
       const U = MoriUI, el = _cmpEl('pdca_status_chart');
       if (!el) return;
-      const sc = d.status_counts || {}, total = d.total_checks || 1;   // C5 그대로
+      const sc = d.status_counts || {}, sp = d.status_pct || {};       // 비율도 서버 값(소수 1자리)
       // 막대는 모두 포인트 색 — 상태는 배지가 말한다
       el.innerHTML = '<dl class="cmp-bars">' + _CMP_CHECKS.map((s) => {
-        const cnt = sc[s] || 0, pct = (cnt / total * 100).toFixed(1);
+        const cnt = sc[s] || 0, pct = Number(sp[s] || 0).toFixed(1);
         return `<dt>${U.statusBadge('check', s, { small: true })}</dt><dd>${U.progress(Number(pct), { label: U.statusLabel('check', s), small: true })}<span class="num">${cnt} (${pct}%)</span></dd>`;
       }).join('') + '</dl>';
     }
@@ -5916,7 +5907,7 @@
       };
       load();
     }
-    // 오늘의 작업 큐 (#redesign-georu 6단계) — 건수 타일 8개. 0건은 톤 · 아이콘 없음, 못 가는 탭은 눌러지지 않는 <div>
+    // 오늘의 작업 큐 (#redesign-georu 6단계) — 건수 타일 8개(합계는 그중 6개 — 서버 tiles[].in_total). 0건은 톤 · 아이콘 없음, 못 가는 탭은 눌러지지 않는 <div>
     const _GAP_TILES = [   // [키, i18n 키, 한국어, 이동, 톤(건수 > 0 일 때)]
       ['vuln_pending', 'dash.gap.vuln', '조치 안 된 Critical/High', 'compliance', 'danger'],
       ['exceptions_expiring', 'dash.gap.exc', '예외 만료 D-7 이내', 'assets', 'warning'],
@@ -5935,6 +5926,7 @@
       const data = await _fetchGaps(force === true);                 // 상태 띠와 같은 응답 (B10 · B11)
       if (!data) { U.errorInto(box, tt('dash.gap.err', '증적 공백을 불러오지 못했습니다.'), () => loadEvidenceGaps(true)); return; }
       const g = data.gaps || {};
+      const outside = new Set((data.tiles || []).filter((x) => x.in_total === false).map((x) => x.key));   // 증적 공백 합계에 안 들어가는 타일(서버 판정)
       const tsEl = document.getElementById('evidence_gap_ts');
       if (tsEl && data.generated_at) tsEl.textContent = tt('dash.gap.updated', '기준 ') + formatTime(data.generated_at);
       box.innerHTML = '<div class="ui-kpis sm">' + _GAP_TILES.map(([k, key, ko, tab, tone]) => {
@@ -5942,7 +5934,8 @@
         // 미트리아지 타일은 높음 이상 · 7일만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
         const sub = (k === 'untriaged_alerts' && typeof data.untriaged_alerts_all === 'number')
           ? U.t('dash.gap.alert_all', '전체 미확인 {n}건', { n: data.untriaged_alerts_all }) : '';
-        return U.kpi({ label: tt(key, ko), value: n, sub, tone: n > 0 ? tone : '', icon: n > 0 ? (tone === 'danger' ? 'status_error' : 'status_warning') : '', attrs: _gotoAttr(tab) });
+        const label = tt(key, ko) + (outside.has(k) ? ' ' + tt('dash.gap.not_in_total', '(합계 제외)') : '');
+        return U.kpi({ label, value: n, sub, tone: n > 0 ? tone : '', icon: n > 0 ? (tone === 'danger' ? 'status_error' : 'status_warning') : '', attrs: _gotoAttr(tab) });
       }).join('') + '</div>';
     }
     window.loadEvidenceGaps = loadEvidenceGaps;

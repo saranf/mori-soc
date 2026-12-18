@@ -272,6 +272,7 @@
     // #redesign-georu 7단계 — 요약 KPI 한 줄 (D4: 요약 띠 #admin_state_strip 은 없앴다 — 띠의 3개 값은 카드에 다 있다).
     // 대시보드 _renderOverviewCards 와 같은 순서 · 톤 규칙 · 아이콘. 다른 점: 사용자 설정으로 가리지 않고 7개 다, 정상 수집기가 보고 중보다 적으면 주의 톤.
     const _ovCardLabel = (key) => tt('admin.ov.card.' + key, userDashboardCardLabels[key] || key);
+    const _OV_METRIC = { total_hosts: 'hosts_total', offline_hosts: 'hosts_offline', sources_reporting: 'sources_reporting', sources_healthy: 'sources_healthy', ingested_records: 'ingested_records' };
     function renderOverview(overview) {
       const U = window.MoriUI; if (!overviewCardsEl) return;
       const n = (k) => (overview && overview[k]) ?? 0;
@@ -286,8 +287,9 @@
         ['critical_vulns', n('critical_vulns'), U.t('admin.ov.card_sub.critical_vulns', '높음 {n}', { n: n('high_vulns') }), n('critical_vulns') ? 'danger' : '', 'status_warning'],
         ['sources_reporting', n('sources_reporting'), (overview && Array.isArray(overview.sources_reporting_list) && overview.sources_reporting_list.length) ? overview.sources_reporting_list.join(' / ') : '-', '', 'status_activity'],
         ['sources_healthy', n('sources_healthy'), U.t('admin.ov.card_sub.sources_healthy', '보고 중 {n}개 가운데', { n: n('sources_reporting') }), srcTone, 'status_success'],
-        ['ingested_records', n('ingested_records'), tt('admin.ov.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측'), '', 'nav_list'],
-      ].map(([key, value, sub, tone, icon]) => U.kpi({ label: _ovCardLabel(key), value, sub, tone, icon, attrs: `data-overview-key="${escapeHtml(key)}"` })).join('');
+        ['ingested_records', n('ingested_records'), tt('admin.ov.card_sub.ingested_records', '경보 + 취약점 + 질의 + 관측 · 누적 아님'), '', 'nav_list'],
+      ].map(([key, value, sub, tone, icon]) => U.kpi({ label: _ovCardLabel(key), value, sub, tone, icon, attrs: `data-overview-key="${escapeHtml(key)}"`,
+        title: _OV_METRIC[key] ? tt('ui.metric.' + _OV_METRIC[key], '') : '' })).join('');   // 툴팁 = 서버 지표 정의(services/metrics.py DEFINITIONS)
     }
     // <button class="ui-kpi"> 라 role · tabindex · keydown 처리기가 필요 없다. 위임 리스너 하나 (다시 그려도 그대로)
     overviewCardsEl?.addEventListener('click', (e) => { const b = e.target.closest('[data-overview-key]'); if (b) showOverviewDetail(b.dataset.overviewKey); });
@@ -344,7 +346,7 @@
         { key: 'state', label: tt('admin.dyn.col.status', '상태'),
           render: (c) => U.statusBadge('connector', c.state || 'not_configured', { small: true }) + (c.is_stale ? ' ' + U.statusBadge('collector', 'stale', { small: true }) : '') },
         { key: 'last_success_at', label: tt('admin.onb.col.last_sync', '마지막 동기화'), cls: 'nowrap',
-          render: (c) => escapeHtml(formatTime(c.last_success_at)) + (c.records_collected != null ? `<span class="sub">${escapeHtml(U.t('admin.onb.records', '레코드 {n}', { n: c.records_collected }))}</span>` : '') },
+          render: (c) => escapeHtml(formatTime(c.last_success_at)) + (c.records_collected != null ? `<span class="sub">${escapeHtml(U.t('admin.onb.records', '수집 {n} · 저장 {s}', { n: c.records_collected, s: c.entities_saved ?? 0 }))}</span>` : '') },
         // 빠진 env 는 칩 목록 — 줄바꿈이 칩 단위로만 (예전 <code> 나열은 이름 중간에서 꺾였다)
         { key: 'missing_env', label: tt('admin.onb.col.missing', '빠진 설정'),
           render: (c) => ((c.missing_env || []).length ? `<span class="ui-chips onb-env">${c.missing_env.map((v) => `<span class="ui-chip mono">${escapeHtml(v)}</span>`).join('')}</span>` : '-') },
@@ -2429,8 +2431,7 @@
     // /dashboard/summary 의 source_coverage 를 그대로 쓴다 — 없는 라우트 GET /dashboard 를 부르던 B1(늘 404)이 사라진다.
     function renderCollectors(items) {
       const el = document.getElementById('admin_source_freshness'), U = window.MoriUI; if (!el) return;
-      const now = Date.now();
-      const lag = (s) => (s.last_success_at ? (now - new Date(s.last_success_at).getTime()) / 1000 : null);
+      const lag = (s) => s.lag_seconds ?? null;               // 서버가 응답 시각 기준으로 계산한 값(마지막 성공 뒤 지난 초)
       U.table(el, [
         { key: 'source', label: tt('admin.ov.col.source', '소스'), sortable: true, primary: true, render: (s) => U.chip(s.source || '-') },
         { key: 'status', label: tt('admin.dyn.col.status', '상태'), action: true, render: MoriOverview.collectorBadges },   // 오류이면서 오래됨(zabbix)도 둘 다 보인다
@@ -2447,7 +2448,7 @@
                 + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '') },   // 메시지도(B22)
       ], { rows: items || [], mobile: 'cards', empty: tt('admin.dyn.none_source_syncs', 'source_syncs 기록 없음'), emptyIcon: 'inbox', caption: tt('admin.h.collector_health', '수집기 상태') });
       // 진단 패널이 닫혀 있어도 이상을 알린다 — 오류 · 오래됨이 하나라도 있으면 독 · 여는 단추에 점 (후보 §2-9)
-      const bad = (items || []).some((x) => x.is_stale || /error|fail/i.test(String(x.status || '')));
+      const bad = (items || []).some((x) => x.needs_attention);   // 오류 · 오래됨 판정은 서버(source_coverage[].needs_attention)
       if (bad) MoriUI.panel.mark('diag'); else MoriUI.panel.unmark('diag');
     }
     document.getElementById('admin_reload_freshness')?.addEventListener('click', () => loadDashboard());

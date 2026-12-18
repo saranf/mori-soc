@@ -74,10 +74,10 @@
   }
 
   // ── KPI ───────────────────────────────────────────────
-  /** {label, value, unit, sub, tone, icon, attrs, progress(0~100 → 아래에 진행 막대)} — attrs 가 있으면 눌러지는 <button> (예: 'onclick="switchTab(\'triage\')"') */
+  /** {label, value, unit, sub, tone, icon, attrs, title(툴팁 — 숫자 읽는 법), progress(0~100 → 아래에 진행 막대)} — attrs 가 있으면 눌러지는 <button> (예: 'onclick="switchTab(\'triage\')"') */
   function kpi(o) {
     var tag = o.attrs ? 'button' : 'div';
-    return '<' + tag + ' class="ui-kpi' + (o.tone ? ' t-' + o.tone : '') + '"' + (o.attrs ? ' type="button" ' + o.attrs : '') + '>' +
+    return '<' + tag + ' class="ui-kpi' + (o.tone ? ' t-' + o.tone : '') + '"' + (o.attrs ? ' type="button" ' + o.attrs : '') + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' +
       '<span class="k">' + (o.icon ? icon(o.icon) : '') + esc(o.label) + '</span>' +
       '<span class="v">' + esc(o.value == null ? '-' : o.value) + (o.unit ? '<small>' + esc(o.unit) + '</small>' : '') + '</span>' +
       (o.sub ? '<span class="s">' + esc(o.sub) + '</span>' : '') +

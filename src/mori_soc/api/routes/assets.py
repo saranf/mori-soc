@@ -52,7 +52,6 @@ def register_assets(ctx: RouteContext) -> None:
 
         풀 범위관리 모듈이 아니라 태그 + 커버리지만(모리다움 — 작게, 증적 중심).
         """
-        from mori_soc.api.payloads import hosts_without_owner
         from mori_soc.services.scope_coverage import (
             DEFAULT_SCOPE_TAGS,
             compute_scope_coverage,
@@ -66,7 +65,7 @@ def register_assets(ctx: RouteContext) -> None:
         cov = compute_scope_coverage(asset_owners.values(), monitored)
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
         # "담당자 없음" KPI 는 등록 자산이 아니라 수집된 전체 자산 기준(B8)
-        cov["assets_without_owner"] = len(hosts_without_owner(store, asset_owners)) if store is not None else 0
+        cov["assets_without_owner"] = len(ctx.metric_snapshot().hosts.without_owner) if store is not None else 0
         return cov
 
     def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:
@@ -184,7 +183,8 @@ def register_assets(ctx: RouteContext) -> None:
         try:
             service = get_query_service()
             payload = build_assets_payload(service, owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
-                                           host_risk=ctx.host_risk(request, service.store))
+                                           host_risk=ctx.host_risk(request, service.store),
+                                           metrics=ctx.metric_snapshot(service))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"assets unavailable: {exc}") from exc
         if format == "csv":

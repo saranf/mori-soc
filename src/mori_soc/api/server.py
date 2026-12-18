@@ -665,12 +665,13 @@ def create_app(
     account_approvals.update(state_repo.load_account_approvals())
     catalog_edits.update(state_repo.load_catalog_edits())
     control_evidence.update(state_repo.load_control_evidence())
-    # content_hash 는 컬럼에 없다 — 내용에서 다시 계산해야 재시작 뒤에도 승인 집합 해시가 같다(아니면 전부 draft 로 보인다).
-    # shortcut: DB 에 없는 내용 필드(source_event_id·repo·commit·findings_count·verified·summary)를 가진 레코드
-    # (코드 리뷰·개인정보 흐름표)는 재시작 뒤 해시가 달라져 draft 로 돌아간다 — content_hash 컬럼 저장이 업그레이드 경로.
+    # content_hash·version 등 컬럼 밖 필드는 저장소가 그대로 돌려준다(Postgres 는 extra JSONB — 036). 저장된 해시를
+    # 부팅 때 덮어쓰지 않는다 — 덮어쓰면 "저장된 해시 = 내용에서 다시 계산한 해시"(증적 신선도 응답의 integrity)를
+    # 검증할 수 없다. 해시가 없는 옛 행(036 이전)만 지금 내용으로 찍는다.
     from mori_soc.services.evidence import stamp_evidence as _stamp_evidence
     for _ev in control_evidence.values():
-        _stamp_evidence(_ev)
+        if not _ev.get("content_hash"):
+            _stamp_evidence(_ev)
     personal_data_flow.update(state_repo.load_personal_data_flow())
     # 대시보드 기본값·개인 설정 복원(B12 — 예전엔 메모리만이라 재시작 시 초기화)
     from mori_soc.api.routes.dashboard_prefs import ADMIN_PREFS_KEY, USER_PREFS_PREFIX

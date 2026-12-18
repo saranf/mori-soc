@@ -9,6 +9,39 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-18 — 외부 리뷰 버그 · 숫자 정합 · 닫힌 PR #14 재적용
+
+기능 동결 주기: 새 화면·연동 없이 버그 수정과 숫자 정의 통일만 한다.
+
+### Fixed
+- 증적 재분류: "참고 기록"으로 재분류해도 원본과 `content_hash` 를 그대로 둔다. 분류는 `classification`, 이력은 `classification_history`(해시 대상 아님)에 따로 남긴다. 전에는 재분류 뒤 해시가 맞지 않았다.
+- 증적 재분류 `apply`: JSON boolean 만 받는다. 문자열 `"false"` 가 참으로 처리돼 실제 적용되던 것 → 400.
+- 코드 리뷰·개인정보 증적이 재시작 뒤 컬럼 밖 필드를 잃어 해시가 바뀌고 승인이 초안으로 떨어지던 것 — `control_evidence.extra`(036)로 보존.
+- 수집기 수: "보고 중" 모집단을 한 곳(`reporting_sources`)에서 정한다. 동기화 기록이 있거나 호스트가 1대 이상인 소스이고, "정상"은 그 안의 필터다.
+- 코드 리뷰: 저장소별 최신 스캔만 센다. 이전 스캔의 발견은 `superseded`("새 스캔으로 대체됨")로 닫고 감사 로그(`CODE_REVIEW_SUPERSEDE`)에 남긴다. 스캔 비교는 스캔 단위로 한다.
+- 호스트 위험 점수: 척도 하나(취약점 위험 행렬 최댓값, 1~9). 두 번째 계산식(`RiskScoreCalculator`)은 삭제했다. 자산 점검 보고서의 `risk_score` 열과 평균은 없어졌다.
+- Zabbix 웹 시나리오: 마지막 값이 오래되면 online 이 아니라 `stale` 로 표시한다(`MORI_ZABBIX_STALE_SECONDS`, 기본 300 — 점검 주기가 5분보다 길면 올려야 한다). `033_host_status_stale.sql`.
+- 증적 번들 검증 CLI: 서명을 확인하지 못했으면 "PASS — hashes only, signature NOT verified" 로 출력한다. `--require-signature` 면 종료 코드 3.
+- Trivy: 다른 호스트·이미지의 보고서가 남의 취약점을 "해결됨"으로 닫던 것(범위 가드, 최신 보고서만, id 에 PkgPath).
+- Zabbix: 호스트 목록이 비어 왔을 때 전부 "해결됨"으로 닫던 것.
+- 배포: rsync 가 `backups/` 를 지우던 것, 복원 실패가 성공으로 보이던 것(`--single-transaction --exit-on-error`), 백업은 임시 파일에 쓴 뒤 이동.
+- main CI: ruff import 정렬 7건.
+
+### Security
+- 증적 승인: 검토·승인된 통제를 수정으로 우회하던 것 차단(400), 해시는 서버가 계산, 직무 분리 강제, 승인본에 든 증적 삭제는 409. 승인 시점 스냅샷 보관(034)과 검증.
+- 감사 체인: 앞부분 삭제 감지(`full` 검증), append-only 트리거(035), 기록 실패분은 보류 목록에 두고 검증 응답의 `unpersisted` 로 드러낸다. 거버넌스 이벤트 기록 실패는 503.
+- 역할 검사: 경보·사고·취약점 조치 계획·자산 새로고침 API 가 해당 탭 권한을 요구한다(전에는 로그인만 하면 됐다 — 일부 역할은 이제 403). 탭 권한은 재시작 뒤에도 유지. 세션 만료를 요청마다 확인.
+- LDAP: 디렉터리에서 사라진 계정의 권한 회수, LDAPS 인증서 검증(`MORI_LDAP_CA_FILE` — 사설 CA 면 지정해야 한다), 가입 승인은 admin 전용·임의 비밀번호.
+- 자산 새로고침 30초 쿨다운(429), OIDC JWKS 재조회 60초 제한.
+- 이미지에서 pip 제거(setuptools CVE-2025-47273 HIGH).
+
+### Changed
+- 경보 스냅샷은 최근 `MORI_ALERT_WINDOW_DAYS`(기본 90)일만 읽는다. 미해결 경보와 코드 리뷰 발견은 기간과 무관하게 읽는다.
+- pip-audit 가 CI 에서 실제 게이트가 됐다.
+
+### Docs
+- `docs/METRICS_MAP.md`: 화면 숫자 122개의 계산 위치·정의·중복·불변식 현황.
+
 ## [Unreleased] — 2026-12-04 — 재점검
 
 ### Fixed

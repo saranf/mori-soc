@@ -36,7 +36,8 @@ def register_query(ctx: RouteContext) -> None:
         try:
             service = get_query_service()
             return build_dashboard_payload(service, asset_owners=asset_owners, vuln_actions=vuln_actions,
-                                           host_risk=ctx.host_risk(request, service.store))
+                                           host_risk=ctx.host_risk(request, service.store),
+                                           metrics=ctx.metric_snapshot(service))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"dashboard summary unavailable: {exc}") from exc
 

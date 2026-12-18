@@ -13,11 +13,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from mori_soc.services.metrics import HostMetrics
     from mori_soc.services.query_service import InMemoryQueryStore
 
 
@@ -38,6 +39,7 @@ class LatestHostStatusRow:
     last_seen_at: datetime | None
     last_alert_at: datetime | None
     last_observation_at: datetime | None
+    sources: list[str] = field(default_factory=list)   # 이 호스트를 보고하는 수집 소스
 
 
 def _risk_of(host_risk: Mapping[str, Mapping[str, Any]] | None, hostname: str) -> tuple[int | None, str]:
@@ -51,15 +53,19 @@ def _risk_of(host_risk: Mapping[str, Mapping[str, Any]] | None, hostname: str) -
 def latest_host_status_view(
     store: InMemoryQueryStore,
     host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    hosts: HostMetrics | None = None,
 ) -> list[LatestHostStatusRow]:
     """호스트별 최신 상태와 마지막 관측 시각을 집계한다.
 
     SQL 뷰 ``latest_host_status_view`` 의 Python 구현체입니다.
 
-    같은 물리 호스트가 구형 host_id (prefix 없음) 와 신형 host_id (server-/pc- prefix)
-    로 중복 저장된 경우 hostname 기준으로 dedup 하고, last_seen_at 이 가장 최신인 행만
-    남긴다.
+    어떤 호스트를 1대로 세고(같은 호스트명 dedup) 상태를 무엇으로 보는지는 지표 스냅샷의 hosts
+    (``services.metrics``)가 정한다 — ``hosts`` 를 주지 않으면 store 로 만든다.
     """
+    if hosts is None:
+        from mori_soc.services.metrics import build_metric_snapshot
+        hosts = build_metric_snapshot(store).hosts
+
     last_alert: dict[str, datetime] = {}
     for alert in store.alerts:
         if alert.host_id:
@@ -73,35 +79,21 @@ def latest_host_status_view(
         if prev is None or obs.observed_at > prev:
             last_obs[obs.host_id] = obs.observed_at
 
-    _epoch = datetime.min.replace(tzinfo=timezone.utc)
-
-    # hostname → best row (most recent last_seen_at; prefer prefixed host_id on tie)
-    best: dict[str, LatestHostStatusRow] = {}
-    for h in store.hosts:
+    rows: list[LatestHostStatusRow] = []
+    for h in hosts.canonical:
         risk_score, risk_level = _risk_of(host_risk, h.hostname)
-        row = LatestHostStatusRow(
+        rows.append(LatestHostStatusRow(
             host_id=h.host_id,
             hostname=h.hostname,
-            status=h.status,
+            status=hosts.status_of[h.host_id],
             risk_score=risk_score,
             risk_level=risk_level,
             last_seen_at=h.last_seen_at,
             last_alert_at=last_alert.get(h.host_id),
             last_observation_at=last_obs.get(h.host_id),
-        )
-        key = h.hostname.lower()
-        existing = best.get(key)
-        if existing is None:
-            best[key] = row
-        else:
-            row_ts = row.last_seen_at or _epoch
-            existing_ts = existing.last_seen_at or _epoch
-            # prefer newer timestamp; on tie, prefer prefixed (canonical) host_id
-            has_prefix = any(h.host_id.startswith(p) for p in ("server-", "pc-", "neutral-"))
-            if row_ts > existing_ts or (row_ts == existing_ts and has_prefix):
-                best[key] = row
-
-    return list(best.values())
+            sources=hosts.sources_of.get(h.host_id, []),
+        ))
+    return rows
 
 
 # ---------------------------------------------------------------------------
