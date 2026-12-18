@@ -361,11 +361,13 @@ def build_risk_register_report(
     for it in m.risk.items:   # 점수 내림차순 · CVE 순
         if it["source"] != "trivy":
             continue
-        stored = (m.risk_register.get(it["vuln_id"]) or {}) if it["assessed"] else {}
+        stored = (m.risk_stored.get(it["vuln_id"]) or {}) if it["assessed"] else {}
         assessed += bool(it["assessed"])
         level_counts[it["level"]] += 1
         rows.append({
             "cve": it["cve"], "hostname": it["hostname"],
+            "package_name": it["package_name"], "installed_version": it["installed_version"],
+            "fixed_version": it["fixed_version"], "locations": it["locations"],
             "importance": effective_importance(it["hostname"], m.asset_owners)[0], "severity": it["severity"],
             "impact": it["impact"], "likelihood": it["likelihood"], "score": it["score"], "level": it["level"],
             "treatment": it["treatment"], "accept_approver": stored.get("accept_approver", ""),

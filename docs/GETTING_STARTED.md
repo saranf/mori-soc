@@ -117,7 +117,7 @@ docker compose logs -f mori-api # 로그
 
 | 출력 | 종료 코드 | 뜻 |
 |---|---|---|
-| `OK 16 invariants consistent (I1 … D-05)` | 0 | 모든 화면의 숫자가 일치 |
+| `OK 17 invariants consistent (I1 … D-05)` | 0 | 모든 화면의 숫자가 일치 |
 | `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (위반마다 한 줄) | 1 | 어느 화면의 어느 값이 다른지 |
 | `ERROR could not reach or log in to …` | 2 | 접속 · 로그인 실패 — 점검을 못 했음 |
 

@@ -2446,10 +2446,12 @@
           render: (s) => escapeHtml(s.records_collected ?? 0) + `<span class="sub">${escapeHtml(U.t('admin.ov.saved_sub', '정규화 {env} · 저장 {save}', { env: s.envelopes_normalized ?? 0, save: s.entities_saved ?? 0 }))}</span>` },
         { key: 'message', label: tt('admin.dyn.col.message', '메시지'), render: (s) => `<span class="clip wide" title="${escapeHtml(s.message || '')}">${escapeHtml(s.message || '-')}</span>`
             + (s.last_error_at ? `<span class="sub"${s.last_error_message ? ` title="${escapeHtml(s.last_error_message)}"` : ''}>${escapeHtml(tt('admin.dyn.recent_error_prefix', '최근 에러: ') + formatTime(s.last_error_at)
-                + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '') },   // 메시지도(B22)
+                + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '')
+            // 식별 흔들림(Trivy) — 같은 취약점이 스캔마다 새 행으로 들어오는 중. 숫자는 건 단위라 맞지만 스캔 범위를 고쳐야 한다
+            + ((s.identity_churn && s.identity_churn.suspected) ? `<span class="sub t-warning">${escapeHtml(U.t('admin.ov.identity_churn', '식별 흔들림 의심: 최근 30일에 닫힌 {n}행이 조치가 아니라 같은 취약점의 재스캔이에요(열린 {m}건). 스캔 범위와 호스트명을 확인하세요.', { n: s.identity_churn.superseded_rows, m: s.identity_churn.open_findings }))}</span>` : '') },   // 메시지도(B22)
       ], { rows: items || [], mobile: 'cards', empty: tt('admin.dyn.none_source_syncs', 'source_syncs 기록 없음'), emptyIcon: 'inbox', caption: tt('admin.h.collector_health', '수집기 상태') });
       // 진단 패널이 닫혀 있어도 이상을 알린다 — 오류 · 오래됨이 하나라도 있으면 독 · 여는 단추에 점 (후보 §2-9)
-      const bad = (items || []).some((x) => x.needs_attention);   // 오류 · 오래됨 판정은 서버(source_coverage[].needs_attention)
+      const bad = (items || []).some((x) => x.needs_attention || (x.identity_churn && x.identity_churn.suspected));   // 오류 · 오래됨 · 식별 흔들림 판정은 서버(source_coverage[])
       if (bad) MoriUI.panel.mark('diag'); else MoriUI.panel.unmark('diag');
     }
     document.getElementById('admin_reload_freshness')?.addEventListener('click', () => loadDashboard());

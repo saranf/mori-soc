@@ -1020,6 +1020,24 @@
       openTriageModal(a.alert_id, _triageStatusOf(a), t.analyst || '', t.note || '', a.message || '', owner, grid);
     }
 
+    // 취약점 1건(호스트 · CVE · 패키지)의 설치 위치 — 2곳 이상일 때만 "설치 위치 n곳"(경로는 title, 조치 패널에는 목록)
+    function _vulnLocPaths(v) {
+      return (v.location_list || []).map((l) => [l.path, l.installed_version].filter(Boolean).join(' · ')).filter(Boolean);
+    }
+    function _vulnLocNote(v, block) {
+      const n = Number(v.locations || 0);
+      if (n < 2) return '';
+      const text = MoriUI.t('dash.vuln.locations', '설치 위치 {n}곳', { n });
+      const title = _vulnLocPaths(v).join('\n');
+      return `<span class="${block ? 'sub' : 'muted'}"${title ? ` title="${escapeHtml(title)}"` : ''}>${block ? '' : ' · '}${escapeHtml(text)}</span>`;
+    }
+    function _vulnLocList(v) {
+      const paths = _vulnLocPaths(v);
+      const more = Number(v.locations || 0) - paths.length;
+      return `<ul class="ui-list mono">${paths.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>`
+        + (more > 0 ? `<span class="muted">${escapeHtml(MoriUI.t('dash.vuln.loc_more', '외 {n}곳', { n: more }))}</span>` : '');
+    }
+
     // 고친 것 판정 — 연 때(또는 저장한 때)의 상태 · 담당자 · 메모와 비교. 상태도 [저장]을 눌러야 저장된다(N11 — 요청 1번 · 이력 1건)
     // 기록자 칸은 읽기 전용(로그인한 계정) — 서버가 세션 사용자로 기록하므로 보내지도, 고친 것으로 세지도 않는다
     let _triageBase = '';
@@ -1695,9 +1713,10 @@
       const items = (bucket && bucket.items) || [];
       if (!items.length) return '';
       // 같은 CVE 가 패키지마다 한 줄 — 패키지 · 버전을 같이 보여 중복처럼 보이지 않게(N9)
+      // 취약점 1건 = 호스트 · CVE · 패키지. 같은 패키지가 여러 경로 · 버전으로 깔려 있으면 "설치 위치 n곳"(_vulnLocNote)
       const pkg = (it) => [it.package_name, it.installed_version].filter(Boolean).join(' ') + (it.fixed_version ? ` → ${it.fixed_version}` : '');
       const li = items.map(it => `<li><span class="lbl">${escapeHtml(it.label || it.id)}</span>
-        ${pkg(it) ? `<span class="mono">${escapeHtml(pkg(it))}</span>` : ''}
+        ${pkg(it) ? `<span class="mono">${escapeHtml(pkg(it))}</span>` : ''}${_vulnLocNote(it)}
         ${it.severity ? U.statusBadge('severity', it.severity, { small: true }) : ''}
         ${it.exception_until ? `<span class="muted">~${escapeHtml(MoriUI.day(it.exception_until))}</span>` : ''}
         ${it.plan_target_date ? `<span class="muted">D:${escapeHtml(MoriUI.day(it.plan_target_date))}</span>` : ''}</li>`).join('');
@@ -1934,7 +1953,7 @@
         // 폴리시 ② — 좁은 패널에서 글자 단위로 쪼개지지 않게 nowrap, 70% 패널에 가로 스크롤이 생기지 않게
         // 패키지 + 설치 → 권장 버전을 한 칸 두 줄로 (패키지 이름 / 아래 흐린 줄 '설치 → 권장')
         { key: 'package_name', label: tt('dash.vuln.col.pkg_ver', '패키지 · 버전'), sortable: true, cls: 'nowrap',
-          render: (v) => `${escapeHtml(v.package_name || dash)}${v.installed_version ? `<span class="sub"><span class="mono">${escapeHtml(v.installed_version)}</span>${v.fixed_version ? ` → <b class="mono">${escapeHtml(v.fixed_version)}</b>` : ''}</span>` : ''}` },
+          render: (v) => `${escapeHtml(v.package_name || dash)}${v.installed_version ? `<span class="sub"><span class="mono">${escapeHtml(v.installed_version)}</span>${v.fixed_version ? ` → <b class="mono">${escapeHtml(v.fixed_version)}</b>` : ''}</span>` : ''}${_vulnLocNote(v, true)}` },
         { key: 'detected_at', label: tt('dash.dyn.lbl.detected_date', '탐지일'), sortable: true, value: (v) => v.detected_at || '', render: (v) => MoriUI.fmtTimeCell(v.detected_at) },
         { key: 'rem', label: tt('dash.assets.col.rem_state', '조치 상태'), sortable: true, value: (v) => MoriUI.REM_ORDER[_vulnRem(v).state],
           render: (v) => { const r = _vulnRem(v); return U.statusBadge('remediation', r.state, { small: true }) + (r.host ? ' ' + U.chip(tt('dash.assets.host_level', '호스트 단위')) : ''); } },
@@ -2128,7 +2147,8 @@
         else if (vuln) metaEl.innerHTML = `<dl class="ui-desc">${dt('CVE', `<strong>${escapeHtml(vuln.cve || _vulnActionId)}</strong>`)}`
           + dt(tt('dash.dyn.lbl.severity', '심각도'), vuln.severity ? U.statusBadge('severity', vuln.severity, { small: true }) : '-')
           + dt(tt('dash.dyn.lbl.package', '패키지'), `${escapeHtml(vuln.package_name || '-')}${vuln.installed_version ? ` <span class="mono">${escapeHtml(vuln.installed_version)}${vuln.fixed_version ? ` → <b>${escapeHtml(vuln.fixed_version)}</b>` : ''}</span>` : ''}`)
-          + dt(tt('dash.dyn.host_label', '호스트'), escapeHtml(host ? host.hostname : '-')) + '</dl>';
+          + dt(tt('dash.dyn.host_label', '호스트'), escapeHtml(host ? host.hostname : '-'))
+          + ((vuln.locations || 0) > 1 ? dt(tt('dash.vuln.loc_label', '설치 위치'), _vulnLocList(vuln)) : '') + '</dl>';
         else metaEl.innerHTML = `<dl class="ui-desc">${dt('vuln_id', `<span class="mono">${escapeHtml(_vulnActionId)}</span>`)}</dl>`;
       }
       _vaStatus('', '');

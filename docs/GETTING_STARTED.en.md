@@ -116,7 +116,7 @@ and needs only the host's `python3` (3.9+).
 
 | Output | Exit code | Meaning |
 |---|---|---|
-| `OK 16 invariants consistent (I1 … D-05)` | 0 | Every screen agrees |
+| `OK 17 invariants consistent (I1 … D-05)` | 0 | Every screen agrees |
 | `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (one line per violation) | 1 | Which value on which screen differs |
 | `ERROR could not reach or log in to …` | 2 | Could not connect or log in — nothing was checked |
 

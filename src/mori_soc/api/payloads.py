@@ -95,6 +95,9 @@ def build_dashboard_payload(
     status_rows = sorted(latest_host_status_view(store, host_risk, m.hosts), key=_latest_status_sort_key)
     risk_rows = host_risk_summary_view(store, host_risk=host_risk, metrics=m)
     source_coverage, reporting, healthy = m.sources.rows, m.sources.reporting, m.sources.healthy
+    # Trivy 행에 식별 흔들림 신호를 싣는다 — 스캔마다 같은 취약점이 새 행으로 들어오는지(진단 표 · 불변식 I16)
+    source_coverage = [{**r, "identity_churn": m.vuln_identity_churn} if r["source"] == "trivy" else r
+                       for r in source_coverage]
     hostnames = {host.host_id: host.hostname for host in store.hosts}
 
     # 운영 경보(코드 리뷰 제외) 중 높음 이상 — 분류 화면과 같은 모집단(D-15)
@@ -131,7 +134,7 @@ def build_dashboard_payload(
             "total_hosts": _status_detail_rows(status_rows),
             "offline_hosts": _status_detail_rows([row for row in status_rows if row.status == "offline"]),
             "alerts_24h": _alert_detail_rows(alerts_24h, hostnames, _owners),
-            "critical_vulns": _critical_vuln_detail_rows(store, hostnames, _owners, _vuln_actions),
+            "critical_vulns": _critical_vuln_detail_rows(m, hostnames, _owners),
             "sources_reporting": reporting,
             "sources_healthy": healthy,
             "ingested_records": [{"entity_type": k, "count": m.sources.ingested[k]}
@@ -441,7 +444,7 @@ def build_assets_payload(
         if entry["latest_detected_at"] is None or vuln.detected_at > entry["latest_detected_at"]:
             entry["latest_detected_at"] = vuln.detected_at
             entry["latest_cve"] = vuln.cve
-        action = vuln_actions.get(vuln.vuln_id, {})
+        action = vm.stored_of.get(vuln.vuln_id, {})   # 그 건에 저장된 조치 기록(행 id 가 바뀌어도 이어받는다)
         vuln_lists[hid].append({
             # 조치 상태는 서버 값(metrics.remediation_state) — CVE 에 값이 없으면 호스트 단위 계획·예외(host_level)
             "remediation_state": vm.state_of[vuln.vuln_id],
@@ -452,6 +455,9 @@ def build_assets_payload(
             "package_name": vuln.package_name or "",
             "installed_version": vuln.installed_version or "",
             "fixed_version": vuln.fixed_version or "",
+            # 한 건 = 호스트 · CVE · 패키지. 같은 패키지가 여러 경로·버전으로 깔려 있으면 설치 위치가 여럿이다
+            "locations": vm.locations(vuln.vuln_id),
+            "location_list": vm.locations_of.get(vuln.vuln_id, [])[:20],
             "detected_at": _isoformat(vuln.detected_at) if vuln.detected_at else "",
             "plan_text": action.get("plan_text", ""),
             "plan_target_date": to_z(action.get("plan_target_date", "")),
@@ -715,16 +721,16 @@ def _alert_detail_rows(alerts: list[Any], hostnames: Mapping[str, str],
     return rows
 
 
-def _critical_vuln_detail_rows(store: InMemoryQueryStore, hostnames: Mapping[str, str],
-                                owners: Mapping[str, dict[str, Any]] | None = None,
-                                vuln_actions: Mapping[str, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
+def _critical_vuln_detail_rows(metrics: MetricSnapshot, hostnames: Mapping[str, str],
+                                owners: Mapping[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """열린 Critical 취약점 상세 — 카드 숫자(vulns.severity)와 같은 모집단(건 단위), 조치 기록도 건 단위로 이어받는다."""
     _owners = owners or {}
-    _vuln_actions = vuln_actions or {}
-    critical_vulns = [vuln for vuln in store.vulnerabilities if vuln.severity == "critical" and vuln.resolved_at is None]
+    vm = metrics.vulns
+    critical_vulns = [vuln for vuln in vm.open if vuln.severity == "critical"]
     rows = []
     for vuln in sorted(critical_vulns, key=lambda item: item.detected_at, reverse=True):
         hn = hostnames.get(vuln.host_id, vuln.host_id)
-        action = _vuln_actions.get(vuln.vuln_id, {}) or {}
+        action = vm.stored_of.get(vuln.vuln_id, {}) or {}
         rows.append({
             "vuln_id": vuln.vuln_id,
             "host_id": vuln.host_id,
@@ -733,6 +739,7 @@ def _critical_vuln_detail_rows(store: InMemoryQueryStore, hostnames: Mapping[str
             "source": vuln.source,
             "cve": vuln.cve,
             "package_name": vuln.package_name,
+            "locations": vm.locations(vuln.vuln_id),
             "detected_at": _isoformat(vuln.detected_at),
             "plan_text": str(action.get("plan_text", "") or ""),
             "plan_target_date": str(action.get("plan_target_date", "") or ""),

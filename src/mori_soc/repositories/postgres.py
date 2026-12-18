@@ -606,7 +606,10 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT vuln_id, host_id, detected_at, source, cve, severity, package_name, installed_version,
-                       fixed_version, resolved_at, raw_ref, NULL,  -- raw_payload: 읽기 경로 미사용(마감은 SQL)
+                       fixed_version, resolved_at, raw_ref,
+                       -- raw_payload 전체는 읽지 않는다(마감은 SQL). 설치 위치 표시에 쓰는 경로 두 칸만 뽑는다
+                       jsonb_strip_nulls(jsonb_build_object('target', raw_payload->>'target',
+                                                            'PkgPath', raw_payload->>'PkgPath')),
                        resolved_reason
                 FROM vulnerabilities ORDER BY detected_at DESC, vuln_id
                 """

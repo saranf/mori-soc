@@ -600,7 +600,7 @@ class MetricInvariantTests(unittest.TestCase):
     def test_checker_entry_exit_codes(self) -> None:
         out = io.StringIO()
         self.assertEqual(metric_invariants.run(self.fetch, out=out), 0)
-        self.assertRegex(out.getvalue(), r"^OK 16 invariants consistent \(I1 .* D-05\)\n$")
+        self.assertRegex(out.getvalue(), r"^OK 17 invariants consistent \(I1 .* D-05\)\n$")
 
         gaps = self.fetch(metric_invariants.GAPS)
         out = io.StringIO()

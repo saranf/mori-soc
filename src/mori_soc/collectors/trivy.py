@@ -2,10 +2,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from .base import BaseCollector, CollectorRecord, NormalizedEnvelope
+
+# 스캔할 때마다 달라지는 경로 조각 — 컨테이너 레이어 · 실행 중 컨테이너 · 프로세스 루트. 호스트 전체(/)를 스캔하면
+# 이 밑의 패키지가 잡히는데, 레이어 id 는 이미지를 다시 받거나 컨테이너를 다시 만들 때마다 바뀐다. 그대로 id 에 넣으면
+# 같은 취약점이 스캔마다 새 행이 된다. 식별에는 조각을 뺀 경로를 쓴다(원래 경로는 raw_payload 에 그대로 남는다).
+_VOLATILE_PATH = re.compile(
+    r"(?:(?<=/)|^)(?:"
+    r"var/lib/docker/overlay2/[0-9a-f]{12,}(?:-init)?/(?:diff|merged)"
+    r"|var/lib/docker/containers/[0-9a-f]{12,}"
+    r"|var/lib/containerd/io\.containerd\.snapshotter\.v1\.[a-z0-9]+/snapshots/\d+/fs"
+    r"|var/lib/kubelet/pods/[0-9a-f-]{36}"
+    r"|proc/\d+/root"
+    r")(?=/|$)"
+)
+
+
+def stable_path(path: str | None) -> str | None:
+    """식별용 경로 — 스캔마다 바뀌는 컨테이너 레이어 · 프로세스 조각을 ``<container>`` 로 바꾼다."""
+    return _VOLATILE_PATH.sub("<container>", path) if path else path
 
 
 class TrivyCollector(BaseCollector):
@@ -166,16 +185,17 @@ class TrivyCollector(BaseCollector):
     def _external_id(self, payload: dict[str, Any]) -> str:
         # 스캔 시각·리포트 내 위치는 넣지 않는다 — 같은 취약점은 매 스캔 같은 id(중복 행 방지).
         # hostname 이 없으면 첫 alias 로 호스트를 구분하고, PkgPath 로 같은 CVE 의 다른 설치 경로를 구분한다.
+        # 경로(target · PkgPath)는 스캔마다 바뀌는 컨테이너 레이어 조각을 뺀 값(stable_path) — 그런 조각이 없는 경로는 그대로다.
         parts = (
             self._string_value(payload.get("hostname")) or (self._host_aliases[0] if self._host_aliases else None),
             self._string_value(payload.get("artifact_name")),
-            self._string_value(payload.get("target")),
+            stable_path(self._string_value(payload.get("target"))),
             self._string_value(payload.get("PkgName")),
             self._string_value(payload.get("InstalledVersion")),
             self._string_value(payload.get("VulnerabilityID")),
         )
         key = "|".join(part or "" for part in parts)
-        pkg_path = self._string_value(payload.get("PkgPath"))
+        pkg_path = stable_path(self._string_value(payload.get("PkgPath")))
         return f"{key}|{pkg_path}" if pkg_path else key  # PkgPath 없는 기존 id 는 그대로 유지
 
     def _make_id(self, record: CollectorRecord) -> str:

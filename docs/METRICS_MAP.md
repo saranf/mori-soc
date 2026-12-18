@@ -450,7 +450,7 @@ I12 위반 목록
 
 ## 6. 해결 현황 — 숫자 단일화 (part 1 + part 2, 최종)
 
-단일 출처는 모두 `src/mori_soc/services/metrics.py`(이하 `M`). 화면 간 등식은 `services/metric_invariants.py` 의 검사 16개(I1~I15 · D-05)가 보고, `tests/test_metric_invariants.py` 가 실제 HTTP 응답으로 잠근다(skip 없음). 운영 중인 인스턴스에서는 `scripts/mori-consistency-check.sh` 가 같은 검사를 돌린다.
+단일 출처는 모두 `src/mori_soc/services/metrics.py`(이하 `M`). 화면 간 등식은 `services/metric_invariants.py` 의 검사 17개(I1~I16 · D-05)가 보고, `tests/test_metric_invariants.py` 가 실제 HTTP 응답으로 잠근다(skip 없음). 운영 중인 인스턴스에서는 `scripts/mori-consistency-check.sh` 가 같은 검사를 돌린다.
 
 상태 표기: **해결** = 한 곳에서 계산하고 화면은 그 필드만 표시 / **라벨 분리** = 모집단이 달라 값을 맞추지 않고 라벨 · 정의로 구분 / **표시 규칙** = 값이 아니라 색 · 정렬 · 묶음이라 JS 에 둠 / **문서화된 한계** = 알고 남긴 것.
 

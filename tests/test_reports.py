@@ -124,12 +124,14 @@ class VulnerabilityReportTests(unittest.TestCase):
         self.assertEqual(self.client.app.state.boot_data_cleanup()["vulnerability_duplicates_marked"], 0)   # 멱등
 
     def test_dry_run_changes_nothing_and_apply_marks_without_deleting(self) -> None:
-        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 2)   # 표시 전: 중복이 해결로 보인다
+        # 표시 전에도 해결이 아니다 — 같은 건(호스트·CVE·패키지)이 이어진 구간이라, 표시 여부와 무관하게 세지 않는다
+        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 0)
+        self.assertEqual(self._reports()[0]["summary"]["duplicates_excluded"], 2)
         dry = self.client.post("/vulnerabilities/mark-duplicates", json={"apply": False}).json()
         self.assertEqual((dry["apply"], dry["count"], dry["marked"], dry["ids"]), (False, 2, 0, ["v-old1", "v-old2"]))
         self.assertEqual(dry["by_host"], {"web01": 2})
         self.assertTrue(all(v.resolved_reason is None for v in self.store.vulnerabilities))
-        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 2)
+        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 0)
 
         done = self.client.post("/vulnerabilities/mark-duplicates", json={"apply": True}).json()
         self.assertEqual((done["count"], done["marked"]), (2, 2))
@@ -462,7 +464,7 @@ class ResolvedReasonPostgresTests(unittest.TestCase):
             self.assertEqual((dry["count"], dry["marked"], dry["by_host"]), (2, 0, {"web01": 2}))
             self.assertTrue(all(v.resolved_reason is None for v in repo.snapshot().vulnerabilities))   # dry-run 은 그대로
             before = client.get("/compliance/reports/vulnerability_assessment").json()["summary"]
-            self.assertEqual((before["total_vulnerabilities"], before["resolved_in_period"]), (1, 2))
+            self.assertEqual((before["total_vulnerabilities"], before["resolved_in_period"]), (1, 0))   # 표시 전에도 해결 아님
             done = client.post("/vulnerabilities/mark-duplicates", json={"apply": True}).json()
             self.assertEqual((done["count"], done["marked"]), (2, 2))
             after = client.get("/compliance/reports/vulnerability_assessment").json()["summary"]

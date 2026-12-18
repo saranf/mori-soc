@@ -58,6 +58,18 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
 
     _actor = ctx.actor
 
+    def _stored_action(vuln_id: str) -> dict[str, Any]:
+        """그 취약점 **건**(호스트 · CVE · 패키지)에 저장된 조치 기록 사본 — 재스캔으로 행 id 가 바뀌어도 이어받는다.
+
+        저장은 요청받은 vuln_id 아래에 하지만(가장 최근 기록이 그 건의 답), 읽을 때는 같은 건의 다른 행에 적힌 것도 본다.
+        """
+        stored = ctx.metric_snapshot().stored_action(vuln_id)
+        return {**_vuln_action_default(vuln_id), **(stored or {}), "vuln_id": vuln_id}
+
+    def _stored_risk(vuln_id: str) -> dict[str, Any] | None:
+        stored = ctx.metric_snapshot().stored_risk(vuln_id)
+        return {**stored, "vuln_id": vuln_id} if stored is not None else None
+
     def _vuln_lookup(vuln_id: str) -> tuple[Any, str, str]:
         """vuln_id → (vuln_obj, hostname, cve_label) 반환. 없으면 (None, "", vuln_id)."""
         store_ = get_query_service().store
@@ -100,7 +112,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
     def vuln_action_get(vuln_id: str) -> Any:
         if not _vuln_exists(vuln_id):
             raise HTTPException(status_code=404, detail="vulnerability not found")
-        return vuln_actions.get(vuln_id, _vuln_action_default(vuln_id))
+        return _stored_action(vuln_id)
 
     @app.put("/vulnerabilities/{vuln_id}/plan", tags=["Vulnerabilities"])
     def vuln_plan_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
@@ -108,7 +120,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
-        old_entry = dict(vuln_actions.get(vuln_id, _vuln_action_default(vuln_id)))
+        old_entry = _stored_action(vuln_id)
         entry = old_entry | {"vuln_id": vuln_id}
         entry["plan_text"] = str(payload.get("plan_text", "")).strip()
         entry["plan_target_date"] = str(payload.get("plan_target_date", "")).strip()
@@ -126,7 +138,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
-        old_entry = dict(vuln_actions.get(vuln_id, _vuln_action_default(vuln_id)))
+        old_entry = _stored_action(vuln_id)
         entry = old_entry | {"vuln_id": vuln_id}
         entry["exception_until"] = str(payload.get("exception_until", "")).strip()
         entry["exception_reason"] = str(payload.get("exception_reason", "")).strip()
@@ -144,14 +156,16 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
-        entry = vuln_actions.get(vuln_id)
-        if entry is None:
+        if ctx.metric_snapshot().stored_action(vuln_id) is None:
             return {"ok": True}
-        old_entry = dict(entry)
+        # 같은 건의 다른 행에 적힌 예외도 해제된다 — 지운 기록을 이 vuln_id 아래에 새로 적어 그것이 가장 최근 기록이 되게 한다
+        old_entry = _stored_action(vuln_id)
+        entry = dict(old_entry)
         entry["exception_until"] = ""
         entry["exception_reason"] = ""
         entry["exception_updated_by"] = ""
         entry["updated_at"] = _isoformat(datetime.now(tz=timezone.utc))
+        vuln_actions[vuln_id] = entry
         _persist_vuln_action(vuln_id)
         changed_by = _get_session_username(request) or "unknown"
         _record_vuln_audit(hostname, cve_label, old_entry, entry, changed_by, entry["updated_at"], ("exception_until", "exception_reason"))
@@ -176,8 +190,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         return effective_importance(hostname, asset_owners)
 
     def _exception_expired(vuln_id: str) -> bool:
-        """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다."""
-        return exception_expired(vuln_id, vuln_actions)
+        """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다 — 그 건에 저장된 예외 기준."""
+        return exception_expired(vuln_id, {vuln_id: _stored_action(vuln_id)})
 
     def _suggest_risk(vuln_obj: Any, hostname: str, vuln_id: str) -> dict[str, Any]:
         """현재 데이터로 자동 산정한 위험등급(제안값). 저장하지 않는다.
@@ -223,7 +237,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         if vuln_obj is None:
             raise HTTPException(status_code=404, detail="vulnerability not found")
         suggestion = _suggest_risk(vuln_obj, hostname, vuln_id)
-        stored = risk_register.get(vuln_id)
+        stored = _stored_risk(vuln_id)
         if stored is not None:
             return {**stored, "suggested": False, "suggestion": suggestion}
         # 미평가: 제안값을 기본 레코드에 얹어 돌려준다(저장 전).
@@ -259,7 +273,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         if treatment not in _TREATMENTS:
             raise HTTPException(status_code=400, detail=f"treatment must be one of {sorted(_TREATMENTS - {''})}")
 
-        old_entry = dict(risk_register.get(vuln_id, _risk_default(vuln_id)))
+        old_entry = _stored_risk(vuln_id) or _risk_default(vuln_id)
         now_str = _isoformat(datetime.now(tz=timezone.utc))
         assessed_by = _actor(request, payload.get("assessed_by"))
         entry = {

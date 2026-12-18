@@ -22,7 +22,7 @@ from mori_soc.services.account_recon import reconcile
 from mori_soc.services.evidence import content_hash, is_reference_record
 from mori_soc.services.risk_assessment import level_for_score, vuln_risk
 from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings, scan_of
-from mori_soc.services.vuln_duplicates import DUPLICATE_SUPERSEDED
+from mori_soc.services.vuln_findings import FindingIndex, build_finding_index
 
 # ── 정의(툴팁) — 지표 이름 → 한 줄 정의. 숫자를 읽는 법까지 적는다 ─────────────────────────────────
 DEFINITIONS: dict[str, dict[str, str]] = {
@@ -111,8 +111,8 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Coverage = reviewed controls with an evidence source from the listed set ÷ all controls. Draft controls are not counted even if a source is written. Whether evidence records actually exist is shown in the evidence freshness table.",
     },
     "vulns_open_all": {
-        "ko": "모든 소스(Trivy · Fleet 등)의 열린 취약점 수. 재스캔에서 사라져 닫힌 건은 세지 않고, 조치 예외가 있어도 열려 있으면 셉니다. Trivy 탭 숫자는 이 가운데 Trivy 것만입니다.",
-        "en": "Open vulnerabilities from every source (Trivy, Fleet, ...). Findings closed by a rescan are not counted; excepted ones still count while open. The Trivy tab shows the Trivy part of this number.",
+        "ko": "모든 소스(Trivy · Fleet 등)의 열린 취약점 수. 1건 = 호스트 · CVE · 패키지 — 같은 패키지가 여러 경로나 버전으로 깔려 있어도 1건이고, 설치 위치는 상세에서 봅니다. 재스캔에서 사라져 닫힌 건은 세지 않고, 조치 예외가 있어도 열려 있으면 셉니다. Trivy 탭 숫자는 이 가운데 Trivy 것만입니다.",
+        "en": "Open vulnerabilities from every source (Trivy, Fleet, ...). One finding = host · CVE · package: the same package installed in several paths or versions is still one finding (see its install locations in the detail). Findings closed by a rescan are not counted; excepted ones still count while open. The Trivy tab shows the Trivy part of this number.",
     },
     "vulns_open_trivy": {
         "ko": "Trivy 가 보고한 열린 취약점 수. 대시보드 'Critical 취약점'(모든 소스)의 일부라 그보다 클 수 없습니다.",
@@ -135,7 +135,7 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Host risk score = the highest risk score (impact × likelihood, 1-9) among the host's open vulnerabilities from every source. 0 = no open vulnerability, - = no permission. The same host shows the same value in every table.",
     },
     "risk_trivy": {
-        "ko": "Trivy 열린 취약점을 위험등급(영향도 × 발생가능성)으로 센 건수 — 호스트 수가 아닙니다. 저장된 평가가 있으면 그 값, 없으면 자동 제안값입니다. 호스트 위험점수는 모든 소스 기준이라 Fleet 취약점만 있는 호스트는 여기에 없습니다.",
+        "ko": "Trivy 열린 취약점(건 = 호스트 · CVE · 패키지)을 위험등급(영향도 × 발생가능성)으로 센 건수 — 호스트 수가 아닙니다. 저장된 평가가 있으면 그 값, 없으면 자동 제안값입니다. 호스트 위험점수는 모든 소스 기준이라 Fleet 취약점만 있는 호스트는 여기에 없습니다.",
         "en": "Open Trivy vulnerabilities counted by risk level (impact × likelihood), not hosts. Stored assessments win; otherwise the auto-suggested value. Host risk scores cover every source, so a host with Fleet-only vulnerabilities is not in this count.",
     },
     "risk_accepted": {
@@ -179,12 +179,12 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Privileged accounts among directory (LDAP/AD) accounts: member of a well-known privileged group, MORI role admin, or member of a group whose name ends in '-admins'. A different population from 'Privileged' on the accounts tab (local accounts collected from hosts).",
     },
     "vulns_resolved_in_period": {
-        "ko": "최근 30일 안에 닫힌 취약점 수. 재스캔 중복으로 표시된 행(duplicate_superseded)은 조치가 아니므로 세지 않습니다. 열린 취약점 수와는 별도 항목입니다.",
-        "en": "Vulnerabilities closed in the last 30 days. Rows marked as rescan duplicates (duplicate_superseded) are not remediations and are not counted. Reported separately from open vulnerabilities.",
+        "ko": "최근 30일 안에 해결된 취약점 수(건 = 호스트 · CVE · 패키지). 그 건이 더는 탐지되지 않게 된 것만 셉니다 — 재스캔이 옛 기록을 닫고 같은 취약점을 다시 연 것은 이어진 것이라 해결이 아닙니다. 열린 취약점 수와는 별도 항목입니다.",
+        "en": "Vulnerabilities resolved in the last 30 days (finding = host · CVE · package). Only findings that are no longer detected count: a rescan that closes the old record and re-opens the same vulnerability is a continuation, not a fix. Reported separately from open vulnerabilities.",
     },
     "vulns_new_in_period": {
-        "ko": "최초 탐지 시각이 최근 30일 안인 취약점 수(지금 닫혔어도 포함). 재스캔 중복으로 표시된 행은 세지 않습니다.",
-        "en": "Vulnerabilities first detected in the last 30 days (including ones closed since). Rows marked as rescan duplicates are not counted.",
+        "ko": "처음 탐지된 시각이 최근 30일 안인 취약점 수(건 = 호스트 · CVE · 패키지, 지금 해결됐어도 포함). 전부터 있던 취약점이 재스캔으로 다시 기록된 것은 신규가 아닙니다. 해결됐다가 다시 나타난 것은 신규로 셉니다.",
+        "en": "Vulnerabilities first detected in the last 30 days (finding = host · CVE · package, including ones resolved since). A long-standing vulnerability re-recorded by a rescan is not new; one that was resolved and then came back is.",
     },
     "account_approvals_pending": {
         "ko": "승인 대장에서 아직 승인 대기(pending)인 요청 수.",
@@ -320,7 +320,9 @@ def remediation_state(action: Mapping[str, Any], today: date) -> str:
 
 @dataclass(frozen=True)
 class VulnMetrics:
-    open: list[Any]                              # 열린 취약점(모든 소스)
+    """열린 취약점 — **1건 = 소스 · 호스트 · CVE · 패키지**(services/vuln_findings). 아래 dict 의 키는 그 건의 대표 vuln_id."""
+
+    open: list[Any]                              # 열린 취약점(모든 소스) — 건마다 대표 행 하나
     by_source: dict[str, dict[str, int]]         # 소스 | "all" → {critical, high, medium, low, info, total}
     by_host: dict[str, dict[str, int]]           # 호스트명(소문자) → {total, critical, high} — 같은 호스트명은 합산
     action_of: dict[str, Mapping[str, Any]]      # vuln_id → 적용되는 조치 기록(effective_action)
@@ -328,6 +330,13 @@ class VulnMetrics:
     state_of: dict[str, str]                     # vuln_id → remediation_state
     remediation_counts: dict[str, int]           # Trivy Critical/High: {total, critical, high, <상태 5종>}
     exceptions_expiring: int                     # 7일 안에 예외가 끝나는 열린 취약점
+    stored_of: dict[str, Mapping[str, Any]] = field(default_factory=dict)        # vuln_id → 그 건에 저장된 조치 기록(없으면 {})
+    locations_of: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # vuln_id → 설치 위치(버전 · 경로) 목록
+    rows_open: int = 0                           # 저장 행 수(설치 위치마다 1행) — 건수와 다르다, 진단용
+
+    def locations(self, vuln_id: str) -> int:
+        """그 건의 설치 위치 수(최소 1)."""
+        return max(1, len(self.locations_of.get(vuln_id, ())))
 
     def severity(self, source: str = "all") -> dict[str, int]:
         return self.by_source.get(source) or {**dict.fromkeys(_SEVERITIES, 0), "total": 0}
@@ -963,7 +972,9 @@ class MetricSnapshot:
         host_level: set[str] = set()
         rem = {"total": 0, "critical": 0, "high": 0, **dict.fromkeys(REMEDIATION_STATES, 0)}
         expiring, soon = 0, today + timedelta(days=7)
-        open_ = [v for v in self.store.vulnerabilities if v.resolved_at is None]
+        fi = self.findings
+        open_ = fi.open   # 건마다 대표 행 하나 — 설치 위치·재스캔으로 늘어난 행은 한 건으로 센다
+        stored_of: dict[str, Mapping[str, Any]] = {}
         for v in open_:
             name = names.get(v.host_id, v.host_id)
             for bucket in (by_source["all"], by_source.setdefault(v.source, dict(zero))):
@@ -973,7 +984,9 @@ class MetricSnapshot:
             hb["total"] += 1
             if v.severity in ("critical", "high"):
                 hb[v.severity] += 1
-            action, from_host = effective_action(self.vuln_actions.get(v.vuln_id), self.host_plans.get(v.host_id),
+            # 조치 기록은 그 건의 어느 행에 적혔든 이어받는다(행 id 가 재스캔으로 바뀌어도 계획·예외가 남는다)
+            stored_of[v.vuln_id] = fi.stored(v.vuln_id, self.vuln_actions) or {}
+            action, from_host = effective_action(stored_of[v.vuln_id], self.host_plans.get(v.host_id),
                                                  self.asset_owners.get(name))
             state = remediation_state(action, today)
             action_of[v.vuln_id], state_of[v.vuln_id] = action, state
@@ -987,22 +1000,54 @@ class MetricSnapshot:
                 rem[state] += 1
         return VulnMetrics(open=open_, by_source=by_source, by_host=by_host, action_of=action_of,
                            host_level=frozenset(host_level), state_of=state_of, remediation_counts=rem,
-                           exceptions_expiring=expiring)
+                           exceptions_expiring=expiring, stored_of=stored_of, locations_of=fi.locations,
+                           rows_open=fi.rows_open)
+
+    @cached_property
+    def findings(self) -> FindingIndex:
+        """취약점 건 · 구간 색인(services/vuln_findings) — 열린 수 · 신규 · 해결 · 조치 이어받기가 모두 이것 하나를 본다."""
+        return build_finding_index(self.store.vulnerabilities, self._hostnames)
+
+    def stored_action(self, vuln_id: str) -> Mapping[str, Any] | None:
+        """그 건에 저장된 조치 기록(계획 · 예외) — 같은 건의 다른 행에 적힌 것도 이어받는다. 없으면 None."""
+        return self.findings.stored(vuln_id, self.vuln_actions)
+
+    def stored_risk(self, vuln_id: str) -> Mapping[str, Any] | None:
+        """그 건에 저장된 위험평가 — 같은 건의 다른 행에 적힌 것도 이어받는다. 없으면 None."""
+        return self.findings.stored(vuln_id, self.risk_register)
+
+    @cached_property
+    def vuln_identity_churn(self) -> dict[str, Any]:
+        """Trivy 식별 흔들림 신호(최근 VULN_PERIOD_DAYS 일) — FindingIndex.churn. 진단 표 · 불변식 I16 이 본다."""
+        return self.findings.churn("trivy", self.now - timedelta(days=VULN_PERIOD_DAYS))
+
+    @cached_property
+    def risk_stored(self) -> dict[str, Mapping[str, Any]]:
+        """열린 건의 대표 vuln_id → 저장된 위험평가(있는 것만)."""
+        out: dict[str, Mapping[str, Any]] = {}
+        for v in self.findings.open:
+            rec = self.stored_risk(v.vuln_id)
+            if rec is not None:
+                out[v.vuln_id] = rec
+        return out
 
     @cached_property
     def vuln_period(self) -> dict[str, Any]:
         """최근 VULN_PERIOD_DAYS 일의 신규·해결 취약점(모든 소스) — DEFINITIONS["vulns_new_in_period" / "vulns_resolved_in_period"].
 
-        재스캔 중복으로 표시된 행(resolved_reason = duplicate_superseded)은 신규에도 해결에도 세지 않는다.
-        신규는 최초 탐지 시각(detected_at — 재수집해도 가장 이른 값을 지킨다) 기준.
+        행이 아니라 **구간**(한 건이 끊기지 않고 열려 있던 기간)을 센다 — 신규 = 구간의 시작이 기간 안, 해결 = 구간의 끝이
+        기간 안. 재스캔이 옛 행을 닫고 같은 건을 새 행으로 다시 연 것은 구간이 이어진 것이라 신규도 해결도 아니다
+        (표시 여부와 무관 — 예전엔 duplicate_superseded 로 표시된 행만 뺐다). new · resolved 의 원소는 구간의 대표 행 사본
+        (detected_at = 구간 시작, resolved_at = 구간 끝).
         """
         since = self.now - timedelta(days=VULN_PERIOD_DAYS)
-        real = [v for v in self.store.vulnerabilities if getattr(v, "resolved_reason", None) != DUPLICATE_SUPERSEDED]
+        fi = self.findings
         return {
             "days": VULN_PERIOD_DAYS, "since": since,
-            "new": [v for v in real if _aware(v.detected_at) >= since],
-            "resolved": [v for v in real if v.resolved_at is not None and _aware(v.resolved_at) >= since],
-            "duplicates_excluded": len(self.store.vulnerabilities) - len(real),
+            "new": [e.as_row() for e in fi.episodes if e.start >= since],
+            "resolved": [e.as_row() for e in fi.episodes if e.end is not None and e.end >= since],
+            # 닫혔지만 해결로 세지 않은 행 — 같은 건이 이어졌거나 한 구간이 끝날 때 함께 닫힌 나머지 행
+            "duplicates_excluded": fi.superseded_rows,
         }
 
     @cached_property
@@ -1063,20 +1108,24 @@ class MetricSnapshot:
         """위험 평가 데이터 — admin·security 전용. 응답에 싣는 쪽(ctx.host_risk · risk-summary)이 역할을 확인한다."""
         names, vm = self._hostnames, self.vulns
         items: list[dict[str, Any]] = []
+        stored = self.risk_stored   # 저장된 평가는 그 건의 어느 행에 적혔든 이어받는다
         for v in vm.open:
             hostname = names.get(v.host_id, v.host_id)
             r = vuln_risk(v, hostname, asset_owners=self.asset_owners, vuln_actions=vm.action_of,
-                          risk_register=self.risk_register)
+                          risk_register=stored)
             impact, likelihood, score = int(r["impact"]), int(r["likelihood"]), int(r["score"])
             items.append({
                 "vuln_id": v.vuln_id, "cve": getattr(v, "cve", None) or v.vuln_id, "hostname": hostname,
                 "source": getattr(v, "source", ""), "severity": getattr(v, "severity", "info"),
+                # 어느 패키지의 취약점인지 — 같은 CVE 가 패키지마다 한 줄이라 이것이 없으면 중복처럼 보인다
+                "package_name": v.package_name or "", "installed_version": v.installed_version or "",
+                "fixed_version": v.fixed_version or "", "locations": vm.locations(v.vuln_id),
                 "impact": impact, "likelihood": likelihood, "score": score, "level": r["level"],
                 "treatment": r["treatment"], "assessed": r["assessed"],
                 # DoA 자동 수용: 점수 ≤ DoA 이고 '조치(mitigate)'로 명시되지 않은 항목
                 "doa_accept": score <= self.risk_doa and r["treatment"] != "mitigate",
             })
-        items.sort(key=lambda x: (-x["score"], x["cve"]))
+        items.sort(key=lambda x: (-x["score"], x["cve"], x["hostname"], x["package_name"]))
         host: dict[str, dict[str, Any]] = {}
         for it in items:   # 점수 내림차순이라 처음 만난 행이 그 호스트의 최댓값
             host.setdefault(it["hostname"], {"score": it["score"], "level": it["level"]})

@@ -226,7 +226,7 @@ def register_compliance(ctx: RouteContext) -> None:
                 "kind": "vuln", "id": v.vuln_id, "label": getattr(v, "cve", None) or v.vuln_id,
                 "severity": getattr(v, "severity", "info"), "remediation_state": state,
                 "package_name": v.package_name or "", "installed_version": v.installed_version or "",
-                "fixed_version": v.fixed_version or "",
+                "fixed_version": v.fixed_version or "", "locations": vm.locations(v.vuln_id),
                 "exception_until": to_z(str(action.get("exception_until", "") or "")),
                 "plan_target_date": to_z(str(action.get("plan_target_date", "") or "")),
             }
