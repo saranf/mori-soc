@@ -75,8 +75,8 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Open vulnerabilities whose remediation exception ends within 7 days from today (host-level exceptions included). A heads-up, not a gap yet, so it is not in the total.",
     },
     "pending_total": {
-        "ko": "미조치 합계 = 통제 점검(실패·경고) + Trivy Critical/High(유효한 예외 제외) + 높음 이상 미확인 경보(최근 7일, 검토 중·조치 완료 제외) + 코드 리뷰(높음 이상·레포별 최신 스캔). 목록은 500건까지만 보이지만 이 숫자는 전체입니다.",
-        "en": "Total pending = control checks (fail/warning) + Trivy Critical/High (active exceptions excluded) + untriaged high+ alerts (last 7 days; in review and resolved excluded) + code review (high+, latest scan per repo). The list shows up to 500 rows; this number is the full count.",
+        "ko": "미조치 합계 = 통제 점검(실패·경고) + Trivy Critical/High(유효한 예외 제외) + 높음 이상 미확인 경보(최근 7일 + 원천에서 아직 열린 문제, 검토 중·조치 완료 제외) + 코드 리뷰(높음 이상·레포별 최신 스캔). 목록은 500건까지만 보이지만 이 숫자는 전체입니다.",
+        "en": "Total pending = control checks (fail/warning) + Trivy Critical/High (active exceptions excluded) + untriaged high+ alerts (last 7 days plus problems still open at the source; in review and resolved excluded) + code review (high+, latest scan per repo). The list shows up to 500 rows; this number is the full count.",
     },
     "readiness_pct": {
         "ko": "준비율 = 통과 점검 ÷ 전체 점검(해당 없음·미점검 포함), 정수 반올림. 점검한 항목만 본 비율은 아래 '점검한 항목만 보면'에 따로 나옵니다.",
@@ -147,12 +147,12 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "High-or-above operational alerts (Zabbix, Wazuh, ...) in the last 24 hours. Code review findings are not counted; alerts already resolved at the source or triaged still count as occurrences.",
     },
     "alerts_untriaged": {
-        "ko": "최근 7일 운영 경보 가운데 아직 미확인(분류 전)인 건수. 타일의 큰 숫자는 높음 이상만, '전체 미확인'은 모든 심각도 — 분류 화면의 '미확인'과 같습니다. 검토 중인 경보는 세지 않습니다.",
-        "en": "Operational alerts from the last 7 days that are still untriaged. The tile's big number is high-or-above only; 'all untriaged' covers every severity and equals 'Untriaged' on the triage screen. Alerts in review are not counted.",
+        "ko": "최근 7일 운영 경보와, 더 오래됐어도 원천(Zabbix)에서 아직 열려 있는 문제 가운데 미확인(분류 전)인 건수. 타일의 큰 숫자는 높음 이상만, '전체 미확인'은 모든 심각도 — 분류 화면의 '미확인'과 같습니다. 검토 중인 경보는 세지 않습니다.",
+        "en": "Operational alerts from the last 7 days, plus older problems still open at the source (Zabbix), that are still untriaged. The tile's big number is high-or-above only; 'all untriaged' covers every severity and equals 'Untriaged' on the triage screen. Alerts in review are not counted.",
     },
     "alerts_triage": {
-        "ko": "분류 화면의 경보 = 최근 7일 운영 경보 + 그보다 오래됐어도 검토 중인 경보. 전체 = 미확인 + 검토 중 + 조치 완료(서버 계산).",
-        "en": "Alerts on the triage screen = operational alerts from the last 7 days plus older ones still in review. All = untriaged + in review + resolved (server-side).",
+        "ko": "분류 화면의 경보 = 최근 7일 운영 경보 + 그보다 오래됐어도 검토 중인 경보 + 원천(Zabbix)에서 아직 열려 있는 문제(발생 시각 무관). 전체 = 미확인 + 검토 중 + 조치 완료(서버 계산).",
+        "en": "Alerts on the triage screen = operational alerts from the last 7 days, older ones still in review, and problems still open at the source (Zabbix) however old their start time. All = untriaged + in review + resolved (server-side).",
     },
     "alerts_by_host_24h": {
         "ko": "그 호스트의 최근 24시간 운영 경보 수 — 모든 심각도(치명·높음은 괄호 안). 대시보드 '24h 경보'는 높음 이상만이라 더 작을 수 있습니다. 같은 호스트명의 기록은 합칩니다.",
@@ -348,6 +348,15 @@ def _aware(ts: datetime) -> datetime:
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
+# 원천이 '해결'을 알려 주는 소스. 그 밖(Wazuh · 호스트 로그)은 사건 기록이라 resolved_at 이 늘 비어 있다.
+STATEFUL_ALERT_SOURCES = frozenset({"zabbix"})
+
+
+def is_open_problem(alert: Any) -> bool:
+    """원천에서 아직 열려 있는 문제 — 시작 시각(observed_at)이 아무리 오래돼도 '지금'의 경보다(N13)."""
+    return alert.resolved_at is None and getattr(alert, "source", "") in STATEFUL_ALERT_SOURCES
+
+
 def triage_view(store: Any, triage: Mapping[str, Mapping[str, Any]], now: datetime, days: int = 7) -> dict[str, Any]:
     """분류 화면의 모집단과 버킷 수 — DEFINITIONS["alerts_triage"]. 운영 경보만(코드 리뷰 제외)."""
     cutoff = now - timedelta(days=max(1, min(int(days), 90)))
@@ -357,7 +366,7 @@ def triage_view(store: Any, triage: Mapping[str, Mapping[str, Any]], now: dateti
         if getattr(a, "source", "") == "code_review":
             continue
         b = triage_bucket(triage.get(a.alert_id))
-        if _aware(a.observed_at) >= cutoff or b == "reviewing":
+        if _aware(a.observed_at) >= cutoff or b == "reviewing" or is_open_problem(a):
             alerts.append(a)
             bucket_of[a.alert_id] = b
             counts["total"] += 1
@@ -371,9 +380,10 @@ class AlertMetrics:
     high_24h: list[Any]                    # 최근 24시간 운영 경보 중 높음 이상
     high_12h: list[Any]
     triage: dict[str, Any]                 # triage_view(7일)
-    untriaged_high_7d: list[Any]           # 최근 7일 · 높음 이상 · 미확인 — 작업 큐 타일
-    untriaged_7d: int                      # 최근 7일 · 모든 심각도 · 미확인 — 분류 화면 "미확인"
-    reviewing_high_7d: int                 # 최근 7일 · 높음 이상 · 검토 중(미조치 합계에는 안 들어간다)
+    # 아래 셋의 "7d" = 최근 7일 **또는 원천에서 아직 열린 문제**(is_open_problem) — 필드 이름은 응답 호환으로 유지
+    untriaged_high_7d: list[Any]           # 높음 이상 · 미확인 — 작업 큐 타일
+    untriaged_7d: int                      # 모든 심각도 · 미확인 — 분류 화면 "미확인"
+    reviewing_high_7d: int                 # 높음 이상 · 검토 중(미조치 합계에는 안 들어간다)
     by_host_24h: dict[str, dict[str, int]]  # 호스트명(소문자) → {total, critical, high}
 
 
@@ -782,7 +792,7 @@ class PdcaMetrics:
 class GapMetrics:
     gaps: dict[str, int]             # GAP_TILES 8종
     total: int                       # in_total 6종의 합
-    untriaged_alerts_all: int        # 최근 7일 운영 경보 중 미확인(pending) 전체 — 타일 부제
+    untriaged_alerts_all: int        # 최근 7일 + 열린 문제 중 미확인(pending) 전체 — 타일 부제
     pending_total: int               # 심사 준비 "미조치 합계"
 
     @property
@@ -1020,7 +1030,7 @@ class MetricSnapshot:
                 hb["total"] += 1
                 if a.severity in ("critical", "high"):
                     hb[a.severity] += 1
-        recent = [a for a in view["alerts"] if _aware(a.observed_at) >= week_ago]
+        recent = [a for a in view["alerts"] if _aware(a.observed_at) >= week_ago or is_open_problem(a)]
         bucket = view["bucket_of"]
         high = [a for a in recent if a.severity in ("critical", "high")]
         return AlertMetrics(
@@ -1111,7 +1121,7 @@ class MetricSnapshot:
                 "source": "trivy",
             })
 
-        # 높음 이상 경보 — 운영 경보는 최근 7일의 미확인만(검토 중은 분류 화면에서), 코드 리뷰(정적 결함)는
+        # 높음 이상 경보 — 운영 경보는 최근 7일 + 원천에서 열린 문제의 미확인만(검토 중은 분류 화면에서), 코드 리뷰(정적 결함)는
         # 레포별 최신 스캔에 있는 건을 시간 창 없이(B6 · N2 · I9)
         def _alert_row(a: Any, is_cr: bool) -> dict[str, Any]:
             triage = self.alert_triage.get(a.alert_id, {})

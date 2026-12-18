@@ -137,9 +137,11 @@ and needs only the host's `python3` (3.9+).
 ### 5-2. One-off cleanup scripts
 
 These scripts **mark, never delete**, records left behind by past bugs. Neither writes to the database directly: they call the
-MORI API as an admin so the change lands in the audit log, and running them again gives the same result. After deploying a
-new version, **a person runs them on the ops server**: `--dry-run` first, review the counts, then `--apply` (nothing runs them
-automatically).
+MORI API as an admin so the change lands in the audit log, and running them again gives the same result.
+
+The API also applies **the same cleanup automatically at every boot** (audit log actor `system`, log line `[boot-cleanup]`), so
+report and evidence counts are right as soon as you deploy. To review the targets first, deploy with
+`MORI_BOOT_DATA_CLEANUP=false` in `.env`, run `--dry-run` as below, then `--apply`.
 
 ```bash
 export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD=…

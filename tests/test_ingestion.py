@@ -296,7 +296,8 @@ class IngestionFlowTests(unittest.TestCase):
             side_effect=[
                 [{"hostid": "20084"}],  # host.get id 목록 → 다음은 묶음 상세
                 [{"hostid": "20084", "host": "srv-01", "name": "srv-01", "status": "0", "active_available": "2"}],
-                [],
+                [],  # problem.get — 열린 문제
+                [],  # problem.get recent — 최근 해결분
             ],
         ):
             service.ingest_collector(zabbix)
@@ -364,6 +365,7 @@ class IngestionFlowTests(unittest.TestCase):
                         "objectid": "99001",
                     }
                 ],
+                [],  # problem.get recent — 최근 해결분(열린 문제와 겹치는 건 수집기가 뺀다)
                 [
                     {
                         "triggerid": "99001",
@@ -424,7 +426,8 @@ class IngestionFlowTests(unittest.TestCase):
             side_effect=[
                 [{"hostid": "20084"}],  # host.get id 목록 → 다음은 묶음 상세
                 [{"hostid": "20084", "host": "srv-01", "name": "srv-01", "status": "0", "interfaces": []}],
-                [],
+                [],  # problem.get — 열린 문제
+                [],  # problem.get recent — 최근 해결분
             ],
         ):
             run_ingestion_cycle(repository, [collector], mapper=mapper, started_at=first_run_at)

@@ -9,6 +9,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-18 — Zabbix 에이전트 상태 · 오래된 열린 문제
+
+QA N12 · N13. 새 화면 · 스키마 변경 없음. 다음 수집 주기에 저장된 값이 스스로 바로잡힌다(일회성 작업 없음).
+
+### Fixed
+- Zabbix 에이전트 관측: 에이전트 인터페이스가 없는 서버가 웹 시나리오로 온라인이면 `zabbix_agent_status: available` 이라 적던 것. 호스트당 관측 1건의 이름이 이제 **상태를 정한 근거**다 — `zabbix_agent_status`(`available` · `unavailable` · `unknown` · `no_interface` · `not_monitored`) / `zabbix_interface_status`(SNMP · IPMI · JMX, `available` · `unavailable`) / `zabbix_web_scenario_status`(`ok` · `failed` · `stale`). 호스트 상세 "최근 메트릭"에 한 · 영 라벨, 자산 도움말에 읽는 법.
+- 서버 상태가 Zabbix 의 현재 답을 따른다: Zabbix 가 unknown 이라 해도 전에 저장된 online 이 남던 것. Zabbix 호스트 레코드는 상태의 출처(`status_authoritative`)라 unknown 도 덮어쓴다. Trivy · Fleet 질의 · 경보가 쓰는 unknown 은 전처럼 기존 상태를 못 지운다(인메모리 · Postgres 같은 규칙).
+- 에이전트 판정: 에이전트 인터페이스(`type` 1)와 액티브 점검 중 하나라도 불가면 `unavailable` → 오프라인. 전에는 목록 앞쪽 인터페이스가 이겨, 에이전트가 불가여도 SNMP 가 가능하면(또는 패시브 가능 + 액티브 불가면) 온라인이었다. SNMP · IPMI · JMX 는 에이전트 정보가 없을 때만 쓴다. `host.get` 이 인터페이스 `type` 을 함께 받는다.
+- 오래된 열린 문제: Zabbix 에서 아직 열려 있는 문제가 시작 시각이 7일보다 오래됐다는 이유로 알림 분류 목록 · 미확인 수 · 미트리아지 타일 · 미조치 합계에서 빠지던 것. 원천에서 열린 문제(`metrics.is_open_problem` — Zabbix, `resolved_at` 없음)는 나이와 무관하게 포함한다. 해결된 문제와 사건 기록(Wazuh 등)은 전처럼 7일 창.
+- `problem.get`: 열린 문제를 먼저 따로 받는다(호출 1회 추가). `recent` 한 번으로 받으면 최근 해결된 문제가 `MORI_ZABBIX_PROBLEM_LIMIT` 을 채울 때 가장 오래된 열린 문제부터 잘리고, 그 주기에 닫힘 정리도 건너뛰었다.
+
+### Changed — 데이터 정리 자동화
+- API 가 부팅할 때 예전 버그가 남긴 데이터를 자동으로 표시한다: 증적 소스 없는·draft 통제의 자동 스냅샷 → 참고 기록(B3), Trivy 재스캔 중복 행 → `duplicate_superseded`(N4). 전에는 서버에서 스크립트를 돌려야 해서, 배포만 한 상태에선 "1.1.1 증적 있음 · auto 13", "해결 7366 / 30일 신규 8000" 이 그대로였다. admin API(dry-run)와 같은 판정 함수, 삭제 없음, 멱등, 감사 로그에 `system`. 로그 `[boot-cleanup]` 에 건수. 끄려면 `MORI_BOOT_DATA_CLEANUP=false`.
+- 증적 재분류 API: 대상이 0건이면 감사 로그를 남기지 않는다.
+
+### Changed — 숫자
+- 오프라인 서버 수: 에이전트가 불가인데 다른 인터페이스 덕에 온라인이던 서버가 오프라인으로 바뀐다. 알 수 없음 수: Zabbix 가 더는 상태를 모르는 서버가 온라인에서 알 수 없음으로 바뀐다.
+- 알림 분류 "전체" · "미확인", 대시보드 "미트리아지 경보", 심사 준비 "미조치 합계": 7일보다 오래된 열린 Zabbix 문제만큼 늘어난다. 라벨 "미트리아지 경보 (높음 이상 · 7일 + 열린 문제)".
+- 결정: Zabbix 의 "에이전트 사용 불가" 문제는 그 자체로 호스트 상태를 바꾸지 않는다(트리거 이름으로 추측하지 않는다). 상태는 `host.get` 가용성이 정하고, 문제는 열려 있는 동안 경보로 계속 보인다.
+
 ## [Unreleased] — 2026-12-18 — 외부 리뷰 버그 · 숫자 정합 · 닫힌 PR #14 재적용
 
 기능 동결 주기: 새 화면·연동 없이 버그 수정과 숫자 정의 통일만 한다.

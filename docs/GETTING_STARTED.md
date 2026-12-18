@@ -136,8 +136,11 @@ docker compose logs -f mori-api # 로그
 ### 5-2. 한 번 돌리는 정리 스크립트
 
 과거 버그가 남긴 기록을 **지우지 않고 표시만** 하는 스크립트입니다. 둘 다 DB 에 직접 쓰지 않고 MORI API(admin 계정)를
-불러 감사 로그에 남기며, 여러 번 돌려도 결과가 같습니다. 새 버전을 배포한 뒤 **운영 서버에서 사람이** `--dry-run` 으로
-대상 건수를 확인하고 나서 `--apply` 합니다(자동 실행하지 않습니다).
+불러 감사 로그에 남기며, 여러 번 돌려도 결과가 같습니다.
+
+같은 정리를 **API 가 부팅할 때마다 자동으로** 합니다(감사 로그에 `system` 으로 기록, 로그 `[boot-cleanup]`). 그래서 배포만 하면
+리포트·증적 수가 바로 맞습니다. 적용 전에 대상을 먼저 보고 싶으면 `.env` 에 `MORI_BOOT_DATA_CLEANUP=false` 를 두고 배포한 뒤
+아래처럼 `--dry-run` 으로 확인하고 `--apply` 하세요.
 
 ```bash
 export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD=…

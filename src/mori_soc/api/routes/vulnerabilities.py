@@ -304,6 +304,13 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         그대로다 — "해결" 통계(취약점 리포트·월간 리포트)에서만 빠진다. 감사 로그 VULN_DUPLICATE_MARK 기록.
         판정 규칙은 services/vuln_duplicates.py. apply 는 JSON boolean 만 받는다.
         """
+        ctx.require_role(request, {"admin"}, detail="중복 취약점 정리는 admin 전용입니다.")
+        apply = (payload or {}).get("apply", False)
+        if not isinstance(apply, bool):
+            raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
+        return _mark_duplicates(ctx.session_username(request) or "admin", apply)
+
+    def _mark_duplicates(user: str, apply: bool) -> dict[str, Any]:
         import os
 
         from mori_soc.services.vuln_duplicates import (
@@ -313,10 +320,6 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
             superseded_duplicates,
         )
 
-        ctx.require_role(request, {"admin"}, detail="중복 취약점 정리는 admin 전용입니다.")
-        apply = (payload or {}).get("apply", False)
-        if not isinstance(apply, bool):
-            raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
         # 고정 주입된 서비스(인메모리 · 테스트)면 그 스토어를, 아니면 조회와 같은 DB 를 본다
         db = "" if ctx.service is not None else os.getenv("MORI_DATABASE_URL", "").strip()
         repo, by_id = None, {}
@@ -340,7 +343,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
                     by_id[vid].resolved_reason = DUPLICATE_SUPERSEDED
                 marked = len(ids)
             if ctx.log_action:
-                ctx.log_action(ctx.session_username(request) or "admin", "VULN_DUPLICATE_MARK",
+                ctx.log_action(user, "VULN_DUPLICATE_MARK",
                                f"{marked}건 → resolved_reason={DUPLICATE_SUPERSEDED} (Trivy 재스캔 중복, 삭제 없음)")
         by_host: dict[str, int] = {}
         for r in targets:
@@ -353,5 +356,7 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
             "open_rows": len(rows) - len(resolved),
             "by_host": dict(sorted(by_host.items(), key=lambda kv: (-kv[1], kv[0]))), "ids": ids[:500],
         }
+
+    ctx.mark_duplicate_vulnerabilities = _mark_duplicates
 
 __all__ = ["register_vulnerabilities"]

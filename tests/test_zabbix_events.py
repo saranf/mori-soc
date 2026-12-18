@@ -91,11 +91,15 @@ class ZabbixEventCollectorApiTests(unittest.TestCase):
         with patch.object(collector, "_api_call", side_effect=fake_api_call):
             records = collector._collect_api()
 
-        self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "trigger.get"])
+        self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "problem.get", "trigger.get"])
+        self.assertEqual(calls[1][1]["selectInterfaces"], ["ip", "available", "type"])   # type 으로 에이전트 인터페이스를 가린다
+        self.assertNotIn("recent", calls[2][1])   # 열린 문제 먼저 — 최근 해결분이 limit 을 채워도 잘리지 않게
+        self.assertIs(calls[3][1]["recent"], True)
         self.assertEqual(calls[1][1]["hostids"], ["20084"])   # id 목록 → 묶음 상세 조회(한도에 잘리지 않음)
         self.assertNotIn("selectHosts", calls[2][1])
-        self.assertEqual(calls[3][1]["triggerids"], ["99001"])
-        self.assertEqual(calls[3][1]["selectHosts"], ["hostid", "host", "name"])
+        self.assertEqual(calls[4][1]["triggerids"], ["99001"])
+        self.assertEqual(calls[4][1]["selectHosts"], ["hostid", "host", "name"])
+        self.assertEqual(len(records), 2)   # 두 problem.get 이 같은 문제를 줘도 한 번만
         self.assertEqual(records[1].record_type, "problem")
         self.assertEqual(records[1].host_aliases[0], "srv-01")
         self.assertIn("srv-01", records[1].host_aliases)

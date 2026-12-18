@@ -93,7 +93,7 @@ class ZabbixEventCollector(BaseCollector):
                 "host.get",
                 {
                     "output": ["hostid", "host", "name", "status", "active_available"],
-                    "selectInterfaces": ["ip", "available"],
+                    "selectInterfaces": ["ip", "available", "type"],  # type 1=에이전트 2=SNMP 3=IPMI 4=JMX
                     "selectHttpTests": "count",  # 웹 시나리오 전용 호스트 판별용 (host.get 권한만으로 됨)
                     "hostids": host_ids[i:i + chunk],
                     "sortfield": "host",
@@ -101,21 +101,23 @@ class ZabbixEventCollector(BaseCollector):
                 auth=auth,
             ))
         self._attach_web_scenarios(hosts, auth=auth)
-        problems = self._api_call(
-            "problem.get",
-            {
-                "output": ["eventid", "clock", "name", "severity", "objectid", "r_eventid", "r_clock"],
-                "recent": True,
-                "sortfield": "eventid",
-                "sortorder": "DESC",
-                "limit": self._problem_limit,
-            },
-            auth=auth,
-        )
+        problem_params: dict[str, object] = {
+            "output": ["eventid", "clock", "name", "severity", "objectid", "r_eventid", "r_clock"],
+            "sortfield": "eventid",
+            "sortorder": "DESC",
+            "limit": self._problem_limit,
+        }
+        # 열린 문제(recent 생략 = 미해결만)를 먼저 따로 받는다. recent=True 한 번으로 받으면 최근 해결된
+        # 문제가 limit 을 채울 때 오래된 열린 문제(eventid 가 가장 작다)부터 잘려 나간다(N13).
+        open_problems = self._api_call("problem.get", problem_params, auth=auth)
+        seen_events = {str(p.get("eventid")) for p in open_problems}
+        problems = open_problems + [
+            p for p in self._api_call("problem.get", {**problem_params, "recent": True}, auth=auth)
+            if str(p.get("eventid")) not in seen_events]  # 최근 해결된 문제 — resolved_at 을 r_clock 으로 닫기 위해
         self.open_event_ids = None
         self.sync_note = None
         # 호스트가 0대면 권한·필터 문제일 수 있다 — 빈 문제 목록을 '전부 해결'로 믿지 않는다.
-        if hosts and len(problems) < self._problem_limit:
+        if hosts and len(open_problems) < self._problem_limit:
             self.open_event_ids = {str(p.get("eventid")) for p in problems
                                    if str(p.get("r_eventid") or "0") in ("", "0") and p.get("eventid") is not None}
         elif not hosts:
@@ -169,7 +171,7 @@ class ZabbixEventCollector(BaseCollector):
         targets: dict[str, dict[str, object]] = {}
         for host in hosts:
             hostid = host.get("hostid")
-            if hostid is None or self._agent_status(host) != "unknown":
+            if hostid is None or self._availability(host)[0] != "unknown":
                 continue
             try:
                 count = int(str(host.get("httpTests") or "0"))
@@ -378,16 +380,17 @@ class ZabbixEventCollector(BaseCollector):
     def _normalize_host(self, record: CollectorRecord) -> NormalizedEnvelope:
         payload = record.payload
         primary_ip = self._extract_primary_ip(payload)
-        status = self._extract_host_status(payload, now=record.observed_at)
-        metric_value = "available" if status == "online" else "unavailable" if status == "offline" else "unknown"
+        status, metric_name, metric_value = self._host_status_and_metric(payload, now=record.observed_at)
         normalized = {
             "host_id": record.host_aliases[0] if record.host_aliases else None,
             "source_aliases": record.host_aliases,
             "hostname": self._str(payload.get("name")) or self._str(payload.get("host")) or primary_ip,
             "primary_ip": primary_ip,
             "status": status,
+            # Zabbix 가 이 호스트 상태의 출처다 — unknown 도 저장된 값을 덮어쓴다(N12). 다른 레코드의 unknown 은 못 덮는다.
+            "status_authoritative": True,
             "observation_type": "availability",
-            "metric_name": "zabbix_agent_status",
+            "metric_name": metric_name,
             "metric_value": metric_value,
         }
         return NormalizedEnvelope(
@@ -495,10 +498,25 @@ class ZabbixEventCollector(BaseCollector):
         return None
 
     def _extract_host_status(self, payload: dict, *, now: datetime) -> str:
-        status = self._agent_status(payload)
+        return self._host_status_and_metric(payload, now=now)[0]
+
+    def _host_status_and_metric(self, payload: dict, *, now: datetime) -> tuple[str, str, str]:
+        """(호스트 상태, 관측 이름, 관측 값) — 관측 이름은 **그 상태를 정한 근거**다.
+
+        zabbix_agent_status        에이전트가 정함(available · unavailable), 또는 근거가 없어 unknown 인 호스트의
+                                   에이전트 상태(unknown · no_interface · not_monitored)
+        zabbix_interface_status    에이전트 정보가 없어 SNMP · IPMI · JMX 인터페이스가 정함(available · unavailable)
+        zabbix_web_scenario_status 그것도 없어 웹 시나리오가 정함(ok · failed · stale)
+        에이전트 관측은 에이전트에 대해 Zabbix 가 말한 것만 적는다 — 웹 시나리오로 온라인인 호스트를
+        "agent available" 이라고 하지 않는다(N12).
+        """
+        status, metric_name, metric_value = self._availability(payload)
         if status != "unknown":
-            return status
-        return self._web_scenario_status(payload, now=now)
+            return status, metric_name, metric_value
+        web = self._web_scenario_status(payload, now=now)
+        if web != "unknown":
+            return web, "zabbix_web_scenario_status", {"online": "ok", "offline": "failed"}.get(web, web)
+        return status, metric_name, metric_value
 
     def _web_scenario_status(self, payload: dict, *, now: datetime) -> str:
         """웹 시나리오 결과로 호스트 상태를 정한다. now = 수집 시각(UTC, 레코드의 observed_at).
@@ -546,24 +564,41 @@ class ZabbixEventCollector(BaseCollector):
             return "stale"
         return "unknown"
 
-    def _agent_status(self, payload: dict) -> str:
+    def _agent_availability(self, payload: dict) -> str:
+        """Zabbix 가 에이전트에 대해 말한 것만: available · unavailable · unknown · no_interface · not_monitored.
+
+        에이전트 인터페이스(type 1)의 available 과 액티브 점검(active_available)을 함께 본다(0 모름 · 1 가능 · 2 불가).
+        하나라도 불가면 unavailable(Zabbix 화면의 빨강·노랑) — 불가가 섞였는데 available 이라 하지 않는다.
+        no_interface = 에이전트 인터페이스가 없고 액티브 점검 상태도 모름. type 이 없는 입력(파일)은 에이전트로 본다.
+        """
         if str(payload.get("status")) == "1":
-            return "offline"
+            return "not_monitored"  # Zabbix 에서 감시를 끈 호스트
         interfaces = payload.get("interfaces")
-        if isinstance(interfaces, list):
-            for interface in interfaces:
-                if isinstance(interface, dict):
-                    available = str(interface.get("available"))
-                    if available == "1":
-                        return "online"
-                    if available == "2":
-                        return "offline"
-        active_available = str(payload.get("active_available"))
-        if active_available == "1":
-            return "online"
-        if active_available == "2":
-            return "offline"
-        return "unknown"
+        agents = [i for i in interfaces if isinstance(i, dict) and str(i.get("type") or "1") == "1"] \
+            if isinstance(interfaces, list) else []
+        states = [str(i.get("available")) for i in agents] + [str(payload.get("active_available"))]
+        if "2" in states:
+            return "unavailable"
+        if "1" in states:
+            return "available"
+        return "unknown" if agents else "no_interface"
+
+    def _availability(self, payload: dict) -> tuple[str, str, str]:
+        """웹 시나리오를 뺀 Zabbix 가용성 → (호스트 상태, 관측 이름, 관측 값). 에이전트가 먼저다:
+        에이전트가 불가면 SNMP 가 살아 있어도 offline(전에는 목록 앞쪽 인터페이스가 이겼다)."""
+        agent = self._agent_availability(payload)
+        if agent in ("unavailable", "not_monitored"):
+            return "offline", "zabbix_agent_status", agent
+        if agent == "available":
+            return "online", "zabbix_agent_status", agent
+        interfaces = payload.get("interfaces")
+        others = {str(i.get("available")) for i in interfaces
+                  if isinstance(i, dict) and str(i.get("type") or "1") != "1"} if isinstance(interfaces, list) else set()
+        if "2" in others:
+            return "offline", "zabbix_interface_status", "unavailable"
+        if "1" in others:
+            return "online", "zabbix_interface_status", "available"
+        return "unknown", "zabbix_agent_status", agent
 
     def _login(self) -> str:
         if not self._username or not self._password:

@@ -117,6 +117,12 @@ class VulnerabilityReportTests(unittest.TestCase):
         risk = self.client.get("/vulnerabilities/risk-summary").json()
         self.assertEqual(risk["total"], s["total_vulnerabilities"])   # 화면과 같은 모집단
 
+    def test_boot_cleanup_marks_duplicates_so_reports_are_right_without_a_manual_step(self) -> None:
+        self.assertEqual(self.client.app.state.boot_data_cleanup()["vulnerability_duplicates_marked"], 2)
+        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 0)
+        self.assertEqual(len(self.store.vulnerabilities), 3)   # 지우지 않는다
+        self.assertEqual(self.client.app.state.boot_data_cleanup()["vulnerability_duplicates_marked"], 0)   # 멱등
+
     def test_dry_run_changes_nothing_and_apply_marks_without_deleting(self) -> None:
         self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 2)   # 표시 전: 중복이 해결로 보인다
         dry = self.client.post("/vulnerabilities/mark-duplicates", json={"apply": False}).json()
@@ -445,7 +451,9 @@ class ResolvedReasonPostgresTests(unittest.TestCase):
         self.assertEqual(ids, ["v-old1", "v-old2"])
 
         # 스크립트가 부르는 API 경로 그대로 — DB 에서 읽고 DB 에 표시한다
-        env = {"MORI_DEMO_SEED": "0", "MORI_AUTH_ENABLED": "", "MORI_DATABASE_URL": self.url, "MORI_QUERY_CACHE_TTL": "0"}
+        # 부팅 자동 정리는 끈다 — 여기서는 수동 경로(dry-run → apply)의 건수를 본다
+        env = {"MORI_DEMO_SEED": "0", "MORI_AUTH_ENABLED": "", "MORI_DATABASE_URL": self.url, "MORI_QUERY_CACHE_TTL": "0",
+               "MORI_BOOT_DATA_CLEANUP": "false"}
         with patch.dict(os.environ, env, clear=False):
             client = TestClient(create_app(
                 service_factory=lambda: QueryService(snapshot_to_query_store(repo.snapshot())),
