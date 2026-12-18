@@ -105,6 +105,34 @@ docker compose logs -f mori-api # 로그
   PostgreSQL에 **write-through 영속화**되어 재시작·복구 후에도 유지됩니다. (스키마 `001`~`013`,
   code_review·개인정보 흐름표 포함 — 앱 부팅 시 전 스키마 idempotent 재적용)
 
+### 5-1. 화면 간 숫자 일치 점검
+
+```bash
+./scripts/mori-consistency-check.sh              # .env 의 포트 · 관리자 계정으로 점검 (읽기 전용)
+./scripts/mori-consistency-check.sh --only I1,I3 # 일부 불변식만
+```
+
+실행 중인 인스턴스에 로그인한 뒤 GET 만으로 화면 응답을 받아, 서로 다른 화면의 같은 숫자가 실제로 같은지
+(`docs/METRICS_MAP.md` §3 의 불변식 I1~I14 · D-05) 검사합니다. 아무것도 바꾸지 않고, 호스트의 `python3`(3.9+)만 있으면 됩니다.
+
+| 출력 | 종료 코드 | 뜻 |
+|---|---|---|
+| `OK 15 invariants consistent (I1 … D-05)` | 0 | 모든 화면의 숫자가 일치 |
+| `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (위반마다 한 줄) | 1 | 어느 화면의 어느 값이 다른지 |
+| `ERROR could not reach or log in to …` | 2 | 접속 · 로그인 실패 — 점검을 못 했음 |
+
+- 계정: `MORI_AUTH_ENABLED` 가 켜져 있으면 `.env` 의 `MORI_ADMIN_USER` / `MORI_ADMIN_PASSWORD` 로 로그인합니다. 점검 전용 계정을
+  쓰려면 `MORI_CHECK_USER` / `MORI_CHECK_PASSWORD`(admin 또는 security 역할 — 위험 · 증적 응답을 읽어야 합니다). 주소는 `MORI_BASE_URL`.
+- cron 예(매시 7분, 일치하면 조용히, 아니면 로그에 남김):
+  ```cron
+  7 * * * * cd /opt/mori && ./scripts/mori-consistency-check.sh >> /var/log/mori-consistency.log 2>&1 || logger -t mori "consistency check failed (see /var/log/mori-consistency.log)"
+  ```
+- **위반이 나오면**: ① 수집 중에 두 응답 사이에서 데이터가 바뀌었을 수 있으니 한 번 더 돌립니다. ② 다시 나오면 그 줄의
+  불변식 id 를 `docs/METRICS_MAP.md` §6-3 에서 찾아 어떤 두 필드를 비교하는지 확인합니다. ③ `I13`(증적 해시 불일치)과
+  `I10`(감사 체인 끊김 · 미기록분)은 표시 오류가 아니라 **기록 무결성** 신호이므로 바로 `/admin/audit-log/verify` 와 해당 증적을
+  확인합니다. ④ 그 밖은 화면 숫자를 심사 자료로 쓰기 전에 출력 줄을 그대로 붙여 이슈로 남깁니다 — 숫자는 모두
+  `services/metrics.py` 한 곳에서 계산하므로 위반은 코드 결함입니다. 알림 연동은 없습니다(종료 코드를 쓰세요).
+
 ---
 
 ## 6. 데모 → 운영 전환 체크리스트

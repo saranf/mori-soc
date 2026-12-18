@@ -41,6 +41,8 @@ from mori_soc.services.evidence_approval import (
 from mori_soc.services.metrics import (
     MetricSnapshot,
     counts_as_evidence,
+    to_z,
+    z_times,
 )
 from mori_soc.services.reports import (
     REPORT_TYPES,
@@ -203,35 +205,30 @@ def register_compliance(ctx: RouteContext) -> None:
             host = next((h for h in store_.hosts if h.host_id == hostname), None)
         if host is None:
             raise HTTPException(status_code=404, detail=f"host not found: {hostname}")
-        today = datetime.now(tz=timezone.utc).date()
-        owner = asset_owners.get(host.hostname, {}) or {}
+        # 조치 상태는 지표 스냅샷(vulns.state_of — metrics.remediation_state) 하나: 조치 화면 · 미조치 목록과 같은 판정.
+        # 같은 호스트명의 host_id 는 한 호스트로 본다(위험점수 · 취약점 수와 같은 범위).
+        vm = ctx.metric_snapshot().vulns
+        host_ids = {h.host_id for h in store_.hosts if h.hostname == host.hostname}
         buckets: dict[str, list[dict[str, Any]]] = {
             "exception_expired": [], "overdue": [], "other": [],
         }
-        for v in store_.vulnerabilities:
-            if v.host_id != host.host_id or v.resolved_at is not None:
+        for v in vm.open:
+            if v.host_id not in host_ids:
                 continue
             if getattr(v, "severity", "info") not in ("critical", "high"):
                 continue
-            action = vuln_actions.get(v.vuln_id, {}) or {}
-            exc_raw = str(action.get("exception_until", "") or owner.get("exception_until", "") or "")
-            exc_until = _parse_date(exc_raw)
-            plan_due = _parse_date(action.get("plan_target_date", ""))
+            state, action = vm.state_of[v.vuln_id], vm.action_of[v.vuln_id]
+            if state == "exception":
+                continue  # 활성 예외 → 수용됨, 미조치 아님
             item = {
                 "kind": "vuln", "id": v.vuln_id, "label": getattr(v, "cve", None) or v.vuln_id,
-                "severity": getattr(v, "severity", "info"),
-                "exception_until": exc_raw, "plan_target_date": str(action.get("plan_target_date", "") or ""),
+                "severity": getattr(v, "severity", "info"), "remediation_state": state,
+                "exception_until": to_z(str(action.get("exception_until", "") or "")),
+                "plan_target_date": to_z(str(action.get("plan_target_date", "") or "")),
             }
-            if exc_until is not None and exc_until < today:
-                buckets["exception_expired"].append(item)
-            elif exc_until is not None and exc_until >= today:
-                continue  # 활성 예외 → 수용됨, 미조치 아님
-            elif plan_due is not None and plan_due < today:
-                buckets["overdue"].append(item)
-            else:
-                buckets["other"].append(item)
+            buckets[state if state in ("exception_expired", "overdue") else "other"].append(item)
         for a in store_.alerts:
-            if a.host_id != host.host_id or a.resolved_at is not None:
+            if a.host_id not in host_ids or a.resolved_at is not None:
                 continue
             if getattr(a, "severity", "info") not in ("critical", "high"):
                 continue
@@ -262,7 +259,7 @@ def register_compliance(ctx: RouteContext) -> None:
             # 통제 점검(control_check_results)과 통제 증적(control_evidence)은 별개 — 점검이 0 이어도
             # 증적 기록이 있는 통제 수를 따로 실어 "데이터 없음"으로 오해하지 않게(B18). 참고 기록은 제외.
             payload["controls_with_evidence"] = snap.evidence.controls_with_records
-            return payload
+            return z_times(payload)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"compliance pdca unavailable: {exc}") from exc
 
@@ -277,6 +274,8 @@ def register_compliance(ctx: RouteContext) -> None:
         # 예외 만료 임박(아직 공백 아님)은 합계 밖이다. pending_total = 심사 준비 "미조치 합계"(= total − 미매핑 − 접속기록).
         return {"generated_at": _isoformat(snap.now), "gaps": dict(g.gaps), "tiles": g.tiles,
                 "untriaged_alerts_all": g.untriaged_alerts_all, "total": g.total,
+                # 검토 중인 높음 이상 경보(최근 7일) — 미트리아지 타일·미조치 합계에 넣지 않고 따로 싣는다(D-07)
+                "reviewing_alerts": snap.alerts.reviewing_high_7d,
                 "pending_total": g.pending_total}, snap
 
     @app.get("/dashboard/evidence-gaps", tags=["Compliance"])
@@ -385,7 +384,7 @@ def register_compliance(ctx: RouteContext) -> None:
                  "human_verified": 3, "no_evidence": 4}
         out.sort(key=lambda r: (order.get(r["status"], 9), -(r["age_days"] or 0)))
         # integrity: 증적 기록 수 · 참고 기록 수 · 저장된 content_hash 가 내용과 다른 기록 id(정상이면 빈 목록)
-        return {"generated_at": now_iso, "controls": out, "integrity": ev.integrity()}
+        return z_times({"generated_at": now_iso, "controls": out, "integrity": ev.integrity()})
 
     @app.post("/controls/audit-sample", tags=["Compliance"])
     def audit_sample(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -573,7 +572,7 @@ def register_compliance(ctx: RouteContext) -> None:
         now = _dt.now(tz=_tz.utc).isoformat()
         res = evaluate_gap_deadlines(gaps, now)
         res["generated_at"] = now
-        return res
+        return z_times(res)
 
     @app.post("/gaps", tags=["Compliance"])
     def gap_create(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -1678,10 +1677,10 @@ def register_compliance(ctx: RouteContext) -> None:
             if report_type == "risk_register":
                 # 위험 대장은 store 밖 risk_register + asset_owners 를 함께 사용
                 report = build_risk_register_report(
-                    get_query_service(), ctx.risk_register, ctx.asset_owners,
+                    get_query_service(), ctx.risk_register, ctx.asset_owners, metrics=ctx.metric_snapshot(),
                 )
             else:
-                report = generate_report(report_type, get_query_service())
+                report = generate_report(report_type, get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"report generation failed: {exc}") from exc
         if format == "csv":

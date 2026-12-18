@@ -62,7 +62,9 @@ def soa_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
         "applicable": sum(1 for r in rows if r["applicable"]),
         "excluded": sum(1 for r in rows if not r["applicable"]),
         "implemented": sum(1 for r in rows if r["impl_status"] == "Implemented"),
+        # 카탈로그에 증적 소스가 적힌 통제 수(초안 포함) — metrics.DEFINITIONS["evidence_source_mapped"]
         "evidence_wired": sum(1 for r in rows if r["evidence_sources"]),
+        "evidence_wired_reviewed": sum(1 for r in rows if r["evidence_sources"] and r["reviewed"]),
     }
 
 

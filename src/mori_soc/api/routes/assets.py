@@ -182,9 +182,11 @@ def register_assets(ctx: RouteContext) -> None:
     def assets_get(request: Request, format: str = "json", source: str = "all") -> Any:
         try:
             service = get_query_service()
+            snap = ctx.metric_snapshot(service)
+            uname = ctx.session_username(request)
             payload = build_assets_payload(service, owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
-                                           host_risk=ctx.host_risk(request, service.store),
-                                           metrics=ctx.metric_snapshot(service))
+                                           host_risk=ctx.host_risk(request, metrics=snap), metrics=snap,
+                                           profile=ctx.user_profiles.get(uname) if uname else None)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"assets unavailable: {exc}") from exc
         if format == "csv":

@@ -10,7 +10,7 @@
 //   note(el, tone, text)          상태 글자 한 줄 — 알림 띠(alert) · text 가 비면 지움
 //   respDetail(res)               (async) 응답 본문 detail 글자, 없으면 'HTTP <코드>' (422 목록 detail 은 msg 를 이어 붙임)
 //   httpError(res)                (async) Error — .status · .detail · .code · .retryable(5xx · 429)
-//   remState(v, today) · REM_ORDER   취약점 조치 상태(overdue|no_plan|exception_expired|planned|exception) · 할 일 순서
+//   REM_ORDER · day(v)   취약점 조치 상태(서버 remediation_state: overdue|no_plan|exception_expired|planned|exception)의 할 일 순서 · 기한/예외일 날짜
 //   impLabel(v)                   중요도 상/중/하 → 지금 언어 글자 (ui.importance.*)
 //   tabs(nav, {attr, onShow, vertical, visible})  WAI-ARIA 탭 목록(로빙 tabindex) → show(name) 함수
 //   showDialog(el) · closeDialog(el)  <dialog> 열기(열려 있으면 다시 열지 않음) · 닫기
@@ -488,13 +488,8 @@
       }, function () { return err; });
     });
   }
-  /** CVE 조치 상태 — v = 취약점 1건 (평평한 필드), 날짜는 YYYY-MM-DD 문자열로 비교 */
-  function remState(v, todayStr) {
-    var exc = (v.exception_until || '').slice(0, 10), due = (v.plan_target_date || '').slice(0, 10);
-    if (exc) return exc >= todayStr ? 'exception' : 'exception_expired';
-    if (v.plan_text) return due && due < todayStr ? 'overdue' : 'planned';
-    return 'no_plan';
-  }
+  /** 기한 · 예외일의 날짜 'YYYY-MM-DD' — 서버(metrics.day_of)와 같은 규칙: 값에 적힌 날짜(UTC). 조치 상태 판정은 서버 remediation_state */
+  function day(v) { return String(v || '').substring(0, 10); }
   var REM_ORDER = { overdue: 0, no_plan: 1, exception_expired: 2, planned: 3, exception: 4 };   // 할 일이 위로
   var IMP_KEY = { '상': 'high', '중': 'mid', '하': 'low' };
   /** 중요도 상/중/하 → 지금 언어 글자. 모르는 값은 그대로 */
@@ -1056,7 +1051,7 @@
     table: table, modal: modal, confirm: confirmDialog, backdropClose: backdropClose,
     ring: ring, code: code,
     safeHref: safeHref, fmtTime: fmtTime, fmtTimeCell: fmtTimeCell, today: today, note: note, respDetail: respDetail, httpError: httpError,
-    remState: remState, REM_ORDER: REM_ORDER, impLabel: impLabel, tabs: tabs, showDialog: showDialog, closeDialog: closeDialog,
+    day: day, REM_ORDER: REM_ORDER, impLabel: impLabel, tabs: tabs, showDialog: showDialog, closeDialog: closeDialog,
     range: range, menu: menu, panel: panel, dock: dock, help: help,
   };
 })();

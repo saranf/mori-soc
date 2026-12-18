@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from mori_soc.services.asset_classifier import classify_server_as_dict
@@ -172,16 +172,18 @@ def effective_importance(hostname: str, asset_owners: Mapping[str, Mapping[str, 
     return classify_server_as_dict(hostname).get("importance", "중"), "auto"
 
 
+def level_for_score(score: int) -> str:
+    """위험점수(1~9) → 국문 위험등급 — 화면·지표가 쓰는 유일한 경계표(RISK_LEVELS)."""
+    return _level_for(int(score))[0]
+
+
 def exception_expired(vuln_id: str, vuln_actions: Mapping[str, Mapping[str, Any]]) -> bool:
-    """등록된 예외(exception_until)가 오늘 이전이면 만료(통제 공백)로 본다."""
-    raw = ((vuln_actions.get(vuln_id) or {}).get("exception_until") or "").strip()
-    if not raw:
-        return False
-    try:
-        due = date.fromisoformat(raw[:10])
-    except ValueError:
-        return False
-    return due < datetime.now(tz=timezone.utc).date()
+    """등록된 예외(exception_until)가 만료(통제 공백)인가 — 조치 상태와 같은 규칙(metrics.remediation_state)."""
+    # metrics 가 이 모듈을 불러오므로 여기서 늦게 불러온다
+    from mori_soc.services.metrics import day_of
+
+    due = day_of((vuln_actions.get(vuln_id) or {}).get("exception_until"))
+    return due is not None and due < datetime.now(tz=timezone.utc).date()
 
 
 def vuln_risk(
@@ -238,6 +240,7 @@ __all__ = [
     "grade_from_axes",
     "effective_importance",
     "exception_expired",
+    "level_for_score",
     "vuln_risk",
     "host_risk_scores",
     "IMPACT_SCORE",

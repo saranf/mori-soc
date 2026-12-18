@@ -35,9 +35,9 @@ def register_query(ctx: RouteContext) -> None:
     def dashboard_summary(request: Request) -> dict[str, Any]:
         try:
             service = get_query_service()
+            snap = ctx.metric_snapshot(service)
             return build_dashboard_payload(service, asset_owners=asset_owners, vuln_actions=vuln_actions,
-                                           host_risk=ctx.host_risk(request, service.store),
-                                           metrics=ctx.metric_snapshot(service))
+                                           host_risk=ctx.host_risk(request, metrics=snap), metrics=snap)
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"dashboard summary unavailable: {exc}") from exc
 

@@ -3,11 +3,21 @@
 ``check_all(fetch)`` 에 ``fetch(path) -> 파싱된 JSON`` 을 주면 위반 목록을 돌려준다(빈 목록 = 통과).
 테스트는 TestClient 로, 운영 점검 스크립트는 실제 인스턴스의 HTTP 로 같은 검사를 돌린다.
 검사를 늘릴 때: ``check_<이름>(get)`` 함수를 쓰고 ``CHECKS`` 에 등록한다(``get(path)`` 는 요청당 한 번만 받는다).
+
+운영 인스턴스 점검(읽기 전용 · 표준 라이브러리만)::
+
+    python -m mori_soc.services.metric_invariants --base-url http://localhost:8000 --user admin
+    (비밀번호는 환경변수 MORI_CHECK_PASSWORD — scripts/mori-consistency-check.sh 가 .env 에서 채운다)
+
+종료 코드: 0 = 일치, 1 = 위반 있음, 2 = 접속·로그인 실패.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 SUMMARY = "/dashboard/summary"
@@ -16,6 +26,22 @@ PDCA = "/compliance/pdca"
 READINESS = "/onboarding/readiness"
 FRESHNESS = "/controls/evidence-freshness"
 ASSETS = "/assets"
+ALERTS = "/alerts"
+RISK = "/vulnerabilities/risk-summary"            # 모든 소스
+RISK_TRIVY = "/vulnerabilities/risk-summary?source=trivy"
+SCOPE = "/assets/scope-coverage"
+SCANS = "/evidence?delta=code_review_scan&limit=1000"
+AUDIT_VERIFY = "/admin/audit-log/verify"
+UNIFIED_LOGS = "/admin/logs?limit=1"
+ACTION_LOG = "/admin/action-audit-log?limit=1"
+GAP_DEADLINES = "/gaps/deadlines"
+ACCOUNTS = "/accounts/overview"
+# I12 가 시각 형식을 확인하는 응답 — 지표를 싣는 화면 응답 전부. 저장된 기록을 그대로 돌려주는 SCANS(/evidence)는
+# 기록 당시 문자열을 지키므로(해시·대조 대상) 넣지 않는다.
+TIME_CHECKED = (SUMMARY, GAPS, PDCA, READINESS, FRESHNESS, ASSETS, ALERTS, RISK, SCOPE, AUDIT_VERIFY,
+                GAP_DEADLINES, ACCOUNTS)
+TIME_KEY = re.compile(r"(_at|_until|_time|_date)$|^(generated_at|last_run)$")
+TIME_VALUE = re.compile(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d:\d\d(\.\d+)?Z)?$")   # 날짜만 또는 UTC …Z
 
 GAP_TILES_OUTSIDE_TOTAL = ("exceptions_expiring", "overdue")
 PENDING_LIST_CAP = 500
@@ -173,10 +199,187 @@ def check_rates(get: Fetch) -> list[str]:
     return out
 
 
-# (불변식 id, 검사 함수) — part 2 가 I3·I4·I6·I7·I9·I10·I12 를 여기에 붙인다.
+def check_i3(get: Fetch) -> list[str]:
+    """Critical/High 취약점 수: 대시보드·콘솔(모든 소스) = 자산 응답의 all, Trivy 탭 = 조치 화면 KPI = 그 일부."""
+    ov, a, out = get(SUMMARY)["overview"], get(ASSETS), []
+    t, rc = a["trivy"], a["trivy"]["remediation_counts"]
+    open_all, open_trivy = a["vulns_open"]["all"], a["vulns_open"].get("trivy", {})
+    vulns = [v for r in t["rows"] for v in r["vulns"]]
+    for sev, field in (("critical", "critical_vulns"), ("high", "high_vulns")):
+        _eq(out, f"overview.{field} vs assets.vulns_open.all.{sev}", ov[field], open_all[sev])
+        _eq(out, f"assets.trivy.{sev} vs vulns_open.trivy.{sev}", t[sev], open_trivy.get(sev, 0))
+        _eq(out, f"assets.trivy.{sev} vs sum(rows[].{sev})", t[sev], sum(r[sev] for r in t["rows"]))
+        _eq(out, f"assets.trivy.{sev} vs listed vulns", t[sev], sum(1 for v in vulns if v["severity"] == sev))
+        _eq(out, f"remediation_counts.{sev} vs assets.trivy.{sev}", rc[sev], t[sev])
+        if t[sev] > ov[field]:
+            out.append(f"trivy {sev} {t[sev]} > all-source {sev} {ov[field]}")
+    _eq(out, "assets.trivy.total_vulns vs listed vulns", t["total_vulns"], len(vulns))
+    _eq(out, "assets.trivy.affected_hosts vs rows", t["affected_hosts"], len(t["rows"]))
+    states = ("no_plan", "planned", "overdue", "exception", "exception_expired")
+    _eq(out, "remediation_counts.total vs critical + high", rc["total"], rc["critical"] + rc["high"])
+    _eq(out, "remediation_counts.total vs sum(states)", rc["total"], sum(rc[s] for s in states))
+    high_plus = [v for v in vulns if v["severity"] in ("critical", "high")]
+    for s in states:
+        _eq(out, f"remediation_counts.{s} vs vulns[].remediation_state", rc[s],
+            sum(1 for v in high_plus if v["remediation_state"] == s))
+    g, p = get(GAPS), get(PDCA)
+    _eq(out, "gaps.vuln_pending vs remediation total - exception", g["gaps"]["vuln_pending"], rc["total"] - rc["exception"])
+    if not p["pending_truncated"]:
+        _eq(out, "overdue trivy rows vs remediation overdue + exception_expired",
+            sum(1 for r in p["pending_remediations"] if r["source"] == "trivy" and r["overdue"]),
+            rc["overdue"] + rc["exception_expired"])
+    return out
+
+
+def check_i4(get: Fetch) -> list[str]:
+    """미트리아지 타일(높음 이상) ≤ 전체 미확인 = 분류 화면 "미확인". 분류 화면 건수는 서버 counts."""
+    g, al, s, out = get(GAPS), get(ALERTS), get(SUMMARY), []
+    rows, counts = al["alerts"], al["counts"]
+    if g["gaps"]["untriaged_alerts"] > g["untriaged_alerts_all"]:
+        out.append(f"untriaged_alerts {g['gaps']['untriaged_alerts']} > untriaged_alerts_all {g['untriaged_alerts_all']}")
+    _eq(out, "alerts.counts.pending vs gaps.untriaged_alerts_all", counts["pending"], g["untriaged_alerts_all"])
+    _eq(out, "alerts.total vs rows", al["total"], len(rows))
+    _eq(out, "alerts.counts.total vs rows", counts["total"], len(rows))
+    for b in ("pending", "reviewing", "resolved"):
+        _eq(out, f"alerts.counts.{b} vs rows[].triage_bucket", counts[b], sum(1 for r in rows if r["triage_bucket"] == b))
+    _eq(out, "gaps.untriaged_alerts vs pending high+ rows", g["gaps"]["untriaged_alerts"],
+        sum(1 for r in rows if r["triage_bucket"] == "pending" and r["severity"] in ("critical", "high")))
+    _eq(out, "gaps.reviewing_alerts vs reviewing high+ rows", g["reviewing_alerts"],
+        sum(1 for r in rows if r["triage_bucket"] == "reviewing" and r["severity"] in ("critical", "high")))
+    listed = s["overview_details"]["alerts_24h"]
+    _eq(out, "overview.alerts_24h vs listed", s["overview"]["alerts_24h"], len(listed))
+    bad = [r["alert_id"] for r in listed if r["source"] == "code_review" or r["severity"] not in ("critical", "high")]
+    if bad:
+        out.append(f"alerts_24h lists code review or below-high alerts: {bad[:5]}")
+    if s["overview"]["alerts_12h"] > s["overview"]["alerts_24h"]:
+        out.append(f"alerts_12h {s['overview']['alerts_12h']} > alerts_24h {s['overview']['alerts_24h']}")
+    return out
+
+
+def check_i6(get: Fetch) -> list[str]:
+    """호스트 위험점수 = 그 호스트의 열린 취약점(모든 소스) 위험점수 최댓값 — 모든 표에서 같은 값. admin·security 로 점검."""
+    s, a, risk, out = get(SUMMARY), get(ASSETS), get(RISK), []
+    best: dict[str, tuple[int, str]] = {}
+    n_open: dict[str, int] = {}
+    for it in risk["items"]:
+        n_open[it["hostname"].lower()] = n_open.get(it["hostname"].lower(), 0) + 1
+        if it["hostname"] not in best or it["score"] > best[it["hostname"]][0]:
+            best[it["hostname"]] = (it["score"], it["level"])
+    tables = (("summary.overview_details.total_hosts", s["overview_details"]["total_hosts"]),
+              ("summary.latest_status", s["latest_status"]), ("summary.risk_summary", s["risk_summary"]),
+              ("assets.fleet.hosts", a["fleet"]["hosts"]), ("assets.zabbix.hosts", a["zabbix"]["hosts"]),
+              ("assets.trivy.rows", a["trivy"]["rows"]))
+    for where, rows in tables:
+        for r in rows:
+            want = best.get(r["hostname"], (0, ""))
+            _eq(out, f"{where}[{r['hostname']}] risk vs max(risk-summary items)",
+                (r["risk_score"], r["risk_level"]), want)
+    for r in s["risk_summary"]:   # 위험점수와 취약점 수가 같은 범위(같은 호스트명 전체)
+        _eq(out, f"risk_summary[{r['hostname']}].vuln_count vs open items", r["vuln_count"],
+            n_open.get(r["hostname"].lower(), 0))
+    for name, d in (("all", risk), ("trivy", get(RISK_TRIVY))):
+        cells = [c for row in d["cells"] for c in row]
+        _eq(out, f"risk[{name}].total vs items", d["total"], len(d["items"]))
+        _eq(out, f"risk[{name}].total vs sum(cells.count)", d["total"], sum(c["count"] for c in cells))
+        _eq(out, f"risk[{name}].matrix vs cells", d["matrix"], [[c["count"] for c in row] for row in d["cells"]])
+        _eq(out, f"risk[{name}].accepted vs sum(cells.accepted)", d["accepted"], sum(c["accepted"] for c in cells))
+        _eq(out, f"risk[{name}].total vs sum(by_level)", d["total"], sum(d["by_level"].values()))
+        for c in cells:
+            _eq(out, f"risk[{name}] cell {c['impact']}x{c['likelihood']} level", c["level"],
+                d["level_by_score"][str(c["score"])])
+            if c["accepted"] and not c["within_doa"]:
+                out.append(f"risk[{name}] cell {c['impact']}x{c['likelihood']} has accepted items above DoA")
+    _eq(out, "risk[trivy].total vs assets.trivy.total_vulns", get(RISK_TRIVY)["total"], a["trivy"]["total_vulns"])
+    _eq(out, "risk[all].total vs assets.vulns_open.all.total", risk["total"], a["vulns_open"]["all"]["total"])
+    return out
+
+
+def check_i7(get: Fetch) -> list[str]:
+    """"담당자 없음": 심사 준비 진행도 = 그 호스트 목록 = 관리 콘솔 자산·담당자 카드."""
+    r, out = get(READINESS), []
+    step = next(x for x in r["steps"] if x["id"] == "owners")
+    _eq(out, "readiness owners count vs len(hosts_without_owner)", step["count"], len(r["hosts_without_owner"]))
+    _eq(out, "readiness owners count vs scope-coverage.assets_without_owner", step["count"],
+        get(SCOPE)["assets_without_owner"])
+    return out
+
+
+def _ts(raw: Any) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(raw or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def check_i9(get: Fetch) -> list[str]:
+    """코드 리뷰 미조치는 레포별 최신 스캔의 결함만 — 스캔 기록(최신이 0건이면 0건)을 따른다."""
+    g, p, out = get(GAPS), get(PDCA), []
+    rows = [r for r in p["pending_remediations"] if r["source"] == "code_review"]
+    if not p["pending_truncated"]:
+        _eq(out, "gaps.code_review_pending vs pending code_review rows", g["gaps"]["code_review_pending"], len(rows))
+    latest: dict[str, tuple[datetime, dict[str, Any]]] = {}
+    for e in get(SCANS)["events"]:
+        env = e.get("envelope") or {}
+        repo, ts = str(env.get("repo") or ""), _ts(env.get("scan_time") or e.get("received_at"))
+        if repo and ts is not None and (repo not in latest or ts >= latest[repo][0]):
+            latest[repo] = (ts, e)
+    for r in rows:
+        hit, row_ts = latest.get(r.get("repo") or ""), _ts(r.get("scan_time"))
+        if hit is None or row_ts is None or row_ts > hit[0]:
+            continue   # 스캔 기록이 없는(옛) 레포 · 기록보다 새 행 — 행의 scan_time 으로 판정한 것(문서화된 한계)
+        ids = hit[1].get("finding_ids")
+        if (r["check_id"] not in ids) if isinstance(ids, list) else row_ts != hit[0]:
+            out.append(f"code review finding {r['check_id']} ({r['repo']}) is pending but not in the repo's latest scan")
+    return out
+
+
+def check_i10(get: Fetch) -> list[str]:
+    """감사 로그의 두 건수는 다른 모집단 — 체인 검증(행동 로그)과 통합 이력(출처별 창)이 서로 다른 scope 로 표시된다."""
+    v, u, m, out = get(AUDIT_VERIFY), get(UNIFIED_LOGS), get(ACTION_LOG), []
+    _eq(out, "verify.scope", v["scope"], "action_audit")
+    _eq(out, "unified logs scope", u["scope"], "unified_window")
+    _eq(out, "action-audit-log scope", m["scope"], "memory_window")
+    if not isinstance(v["count"], int) or v["count"] < 0:
+        out.append(f"verify.count is not a row count: {v['count']!r}")
+    if v["source"] not in ("db", "memory"):
+        out.append(f"verify.source {v['source']!r}")
+    if v["full"] and v["source"] != "db":
+        out.append("verify.full is true but the chain was not loaded from the db")
+    if not v["ok"]:
+        out.append(f"audit hash chain broken at {v.get('broken_at')!r}")
+    if v["unpersisted"]:
+        out.append(f"{v['unpersisted']} audit entries are not persisted yet")
+    return out
+
+
+def _walk_times(node: Any, path: str, out: list[str]) -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(v, str) and v and TIME_KEY.search(k) and not TIME_VALUE.match(v):
+                out.append(f"{path}.{k} = {v!r} is not UTC ISO8601 'Z' (or a plain date)")
+            else:
+                _walk_times(v, f"{path}.{k}", out)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            _walk_times(v, f"{path}[{i}]", out)
+
+
+def check_i12(get: Fetch) -> list[str]:
+    """지표 응답의 모든 시각 필드(*_at · *_until · *_time · *_date · generated_at)는 UTC ISO8601 Z(날짜만인 값은 날짜 그대로)."""
+    out: list[str] = []
+    for path in TIME_CHECKED:
+        found: list[str] = []
+        _walk_times(get(path), path, found)
+        out += found[:5]   # 같은 응답의 같은 문제를 수백 줄 쏟지 않는다
+    return out
+
+
+# (불변식 id, 검사 함수)
 CHECKS: tuple[tuple[str, Callable[[Fetch], list[str]]], ...] = (
-    ("I1", check_i1), ("I2", check_i2), ("I5", check_i5), ("I8", check_i8), ("I11", check_i11),
-    ("I13", check_i13), ("I14", check_i14), ("D-05", check_rates),
+    ("I1", check_i1), ("I2", check_i2), ("I3", check_i3), ("I4", check_i4), ("I5", check_i5), ("I6", check_i6),
+    ("I7", check_i7), ("I8", check_i8), ("I9", check_i9), ("I10", check_i10), ("I11", check_i11),
+    ("I12", check_i12), ("I13", check_i13), ("I14", check_i14), ("D-05", check_rates),
 )
 
 
@@ -200,4 +403,81 @@ def check_all(fetch: Fetch, only: tuple[str, ...] | None = None) -> list[Violati
     return violations
 
 
-__all__ = ["CHECKS", "Violation", "check_all"]
+# ── 운영 인스턴스 점검(읽기 전용) — 로그인 POST 한 번, 나머지는 GET ──────────────────────────────
+class CheckerError(Exception):
+    """접속·로그인·응답 읽기 실패(종료 코드 2)."""
+
+
+def http_fetcher(base_url: str, username: str = "", password: str = "", timeout: float = 30.0) -> Fetch:
+    """표준 라이브러리만으로 만든 fetch — username 이 있으면 /auth/login 으로 세션 쿠키를 받는다."""
+    import json
+    import urllib.error
+    import urllib.request
+    from http.cookiejar import CookieJar
+
+    base = base_url.rstrip("/")
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+
+    def _open(req: urllib.request.Request) -> Any:
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise CheckerError(f"{req.get_method()} {req.full_url}: HTTP {exc.code}") from exc
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise CheckerError(f"{req.get_method()} {req.full_url}: {exc}") from exc
+
+    if username:
+        _open(urllib.request.Request(   # noqa: S310 — 운영자가 준 base URL
+            f"{base}/auth/login", data=json.dumps({"username": username, "password": password}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": base}, method="POST"))
+
+    def fetch(path: str) -> Any:
+        return _open(urllib.request.Request(f"{base}{path}", method="GET"))   # noqa: S310
+
+    return fetch
+
+
+def run(fetch: Fetch, only: tuple[str, ...] | None = None, out: Any = None) -> int:
+    """불변식을 돌려 한 줄씩 출력한다 — 위반마다 "VIOLATION <id>: <무엇이 다른가: 값 != 값>", 없으면 OK 한 줄."""
+    out = out or sys.stdout
+    try:
+        violations = check_all(fetch, only)
+    except CheckerError as exc:
+        print(f"ERROR could not read the instance: {exc}", file=out)
+        return 2
+    for v in violations:
+        print(f"VIOLATION {v}", file=out)
+    if violations:
+        return 1
+    names = [name for name, _ in CHECKS if only is None or name in only]
+    print(f"OK {len(names)} invariants consistent ({' '.join(names)})", file=out)
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    import os
+
+    ap = argparse.ArgumentParser(prog="mori-consistency-check",
+                                 description="MORI SOC 화면 간 숫자 불변식을 실행 중인 인스턴스에서 점검한다(읽기 전용).")
+    ap.add_argument("--base-url", default=os.getenv("MORI_BASE_URL", "http://localhost:8000"))
+    ap.add_argument("--user", default=os.getenv("MORI_CHECK_USER", ""),
+                    help="admin 또는 security 계정(위험 · 증적 응답을 읽는다). 인증을 끈 인스턴스면 비워 둔다")
+    ap.add_argument("--only", default="", help="쉼표로 구분한 불변식 id (예: I1,I3)")
+    ap.add_argument("--timeout", type=float, default=30.0)
+    args = ap.parse_args(argv)
+    only = tuple(x.strip() for x in args.only.split(",") if x.strip()) or None
+    try:
+        fetch = http_fetcher(args.base_url, args.user, os.getenv("MORI_CHECK_PASSWORD", ""), args.timeout)
+    except CheckerError as exc:
+        print(f"ERROR could not reach or log in to {args.base_url}: {exc}")
+        return 2
+    return run(fetch, only)
+
+
+__all__ = ["CHECKS", "CheckerError", "Violation", "check_all", "http_fetcher", "main", "run"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

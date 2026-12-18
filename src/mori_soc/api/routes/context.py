@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from fastapi import Depends, HTTPException, Request
 
 from mori_soc.services.metrics import MetricSnapshot, build_metric_snapshot
-from mori_soc.services.risk_assessment import host_risk_scores
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from mori_soc.api.auth import AuthConfig
@@ -242,17 +241,15 @@ class RouteContext:
             raise HTTPException(status_code=403, detail="CSRF: cross-origin state change blocked")
         self.require_admin_or_security(request, detail="ingest via session requires admin/security")
 
-    def host_risk(self, request: Any, store: Any) -> "Optional[dict[str, dict[str, Any]]]":
-        """호스트 위험점수(hostname → 점수·등급, 열린 취약점 위험 매트릭스 점수의 최댓값) — 읽을 때 계산(N3).
+    def host_risk(self, request: Any, store: Any = None,
+                  metrics: "Optional[MetricSnapshot]" = None) -> "Optional[dict[str, dict[str, Any]]]":
+        """호스트 위험점수(hostname → 점수·등급, 열린 취약점 위험 매트릭스 점수의 최댓값) — 지표 스냅샷의 risk.host.
 
-        위험 평가는 admin·security 전용이라 그 밖의 역할에는 None(화면은 '-').
+        위험 평가는 admin·security 전용이라 그 밖의 역할에는 None(화면은 '-'). ``metrics`` 를 주면 그 스냅샷을 쓴다.
         """
         if self.auth_enabled and self.session_role(request) not in ADMIN_SECURITY:
             return None
-        return host_risk_scores(
-            store.vulnerabilities, {h.host_id: h.hostname for h in store.hosts},
-            asset_owners=self.asset_owners, vuln_actions=self.vuln_actions, risk_register=self.risk_register,
-        )
+        return (metrics or self.metric_snapshot()).risk.host
 
     def merged_catalog(self) -> dict[str, Any]:
         """통제 카탈로그 병합본 — **정본은 governance**, 없으면 콘텐츠 패키지로 폴백(ADR-0001).
@@ -279,6 +276,7 @@ class RouteContext:
         """
         import os
 
+        from mori_soc.api.routes.settings import read_risk_doa
         from mori_soc.repositories.postgres import _alert_window_days
         svc = service or self.get_query_service()   # type: ignore[misc]
         return build_metric_snapshot(
@@ -287,7 +285,21 @@ class RouteContext:
             account_hosts=list((self.host_accounts or {}).keys()), catalog=self.merged_catalog,
             settings=self.settings,
             alert_window_days=_alert_window_days() if os.getenv("MORI_DATABASE_URL", "").strip() else None,
+            host_plans=self.action_plans, risk_register=self.risk_register, risk_doa=read_risk_doa(self.settings),
+            scan_events=self._scan_events,
         )
+
+    def _scan_events(self) -> list[dict[str, Any]]:
+        """코드 리뷰 스캔 기록(증적 이벤트) — 레포별 최신 스캔 판정용. 못 읽으면 빈 목록(행의 scan_time 으로 판정).
+
+        shortcut: 최근 증적 이벤트 1000건 안의 스캔만 본다(scan-diff 와 같은 창), 그보다 오래된 스캔만 있는 레포는
+        행 기준으로 판정된다 — 이벤트가 그보다 많아지면 저장소 조회에 delta_type 필터를 넘긴다."""
+        if self.state_repo is None:
+            return []
+        try:
+            return list(self.state_repo.load_evidence_events(limit=1000))
+        except Exception:
+            return []
 
     def require_admin_or_security(self, request: Any, *, detail: str) -> Optional[str]:
         """가장 흔한 게이트({admin, security}) 축약 — 증적·개인정보·위험 조회 계열 공용."""

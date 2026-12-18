@@ -11,14 +11,13 @@ PHASE1_LOGICAL_SCHEMA.md §5 뷰 후보 3개를 Python 집계 함수로 구현�
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from mori_soc.services.metrics import HostMetrics
+    from mori_soc.services.metrics import HostMetrics, MetricSnapshot
     from mori_soc.services.query_service import InMemoryQueryStore
 
 
@@ -119,66 +118,29 @@ class HostRiskSummaryRow:
 
 def host_risk_summary_view(
     store: InMemoryQueryStore,
-    window: timedelta | None = None,
     host_risk: Mapping[str, Mapping[str, Any]] | None = None,
+    metrics: MetricSnapshot | None = None,
 ) -> list[HostRiskSummaryRow]:
-    """alert 수 + vuln 수 기반 위험 요약을 집계한다.
+    """호스트별 위험 요약 — 최근 24시간 경보 수 + 열린 취약점 수 + 위험점수.
 
-    SQL 뷰 ``host_risk_summary_view`` 의 Python 구현체입니다.
-
-    Parameters
-    ----------
-    store:
-        조회 대상 InMemoryQueryStore
-    window:
-        alert 집계 창 (기본값: 24시간)
+    SQL 뷰 ``host_risk_summary_view`` 의 Python 구현체입니다. 행은 지표 스냅샷의 호스트(같은 호스트명 1대)이고
+    건수도 스냅샷의 호스트명 기준 합(``alerts.by_host_24h`` · ``vulns.by_host``) — 위험점수와 같은 범위라
+    "위험점수 9 인데 취약점 0건" 이 생기지 않는다(D-16).
     """
-    if window is None:
-        window = timedelta(hours=24)
-    since = datetime.now(tz=timezone.utc) - window
-
-    alert_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for alert in store.alerts:
-        if alert.host_id and alert.observed_at >= since:
-            alert_counts[alert.host_id]["total"] += 1
-            alert_counts[alert.host_id][alert.severity] += 1
-
-    vuln_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for vuln in store.vulnerabilities:
-        if vuln.resolved_at is not None:
-            continue
-        vuln_counts[vuln.host_id]["total"] += 1
-        vuln_counts[vuln.host_id][vuln.severity] += 1
-
-    # Build rows and deduplicate by hostname (same logic as latest_host_status_view)
-    _epoch = datetime.min.replace(tzinfo=timezone.utc)
-    best: dict[str, HostRiskSummaryRow] = {}
-    for h in store.hosts:
+    if metrics is None:
+        from mori_soc.services.metrics import build_metric_snapshot
+        metrics = build_metric_snapshot(store)
+    alerts, vulns = metrics.alerts.by_host_24h, metrics.vulns.by_host
+    rows: list[HostRiskSummaryRow] = []
+    for h in metrics.hosts.canonical:
         risk_score, risk_level = _risk_of(host_risk, h.hostname)
-        row = HostRiskSummaryRow(
-            host_id=h.host_id,
-            hostname=h.hostname,
-            risk_score=risk_score,
-            risk_level=risk_level,
-            alert_count_24h=alert_counts[h.host_id]["total"],
-            critical_alert_count_24h=alert_counts[h.host_id]["critical"],
-            high_alert_count_24h=alert_counts[h.host_id]["high"],
-            vuln_count=vuln_counts[h.host_id]["total"],
-            critical_vuln_count=vuln_counts[h.host_id]["critical"],
-            high_vuln_count=vuln_counts[h.host_id]["high"],
-        )
-        key = h.hostname.lower()
-        existing = best.get(key)
-        if existing is None:
-            best[key] = row
-        else:
-            # prefer higher risk_score; on tie prefer prefixed host_id
-            has_prefix = any(h.host_id.startswith(p) for p in ("server-", "pc-", "neutral-"))
-            new, old = row.risk_score or 0, existing.risk_score or 0
-            if new > old or (new == old and has_prefix):
-                best[key] = row
-
-    rows = list(best.values())
+        a, v = alerts.get(h.hostname.lower(), {}), vulns.get(h.hostname.lower(), {})
+        rows.append(HostRiskSummaryRow(
+            host_id=h.host_id, hostname=h.hostname, risk_score=risk_score, risk_level=risk_level,
+            alert_count_24h=a.get("total", 0), critical_alert_count_24h=a.get("critical", 0),
+            high_alert_count_24h=a.get("high", 0), vuln_count=v.get("total", 0),
+            critical_vuln_count=v.get("critical", 0), high_vuln_count=v.get("high", 0),
+        ))
     return sorted(rows, key=lambda r: (r.risk_score or 0, r.alert_count_24h), reverse=True)
 
 

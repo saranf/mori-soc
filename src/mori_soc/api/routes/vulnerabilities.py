@@ -291,46 +291,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         matrix[r][c]: r = 영향도(상→0, 중→1, 하→2 행), c = 발생가능성(하→0, 중→1, 상→2 열).
         """
         ctx.require_admin_or_security(request, detail="위험평가 열람은 admin/security 전용입니다.")
-        store_ = get_query_service().store
-        host_by_id = {h.host_id: h.hostname for h in store_.hosts}
-        src = source.strip().lower()
-        doa = read_risk_doa(ctx.settings)
-        matrix = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
-        by_level = {"매우높음": 0, "높음": 0, "중간": 0, "낮음": 0}
-        items: list[dict[str, Any]] = []
-        assessed_count = 0
-        accepted_count = 0
-        for v in store_.vulnerabilities:
-            if src and (getattr(v, "source", "") != src):
-                continue
-            if v.resolved_at is not None:  # 재스캔에서 사라져 닫힌 건 더 이상 위험이 아니다
-                continue
-            hostname = host_by_id.get(v.host_id, v.host_id)
-            # 호스트 위험점수(host_risk_scores)와 같은 함수 — 식을 두 벌 두지 않는다
-            r = vuln_risk(v, hostname, asset_owners=asset_owners, vuln_actions=vuln_actions, risk_register=risk_register)
-            impact, likelihood, score, level = r["impact"], r["likelihood"], r["score"], r["level"]
-            treatment, assessed = r["treatment"], r["assessed"]
-            assessed_count += assessed
-            matrix[3 - impact][likelihood - 1] += 1
-            by_level[level] = by_level.get(level, 0) + 1
-            # DoA 자동 수용: 점수 ≤ DoA 이고 '조치(mitigate)'로 명시되지 않은 항목.
-            # 명시적 accept/transfer/avoid 는 이미 수용/이관/회피이므로 수용 집계에 포함.
-            doa_accept = score <= doa and treatment != "mitigate"
-            if doa_accept:
-                accepted_count += 1
-            items.append({
-                "vuln_id": v.vuln_id, "cve": getattr(v, "cve", None) or v.vuln_id,
-                "hostname": hostname, "source": getattr(v, "source", ""),
-                "severity": getattr(v, "severity", "info"),
-                "impact": impact, "likelihood": likelihood, "score": score, "level": level,
-                "treatment": treatment, "assessed": assessed, "doa_accept": doa_accept,
-            })
-        items.sort(key=lambda x: (-x["score"], x["cve"]))
-        return {
-            "matrix": matrix, "by_level": by_level, "items": items,
-            "total": len(items), "assessed": assessed_count,
-            "doa": doa, "accepted": accepted_count,
-        }
-
+        # 식·집계는 지표 스냅샷(risk) 하나 — 호스트 위험점수(risk.host)와 같은 행에서 나온다(I6).
+        # cells: 칸별 점수·등급·건수·기본 수용 건수, level_by_score: 점수 → 등급(화면이 다시 계산하지 않게).
+        return ctx.metric_snapshot().risk.summary(source.strip().lower())
 
 __all__ = ["register_vulnerabilities"]

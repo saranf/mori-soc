@@ -1,5 +1,8 @@
 """감사 증적용 리포트 생성 모듈.
 
+리포트의 건수는 화면과 같은 지표 스냅샷(services.metrics.MetricSnapshot)에서 읽는다 — 호스트 수·상태,
+보고 중/정상 소스, 열린 취약점, 위험 점수, 통과율이 대시보드와 같은 값이다(docs/METRICS_MAP.md §6).
+
 5가지 리포트 타입을 JSON / CSV 형식으로 생성한다.
 - asset_inspection      : 자산 점검 리포트
 - account_privilege      : 계정/권한 점검 리포트
@@ -12,15 +15,15 @@ from __future__ import annotations
 
 import io
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mori_soc.services.csv_export import safe_dict_writer, safe_writer
-from mori_soc.services.metrics import effective_host_status
+from mori_soc.services.metrics import MetricSnapshot, build_metric_snapshot, iso_z
 from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
 from mori_soc.services.pdf import pdf_table  # re-export (하위호환)
 from mori_soc.services.query_service import QueryService
-from mori_soc.services.views import host_risk_summary_view, latest_host_status_view
 
 REPORT_TYPES = [
     "asset_inspection",
@@ -43,7 +46,7 @@ def _treatment_kr(value: Any) -> str:
 
 
 def _isoformat(dt: datetime | None) -> str | None:
-    return dt.isoformat() if dt else None
+    return iso_z(dt)   # UTC ``…Z`` — 화면 응답과 같은 형식(I12)
 
 
 def _now() -> datetime:
@@ -54,51 +57,48 @@ def _now() -> datetime:
 # 1. 자산 점검 리포트
 # ---------------------------------------------------------------------------
 
-def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
-    """자산 현황, 상태 분포, source 매핑, 위험 점수를 종합한 자산 점검 리포트."""
-    store = service.store
-    now = _now()
-    status_rows = latest_host_status_view(store)
-    risk_rows = host_risk_summary_view(store)
+def build_asset_inspection_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
+    """자산 현황, 상태 분포, source 매핑을 종합한 자산 점검 리포트.
 
-    # Source 별 호스트 매핑
-    source_hosts: dict[str, set[str]] = defaultdict(set)
-    for alias in store.host_aliases:
-        source_hosts[alias.source].add(alias.host_id)
-
-    # Source coverage per host
+    호스트 1대 = 같은 호스트명 1대(대시보드 "전체 호스트"와 같은 수), 상태는 소스가 오래되면 stale(I14).
+    unknown 은 stale 을 포함한다(online + offline + unknown = total_hosts) — 화면과 같은 정의.
+    """
+    m = metrics or build_metric_snapshot(service.store)
+    hm, rec = m.hosts, m.reconciliation
     sources_per_host: dict[str, set[str]] = defaultdict(set)
-    for alias in store.host_aliases:
-        sources_per_host[alias.host_id].add(alias.source)
+    for src, ids in rec.by_source.items():
+        for hid in ids:
+            sources_per_host[hid].add(src)
 
-    host_status = effective_host_status(store)   # 소스가 오래된 호스트는 online 이 아니라 stale(I14)
     hosts_data = []
-    for h in store.hosts:
+    for h in hm.canonical:
         hosts_data.append({
             "host_id": h.host_id,
             "hostname": h.hostname,
             "platform": h.platform,
             "primary_ip": h.primary_ip,
-            "status": host_status[h.host_id],
+            "status": hm.status_of[h.host_id],
             # 위험점수는 싣지 않는다 — 위험 평가는 admin·security 전용(위험성 평가 대장)이고, 예전 값은 갱신된 적 없는 0 이었다(N3)
             "last_seen_at": _isoformat(h.last_seen_at),
             "mapped_sources": sorted(sources_per_host.get(h.host_id, set())),
             "source_count": len(sources_per_host.get(h.host_id, set())),
         })
 
-    status_dist = Counter(host_status.values())
     return {
         "report_type": "asset_inspection",
-        "generated_at": _isoformat(now),
+        "generated_at": _isoformat(m.now),
         "title": "자산 점검 리포트",
         "summary": {
-            "total_hosts": len(store.hosts),
-            "online": status_dist.get("online", 0),
-            "offline": status_dist.get("offline", 0),
-            "unknown": status_dist.get("unknown", 0),
-            "stale": status_dist.get("stale", 0),  # 오래된 데이터 — online 에 넣지 않는다
-            "source_coverage": {src: len(ids) for src, ids in sorted(source_hosts.items())},
-            "unmapped_hosts": sum(1 for h in store.hosts if not sources_per_host.get(h.host_id)),
+            "total_hosts": hm.counts["total"],
+            "online": hm.counts["online"],
+            "offline": hm.counts["offline"],
+            "unknown": hm.counts["unknown"],   # 알 수 없음 ⊇ 오래된 데이터(stale)
+            "stale": hm.counts["stale"],       # 오래된 데이터 — online 에 넣지 않는다
+            "source_coverage": {src: len(ids) for src, ids in sorted(rec.by_source.items())},
+            # 어떤 소스에도 매핑 안 된 호스트. 작업 큐 "미매핑 자산"(unmapped_assets) = 이 값 + 자산과 이름이 안 맞는 계정 수집 호스트
+            "unmapped_hosts": len(rec.no_source),
+            "account_hosts_unlinked": len(rec.account_unmapped),
+            "unmapped_assets": rec.unmapped_assets,
         },
         "hosts": sorted(hosts_data, key=lambda x: x["hostname"]),
     }
@@ -108,7 +108,7 @@ def build_asset_inspection_report(service: QueryService) -> dict[str, Any]:
 # 2. 계정/권한 점검 리포트
 # ---------------------------------------------------------------------------
 
-def build_account_privilege_report(service: QueryService) -> dict[str, Any]:
+def build_account_privilege_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
     """계정, 권한 바인딩, 그룹 멤버십을 종합한 계정/권한 점검 리포트."""
     store = service.store
     now = _now()
@@ -166,6 +166,8 @@ def build_account_privilege_report(service: QueryService) -> dict[str, Any]:
             "locked": status_dist.get("locked", 0),
             "expired": status_dist.get("expired", 0),
             "privileged_accounts": privileged_count,
+            # 같은 값의 분명한 이름 — 디렉터리(LDAP/AD) 계정 기준. 계정 탭의 "특권"(로컬 계정)과 다른 모집단(D-21)
+            "directory_privileged_accounts": privileged_count,
             "total_privilege_bindings": len(store.privilege_bindings),
             "total_group_memberships": len(store.group_memberships),
             "observation_counts": dict(obs_by_type),
@@ -178,20 +180,24 @@ def build_account_privilege_report(service: QueryService) -> dict[str, Any]:
 # 3. 로그 수집 상태 리포트
 # ---------------------------------------------------------------------------
 
-def build_log_collection_report(service: QueryService) -> dict[str, Any]:
-    """Source sync 현황, 수집 레코드 수, 에러율을 종합한 로그 수집 상태 리포트."""
-    store = service.store
-    now = _now()
+def build_log_collection_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
+    """Source sync 현황, 수집 레코드 수, 에러율을 종합한 로그 수집 상태 리포트.
 
-    source_host_counts: dict[str, int] = defaultdict(int)
-    for alias in store.host_aliases:
-        source_host_counts[alias.source] += 1
+    "정상 소스"(healthy_sources)·호스트 수·오래됨은 지표 스냅샷의 sources — 콘솔 "정상 수집기"와 같은 정의
+    (보고 중 ∧ 성공/수집 중 ∧ SLA 안). 예전엔 status == success 만 세어 오래된 소스도 정상이었다(D-03 ⑤).
+    """
+    store = service.store
+    m = metrics or build_metric_snapshot(store)
+    now = m.now
+    rows = {r["source"]: r for r in m.sources.rows}
 
     syncs_data = []
     for sync in store.source_syncs:
+        row = rows.get(sync.source, {})
         syncs_data.append({
             "source": sync.source,
             "status": sync.status,
+            "is_stale": bool(row.get("is_stale")),
             "last_sync_at": _isoformat(sync.last_sync_at),
             "last_success_at": _isoformat(sync.last_success_at),
             "last_error_at": _isoformat(sync.last_error_at),
@@ -199,7 +205,7 @@ def build_log_collection_report(service: QueryService) -> dict[str, Any]:
             "records_collected": sync.records_collected,
             "envelopes_normalized": sync.envelopes_normalized,
             "entities_saved": sync.entities_saved,
-            "host_count": source_host_counts.get(sync.source, 0),
+            "host_count": row.get("host_count", 0),   # 같은 호스트명 1대 — 수집기 표와 같은 수
         })
 
     # Collection error observations
@@ -214,8 +220,9 @@ def build_log_collection_report(service: QueryService) -> dict[str, Any]:
         "generated_at": _isoformat(now),
         "title": "로그 수집 상태 리포트",
         "summary": {
-            "total_sources": len(store.source_syncs),
-            "healthy_sources": sum(1 for s in store.source_syncs if s.status == "success"),
+            "total_sources": len(store.source_syncs),   # 동기화 이력이 있는 소스(아래 sources 행 수)
+            "reporting_sources": len(m.sources.reporting),
+            "healthy_sources": len(m.sources.healthy),
             "error_sources": sum(1 for s in store.source_syncs if s.status == "error"),
             "total_records_collected": sum(s.records_collected for s in store.source_syncs),
             "total_entities_saved": sum(s.entities_saved for s in store.source_syncs),
@@ -239,19 +246,22 @@ def build_log_collection_report(service: QueryService) -> dict[str, Any]:
 # 4. 취약점 점검 리포트
 # ---------------------------------------------------------------------------
 
-def build_vulnerability_report(service: QueryService) -> dict[str, Any]:
-    """호스트별/심각도별 취약점 현황을 종합한 취약점 점검 리포트."""
+def build_vulnerability_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
+    """호스트별/심각도별 취약점 현황을 종합한 취약점 점검 리포트.
+
+    심각도 분포 · 호스트별 표 · 영향 호스트 수는 **열린** 취약점(모든 소스) — 대시보드 "Critical 취약점"과 같은 수.
+    해결된 건은 resolved 로만 센다(예전엔 분포·호스트 표에 해결된 건도 섞였다, D-04). 같은 호스트명은 한 행.
+    """
     store = service.store
-    now = _now()
+    m = metrics or build_metric_snapshot(store)
     hostnames = {h.host_id: h.hostname for h in store.hosts}
 
-    sev_counts: dict[str, int] = Counter()
     by_host: dict[str, dict[str, Any]] = {}
-    for v in store.vulnerabilities:
-        sev_counts[v.severity] += 1
-        bucket = by_host.setdefault(v.host_id, {
+    for v in m.vulns.open:
+        name = hostnames.get(v.host_id, v.host_id)
+        bucket = by_host.setdefault(str(name).lower(), {
             "host_id": v.host_id,
-            "hostname": hostnames.get(v.host_id, v.host_id),
+            "hostname": name,
             "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0, "total": 0,
             "cves": [],
         })
@@ -260,8 +270,8 @@ def build_vulnerability_report(service: QueryService) -> dict[str, Any]:
         if v.cve:
             bucket["cves"].append(v.cve)
 
-    resolved = sum(1 for v in store.vulnerabilities if v.resolved_at is not None)
-    unresolved = len(store.vulnerabilities) - resolved
+    unresolved = len(m.vulns.open)
+    open_all = m.vulns.severity("all")
 
     vuln_rows = sorted(by_host.values(), key=lambda x: (-x["critical"], -x["high"], -x["total"]))
     for row in vuln_rows:
@@ -269,13 +279,15 @@ def build_vulnerability_report(service: QueryService) -> dict[str, Any]:
 
     return {
         "report_type": "vulnerability_assessment",
-        "generated_at": _isoformat(now),
+        "generated_at": _isoformat(m.now),
         "title": "취약점 점검 리포트",
         "summary": {
             "total_vulnerabilities": len(store.vulnerabilities),
-            "resolved": resolved,
+            "resolved": len(store.vulnerabilities) - unresolved,
             "unresolved": unresolved,
-            "severity_distribution": dict(sev_counts),
+            "scope": "open",   # 아래 분포·호스트 수·by_host 는 열린 취약점 기준
+            "severity_distribution": {k: n for k, n in open_all.items() if k != "total" and n},
+            "by_source": {src: c["total"] for src, c in sorted(m.vulns.by_source.items()) if src != "all"},
             "affected_hosts": len(by_host),
         },
         "by_host": vuln_rows,
@@ -288,67 +300,48 @@ def build_vulnerability_report(service: QueryService) -> dict[str, Any]:
 
 def build_risk_register_report(
     service: QueryService,
-    risk_register: dict[str, dict[str, Any]] | None = None,
-    asset_owners: dict[str, dict[str, Any]] | None = None,
+    risk_register: Mapping[str, Mapping[str, Any]] | None = None,
+    asset_owners: Mapping[str, Mapping[str, Any]] | None = None,
+    metrics: MetricSnapshot | None = None,
 ) -> dict[str, Any]:
     """CVE별 위험성 평가 대장 — 저장된 평가는 그 값, 미평가는 자동 제안값으로 집계.
 
     ISMS-P 위험관리 / ISO 27001 6.1.2 위험평가 증적. 영향도(자산 중요도) ×
     발생가능성(심각도) → 위험등급 + 위험처리 결정.
-    """
-    from mori_soc.services.asset_classifier import classify_server_as_dict
-    from mori_soc.services.risk_assessment import assess_risk
 
-    store = service.store
+    점수는 화면(위험 매트릭스 · risk-summary?source=trivy)과 같은 행(지표 스냅샷 risk.items)에서 읽는다 —
+    예외가 만료된 취약점의 발생가능성 보정까지 같다(예전엔 대장만 보정을 빼먹었다, D-02). 범위는 Trivy 열린 취약점.
+    """
+    from mori_soc.services.risk_assessment import effective_importance
+
     _register = risk_register or {}
     _owners = asset_owners or {}
-    hostnames = {h.host_id: h.hostname for h in store.hosts}
-    now = _now()
-
-    def _importance(hostname: str) -> str:
-        oi = _owners.get(hostname, {})
-        return (oi.get("importance") or "").strip() or classify_server_as_dict(hostname).get("importance", "중")
+    m = metrics or build_metric_snapshot(service.store, risk_register=_register, asset_owners=_owners)
 
     rows: list[dict[str, Any]] = []
     level_counts: Counter = Counter()
     assessed = 0
-    for v in store.vulnerabilities:
-        if getattr(v, "source", "") != "trivy" or v.resolved_at is not None:  # 닫힌 취약점은 위험 대장 밖
+    for it in m.risk.items:   # 점수 내림차순 · CVE 순
+        if it["source"] != "trivy":
             continue
-        hostname = hostnames.get(v.host_id, v.host_id)
-        stored = _register.get(v.vuln_id)
-        if stored and stored.get("score"):
-            impact, likelihood = stored["impact"], stored["likelihood"]
-            score, level = stored["score"], stored["level"]
-            treatment = stored.get("treatment", "")
-            approver, residual = stored.get("accept_approver", ""), stored.get("residual_level", "")
-            review_due, assessed_by = stored.get("review_due", ""), stored.get("assessed_by", "")
-            assessed_at = stored.get("assessed_at", "") or ""
-            status = "평가완료"
-            assessed += 1
-            importance = _importance(hostname)
-        else:
-            importance = _importance(hostname)
-            a = assess_risk(importance, getattr(v, "severity", "info"),
-                            fixed_available=bool(getattr(v, "fixed_version", None)))
-            impact, likelihood, score, level = a.impact, a.likelihood, a.score, a.level
-            treatment = approver = residual = review_due = assessed_by = assessed_at = ""
-            status = "자동제안(미평가)"
-        level_counts[level] += 1
+        stored = (m.risk_register.get(it["vuln_id"]) or {}) if it["assessed"] else {}
+        assessed += bool(it["assessed"])
+        level_counts[it["level"]] += 1
         rows.append({
-            "cve": getattr(v, "cve", None) or v.vuln_id, "hostname": hostname,
-            "importance": importance, "severity": getattr(v, "severity", "info"),
-            "impact": impact, "likelihood": likelihood, "score": score, "level": level,
-            "treatment": treatment, "accept_approver": approver, "residual_level": residual,
-            "review_due": review_due, "assessed_by": assessed_by, "assessed_at": assessed_at,
-            "status": status,
+            "cve": it["cve"], "hostname": it["hostname"],
+            "importance": effective_importance(it["hostname"], m.asset_owners)[0], "severity": it["severity"],
+            "impact": it["impact"], "likelihood": it["likelihood"], "score": it["score"], "level": it["level"],
+            "treatment": it["treatment"], "accept_approver": stored.get("accept_approver", ""),
+            "residual_level": stored.get("residual_level", ""), "review_due": stored.get("review_due", ""),
+            "assessed_by": stored.get("assessed_by", ""), "assessed_at": stored.get("assessed_at", "") or "",
+            "status": "평가완료" if it["assessed"] else "자동제안(미평가)",
         })
-    rows.sort(key=lambda r: (-r["score"], r["cve"]))
 
     return {
         "report_type": "risk_register",
-        "generated_at": _isoformat(now),
+        "generated_at": _isoformat(m.now),
         "title": "위험성 평가 대장",
+        "scope": "trivy",   # Trivy 열린 취약점 — 화면 위험 매트릭스와 같은 모집단
         "summary": {
             "total": len(rows),
             "assessed": assessed,
@@ -363,10 +356,13 @@ def build_risk_register_report(
 # 6. 월간 운영 리포트
 # ---------------------------------------------------------------------------
 
-def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
-    """자산/경보/취약점/수집/통제를 월간 기준으로 종합한 운영 리포트."""
+def build_monthly_operations_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
+    """자산/경보/취약점/수집/통제를 월간 기준으로 종합한 운영 리포트.
+
+    자산 수·상태, 정상 소스, 통과율은 지표 스냅샷 — 대시보드와 같은 값(같은 호스트명 1대, 소스가 오래되면 stale)."""
     store = service.store
-    now = _now()
+    m = metrics or build_metric_snapshot(store)
+    now = m.now
     since_30d = now - timedelta(days=30)
 
     alerts_30d = [a for a in store.alerts if a.observed_at >= since_30d]
@@ -380,8 +376,7 @@ def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
     # Compliance summary
     checks = store.control_checks
     status_counts = Counter(c.status for c in checks)
-    checked = len(checks) - status_counts.get("not_checked", 0) - status_counts.get("not_applicable", 0)
-    pass_rate = round(status_counts.get("pass", 0) / max(checked, 1) * 100, 1)
+    pass_rate = m.pdca.pass_rate   # 통과 ÷ (전체 − 미점검 − 해당 없음) — 심사 준비 "점검한 항목만 보면"과 같은 값
 
     # Account summary
     priv_count = sum(1 for a in store.directory_accounts if a.is_privileged)
@@ -392,9 +387,11 @@ def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
         "title": "월간 운영 리포트",
         "period": {"from": _isoformat(since_30d), "to": _isoformat(now)},
         "assets": {
-            "total_hosts": len(store.hosts),
-            "online": sum(1 for st in effective_host_status(store).values() if st == "online"),
-            "offline": sum(1 for h in store.hosts if h.status == "offline"),
+            "total_hosts": m.hosts.counts["total"],
+            "online": m.hosts.counts["online"],
+            "offline": m.hosts.counts["offline"],
+            "unknown": m.hosts.counts["unknown"],   # 알 수 없음 ⊇ 오래된 데이터 — online + offline + unknown = total_hosts
+            "stale": m.hosts.counts["stale"],
         },
         "alerts": {
             "total_30d": len(alerts_30d),
@@ -408,7 +405,8 @@ def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
         },
         "collection": {
             "sources": len(store.source_syncs),
-            "healthy": sum(1 for s in store.source_syncs if s.status == "success"),
+            "reporting": len(m.sources.reporting),
+            "healthy": len(m.sources.healthy),   # 콘솔 "정상 수집기"와 같은 정의(오래된 소스 제외)
         },
         "compliance": {
             "total_checks": len(checks),
@@ -418,6 +416,7 @@ def build_monthly_operations_report(service: QueryService) -> dict[str, Any]:
         "identity": {
             "total_accounts": len(store.directory_accounts),
             "privileged_accounts": priv_count,
+            "directory_privileged_accounts": priv_count,
         },
     }
 
@@ -435,12 +434,12 @@ _REPORT_BUILDERS: dict[str, Any] = {
 }
 
 
-def generate_report(report_type: str, service: QueryService) -> dict[str, Any]:
-    """리포트 타입에 따라 적절한 빌더를 호출한다."""
+def generate_report(report_type: str, service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
+    """리포트 타입에 따라 적절한 빌더를 호출한다. metrics: 요청의 지표 스냅샷(없으면 store 로 만든다)."""
     builder = _REPORT_BUILDERS.get(report_type)
     if builder is None:
         raise ValueError(f"Unknown report type: {report_type}. Valid types: {', '.join(REPORT_TYPES)}")
-    return builder(service)
+    return builder(service, metrics=metrics)
 
 
 def report_to_csv(report: dict[str, Any]) -> str:
@@ -527,6 +526,8 @@ _MONTHLY_SECTION_KR = {
 }
 _MONTHLY_METRIC_KR = {
     "total_hosts": "전체호스트", "online": "온라인", "offline": "오프라인",
+    "unknown": "알수없음(오래된데이터포함)", "stale": "오래된데이터", "reporting": "보고중소스",
+    "directory_privileged_accounts": "디렉터리특권계정수",
     "total_30d": "30일경보수", "by_severity": "심각도별", "by_source": "소스별",
     "new_30d": "30일신규", "resolved_30d": "30일해결",
     "sources": "소스수", "healthy": "정상소스",

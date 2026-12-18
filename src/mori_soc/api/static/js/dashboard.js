@@ -265,27 +265,17 @@
        보안/어드민: 위험 KPI(클릭→드릴다운) + 위험 TOP.
        인프라/헬프데스크: 내 담당 서버 취약점 + 조치율(읽기 전용). */
 
-    function _computeMyVulnSummary(rows) {
-      const assigned = new Set((_currentProfile.assigned_servers || []).map(s => String(s).toLowerCase()));
-      const myName = (_currentProfile.display_name || '').trim().toLowerCase();
-      const mine = (rows || []).filter(r =>
-        assigned.has(String(r.hostname || '').toLowerCase()) ||
-        (myName && String(r.owner || '').trim().toLowerCase() === myName));
-      let total = 0, done = 0;
-      const hosts = mine.map(r => {
-        const t = r.total || 0;
-        const d = Math.min((r.vuln_plans_count || 0) + (r.vuln_exceptions_count || 0), t);
-        total += t; done += d;
-        return { hostname: r.hostname, host_id: r.host_id, total: t, done: d, critical: r.critical || 0, high: r.high || 0 };
-      }).filter(h => h.total > 0).sort((a, b) => b.critical - a.critical || b.total - a.total);
-      return { hosts, total, done, pct: total ? Math.round(done / total * 100) : 100 };
+    // 내 서버 취약점 · 조치율 — 서버 값(/assets 의 mine: 내 자산 판정 · 합 · 조치율). 화면은 표시만(J-05)
+    function _myVulnSummary() {
+      const m = _assetCache.mine || {};
+      return { hosts: m.hosts || [], total: m.vulns_total || 0, done: m.vulns_actioned || 0, pct: m.actioned_pct };
     }
 
     /* 내 서버 취약점·조치율 배너 (인프라·헬프데스크도 열람) */
-    // 내 서버 요약 줄 (#mine_summary) — 계산은 _computeMyVulnSummary 그대로(6단계), 그리기만 공용 진행 막대. 톤 규칙도 그대로(≥80 · ≥50 · 그 밖)
+    // 내 서버 요약 줄 (#mine_summary) — 숫자는 서버(_myVulnSummary), 그리기만 공용 진행 막대. 톤(≥80 · ≥50 · 그 밖)은 표시 규칙(J-06)
     function _myServersVulnBanner() {
       const U = MoriUI;
-      const s = _computeMyVulnSummary(_assetCache.trivy);
+      const s = _myVulnSummary();
       if (!s.total) return '';
       const tone = s.pct >= 80 ? 'success' : (s.pct >= 50 ? 'warning' : 'danger');
       const text = tt('dash.mine.remediation_summary', '내 서버 취약점 {n}건 · 조치 {m}건 ({p}%)', { n: s.total, m: s.done, p: s.pct });
@@ -299,7 +289,7 @@
     function _fetchHeroRisk(force) {
       if (!_heroRiskPromise || force) {
         _heroRiskPromise = fetch('/vulnerabilities/risk-summary?source=trivy').then((r) => (r.ok ? r.json() : null)).catch(() => null)
-          .then((d) => { _setRiskSummary(d || { by_level: {}, items: [], total: 0, assessed: 0 }); });
+          .then((d) => { _setRiskSummary(d || { failed: true, by_level: {}, items: [] }); });   // 실패는 0 이 아니라 '–'(J-03)
       }
       return _heroRiskPromise.then(() => _riskSummary);
     }
@@ -319,7 +309,8 @@
         if (seq !== _heroSeq) return;
         const o = _lastOverviewData || {};                                            // await 뒤에 읽는다
         const bl = risk.by_level || {};
-        const vh = bl['매우높음'] || 0, hi = bl['높음'] || 0, al = ovNum(o, 'alerts_24h'), cv = ovNum(o, 'critical_vulns');
+        const rk = (lv) => (risk.failed ? '–' : (bl[lv] || 0));                       // 위험 요약을 못 받았으면 0 이 아니라 '–'
+        const vh = rk('매우높음'), hi = rk('높음'), al = ovNum(o, 'alerts_24h'), cv = ovNum(o, 'critical_vulns');
         const tiles = [];
         if (_canViewEvidence()) {
           const gapTotal = gapData ? gapData.total : 0;                               // 서버 합계(작업 큐 6종) — 화면에서 다시 더하지 않는다
@@ -334,17 +325,17 @@
         }
         // 톤은 공용 상태표(kind risk)를 따른다: 매우높음 = critical. 0건이면 톤 없음
         tiles.push(
-          { label: tt('dash.hero.critical_risk', '매우높음 위험'), value: vh, tone: vh ? 'critical' : '', icon: 'status_error', attrs: 'data-risk-level="매우높음"',
-            sub: U.t('dash.hero.high_risk_sub', '높음 위험 {n}', { n: hi }) },
-          { label: tt('dash.hero.alerts', '24h 경보'), value: al, tone: al > 0 ? 'danger' : '', icon: 'status_bell', attrs: _gotoAttr('triage') },
+          { label: tt('dash.hero.critical_risk', '매우높음 위험 (Trivy)'), value: vh, tone: vh > 0 ? 'critical' : '', icon: 'status_error', attrs: 'data-risk-level="매우높음"',
+            sub: U.t('dash.hero.high_risk_sub', '높음 위험 {n}', { n: hi }), title: _metricTip('risk_trivy') },
+          { label: tt('dash.hero.alerts', '24h 경보'), value: al, tone: al > 0 ? 'danger' : '', icon: 'status_bell', attrs: _gotoAttr('triage'), title: _metricTip('alerts_high_24h') },
           { label: tt('dash.hero.crit_vulns', 'Critical 취약점'), value: cv, tone: cv > 0 ? 'danger' : '', icon: 'status_warning',
-            sub: tt('dash.home.all_sources', '모든 소스'), attrs: _gotoAttr('assets:trivy') },          // B14: 모든 소스 합이라 Trivy 탭 숫자와 다를 수 있다
+            sub: tt('dash.home.all_sources', '모든 소스'), attrs: _gotoAttr('assets:trivy'), title: _metricTip('vulns_open_all') },   // B14: 모든 소스 합 — Trivy 탭은 그 일부
         );
         const kpis = U.kpis(tiles.slice(0, 5));
         const items = risk.items || [];
         const top = items.slice(0, 6).map((it, i) => ({ ...it, _rank: i + 1 }));
         // B15: 사람이 평가하지 않은 등급(자동 제안값)을 구분해 보인다 — 표시만 더함, 계산은 그대로
-        const assessedTxt = U.t('dash.home.risk_assessed', '평가 완료 {a} / {t}', { a: risk.assessed ?? 0, t: risk.total ?? items.length });
+        const assessedTxt = U.t('dash.home.risk_assessed', '평가 완료 {a} / {t}', { a: risk.assessed ?? '–', t: risk.total ?? '–' });
         el.innerHTML = kpis
           + `<div class="dash-list-head"><span>${escapeHtml(tt('dash.hero.top_title', '위험 TOP'))} <small>· ${escapeHtml(tt('dash.hero.by_score', '위험점수순'))} · ${escapeHtml(assessedTxt)}</small></span>`
           + (_canOpenTab('assets') ? `<button type="button" class="ui-btn sm ghost" data-goto="assets:trivy">${escapeHtml(tt('dash.hero.view_all', '전체 보기 →'))}</button>` : '')
@@ -359,13 +350,12 @@
         ], { rows: top, mobile: 'cards', caption: tt('dash.hero.top_title', '위험 TOP'), empty: tt('dash.hero.no_risk', '평가 대상 취약점이 없습니다.'), emptyIcon: 'check', onRowClick: (it) => openRiskModal(it.vuln_id) });
       } else {
         // 인프라/헬프데스크: 내 담당 서버 취약점 + 조치율(위험등급 · 위험점수 없이)
-        let rows = _assetCache.trivy;
-        if (!rows || !rows.length) { try { const r = await fetch('/assets'); if (r.ok) { rows = (await r.json()).trivy?.rows || []; _assetCache.trivy = rows; } } catch (e) { rows = []; } }
+        if (!_assetCache.mine) { try { const r = await fetch('/assets'); if (r.ok) { const a = await r.json(); _assetCache.trivy = a.trivy?.rows || []; _assetCache.mine = a.mine || null; } } catch (e) { /* 아래에서 '–' */ } }
         if (seq !== _heroSeq) return;
         const o = _lastOverviewData || {};
-        const s = _computeMyVulnSummary(rows);                                        // 계산 그대로
+        const s = _myVulnSummary();                                                   // 서버 값(/assets 의 mine)
         const none = s.total === 0;                                                   // B8: 대상이 없으면 100% 가 아니라 '–'
-        const pctTone = none ? '' : (s.pct >= 80 ? 'success' : (s.pct >= 50 ? 'warning' : 'danger'));   // 기준 80 · 50 은 그대로
+        const pctTone = none ? '' : (s.pct >= 80 ? 'success' : (s.pct >= 50 ? 'warning' : 'danger'));   // 톤 기준 80 · 50 은 표시 규칙(J-06)
         const al = ovNum(o, 'alerts_24h');
         // 담당 서버가 하나도 없으면 '취약점 없음'(0건)이 아니라 '담당 서버가 아직 없어요' + [프로필 편집] (helpdesk 오해 방지)
         const noAssigned = !(_currentProfile.assigned_servers || []).length && !(_currentProfile.display_name || '').trim();
@@ -393,16 +383,15 @@
         el.innerHTML = U.kpis([
           { label: tt('dash.hero.my_vulns', '내 서버 취약점'), value: s.total, tone: s.total ? 'danger' : '', icon: 'infra_server', attrs: _gotoAttr('assets:mine') },
           { label: tt('dash.hero.my_remediation', '내 서버 조치율'), value: none ? '–' : s.pct, unit: none ? '' : '%', tone: pctTone, icon: 'action_tool',
-            sub: none ? '' : `${s.done} / ${s.total}`, progress: none ? null : s.pct, attrs: _gotoAttr('assets:mine') },
+            sub: none ? '' : `${s.done} / ${s.total}`, progress: none ? null : s.pct, attrs: _gotoAttr('assets:mine'), title: _metricTip('my_vulns_actioned') },
           { label: tt('dash.hero.alerts', '24h 경보'), value: al, tone: al > 0 ? 'danger' : '', icon: 'status_bell', attrs: _gotoAttr('triage') },
         ]) + `<div class="dash-list-head"><span>${escapeHtml(tt('dash.hero.my_servers_title', '내 담당 서버 조치 현황'))}</span></div><div id="hero_my_list"></div>`;
         U.table(document.getElementById('hero_my_list'), [
           { key: 'hostname', label: tt('dash.home.col.host', '호스트'), render: (h) => `<strong>${escapeHtml(h.hostname)}</strong>` },
           { key: 'critical', label: U.statusLabel('severity', 'CRITICAL'), num: true },
           { key: 'high', label: U.statusLabel('severity', 'HIGH'), num: true },
-          { key: 'pct', label: tt('dash.home.col.progress', '조치 진행'), value: (h) => (h.total ? h.done / h.total : 1),
-            render: (h) => { const p = h.total ? Math.round(h.done / h.total * 100) : 100;                // 식 그대로
-              return U.progress(p, { small: true, label: h.hostname }) + `<span class="nowrap">${h.done}/${h.total} (${p}%)</span>`; } },
+          { key: 'pct', label: tt('dash.home.col.progress', '조치 진행'), value: (h) => h.pct,
+            render: (h) => U.progress(h.pct, { small: true, label: h.hostname }) + `<span class="nowrap">${h.done}/${h.total} (${h.pct}%)</span>` },   // pct 는 서버 값
         ], { rows: s.hosts.slice(0, 6), empty: tt('dash.mine.no_vulns', '취약점 없음'), emptyIcon: 'check', mobile: 'cards', caption: tt('dash.hero.my_servers_title', '내 담당 서버 조치 현황'),
              onRowClick: (h) => openVulnListModal(h.host_id) });
       }
@@ -830,8 +819,8 @@
         put('zabbix_status_body', hostTiles(z, 'dash.assets.zabbix_total', '전체 서버'));
         put('trivy_status_body', [
           { label: tt('dash.assets.trivy_affected', '영향받는 호스트'), value: num(t.affected_hosts) },
-          { label: tt('dash.assets.trivy_total', '전체 취약점'), value: num(t.total_vulns) },
-          { label: U.statusLabel('severity', 'CRITICAL'), value: num(t.critical), tone: t.critical ? 'critical' : '' },
+          { label: tt('dash.assets.trivy_total', 'Trivy 취약점'), value: num(t.total_vulns), title: _metricTip('vulns_open_trivy') },
+          { label: U.statusLabel('severity', 'CRITICAL'), value: num(t.critical), tone: t.critical ? 'critical' : '', title: _metricTip('vulns_open_trivy') },
           { label: U.statusLabel('severity', 'HIGH'), value: num(t.high), tone: t.high ? 'danger' : '' },
         ]);
       } catch (e) {
@@ -900,14 +889,13 @@
     // #redesign-georu 2단계 — 공용 부품(MoriUI)으로 다시 짠 알림 분류.
     //   상태 KPI = 거르기 단추 · 검색 · 공용 표(정렬 · 페이지 넘김) · 상태/심각도 배지(색+아이콘+글자) · 소스 칩.
     //   예전엔 최근 10건만 보였다 → 24시간 전체를 쪽당 10건으로.
-    const _TRIAGE_BUCKET = { new: 'pending', acknowledged: 'reviewing', investigating: 'reviewing', closed: 'resolved', false_positive: 'resolved' };
     const _SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
     let _triageAlerts = [];
+    let _triageCounts = {};                                   // 서버 counts{total,pending,reviewing,resolved} — 화면에서 세지 않는다(J-07)
     let _triageFilter = '';
     let _triageGrid = null;
     let _triageLoadedOnce = false;
-    const _triageStatusOf = (a) => (a.triage && a.triage.status) || 'pending';
-    const _triageBucketOf = (a) => _TRIAGE_BUCKET[_triageStatusOf(a)] || _triageStatusOf(a);
+    const _triageBucketOf = (a) => a.triage_bucket || 'pending';   // 옛 상태 이름 → 3단계 변환은 서버(metrics.triage_bucket)
 
     function _triageInitChrome() {
       const U = MoriUI;
@@ -919,14 +907,14 @@
       const sum = document.getElementById('triage_summary');
       if (!sum) return;
       const U = MoriUI;
-      const cnt = (b) => _triageAlerts.filter((a) => _triageBucketOf(a) === b).length;
+      const cnt = (b) => _triageCounts[b] ?? '–';
       const item = (key, label, value, tone, icon) => U.kpi({
         label, value, tone, icon,
         attrs: `data-tfilter="${key}" aria-pressed="${_triageFilter === key ? 'true' : 'false'}"`,
       });
       const focusedT = sum.contains(document.activeElement) ? document.activeElement.getAttribute('data-tfilter') : null;
       sum.innerHTML =
-        item('', tt('dash.triage.sum_all', '전체'), _triageAlerts.length, '', 'status_bell')
+        item('', tt('dash.triage.sum_all', '전체'), cnt('total'), '', 'status_bell')
         + item('pending', tt('dash.triage.sum_new', '미확인'), cnt('pending'), 'warning', U.statusMeta('triage', 'pending').icon)
         + item('reviewing', tt('dash.triage.sum_reviewing', '검토 중'), cnt('reviewing'), 'info', U.statusMeta('triage', 'reviewing').icon)
         + item('resolved', tt('dash.triage.sum_resolved', '조치 완료'), cnt('resolved'), 'success', U.statusMeta('triage', 'resolved').icon);
@@ -981,7 +969,7 @@
         && (!q || `${a.hostname || ''} ${a.host_id || ''} ${a.message || ''} ${a.source || ''}`.toLowerCase().includes(q)));
       const countEl = document.getElementById('triage_count');
       if (countEl) countEl.textContent = (q || _triageFilter) ? `${rows.length} / ${_triageAlerts.length}` : '';
-      const empty = _triageAlerts.length ? tt('dash.triage.no_match', '조건에 맞는 경보가 없습니다') : tt('dash.dyn.alerts_empty', '최근 24h 경보 없음');
+      const empty = _triageAlerts.length ? tt('dash.triage.no_match', '조건에 맞는 경보가 없습니다') : tt('dash.dyn.alerts_empty', '최근 7일 경보 없음');
       if (!_triageGrid) {
         _triageGrid = MoriUI.table(triageTableEl, _triageColumns(), {
           rows, empty, emptyIcon: _triageAlerts.length ? 'search' : 'check', caption: tt('dash.card.triage', '알림 분류'), rowKey: 'alert_id', mobile: 'cards',
@@ -1000,6 +988,7 @@
         if (!res.ok) throw new Error(tt('dash.dyn.alerts_load_fail', '경보 로드 실패') + ` (${res.status})`);
         const data = await res.json();
         _triageAlerts = data.alerts || [];
+        _triageCounts = data.counts || {};
         _triageAlerts.forEach((a) => { if (a.triage) triageDataCache[a.alert_id] = a.triage; });
         const wasLoaded = _triageLoadedOnce;
         _triageLoadedOnce = true;
@@ -1064,7 +1053,7 @@
             + hist.map((h) => `<div class="triage-hrow">${U.statusBadge('triage', h.to_status, { small: true })}<span>${escapeHtml(h.analyst || '-')}</span><span class="muted">${escapeHtml(formatTime(h.changed_at))}</span></div>`).join('')
           : '';
       }
-      triageModalStatusEl.value = _TRIAGE_BUCKET[status] || status || 'pending';
+      triageModalStatusEl.value = (a && a.triage_bucket) || status || 'pending';
       // 서버 담당자가 기본, 기존 analyst가 있으면 그 값 유지
       triageModalAnalystEl.value = analyst || serverOwner || '';
       triageModalNoteEl.value = note || '';
@@ -1652,7 +1641,7 @@
       const dash = '-';
       const imp = (h.importance || '').trim();
       const ownerLabel = [h.owner, h.team].filter(Boolean).join(' / ') || dash;
-      const excStr = h.exception_until ? `${String(h.exception_until).slice(0, 10)}${h.exception_reason ? ' · ' + h.exception_reason : ''}` : dash;
+      const excStr = h.exception_until ? `${MoriUI.day(h.exception_until)}${h.exception_reason ? ' · ' + h.exception_reason : ''}` : dash;
       const row = (k, v) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`;      // v 는 이미 escape 된 HTML
       const txt = (v) => escapeHtml(String(v == null ? '' : v).trim() || dash);
       const meta = `<dl class="ui-desc host-desc">
@@ -1707,8 +1696,8 @@
       if (!items.length) return '';
       const li = items.map(it => `<li><span class="lbl">${escapeHtml(it.label || it.id)}</span>
         ${it.severity ? U.statusBadge('severity', it.severity, { small: true }) : ''}
-        ${it.exception_until ? `<span class="muted">~${escapeHtml(String(it.exception_until).slice(0, 10))}</span>` : ''}
-        ${it.plan_target_date ? `<span class="muted">D:${escapeHtml(String(it.plan_target_date).slice(0, 10))}</span>` : ''}</li>`).join('');
+        ${it.exception_until ? `<span class="muted">~${escapeHtml(MoriUI.day(it.exception_until))}</span>` : ''}
+        ${it.plan_target_date ? `<span class="muted">D:${escapeHtml(MoriUI.day(it.plan_target_date))}</span>` : ''}</li>`).join('');
       return `<h4>${escapeHtml(title)}</h4><ul class="asset-remed">${li}</ul>`;
     }
     function _renderRemediation(d) {
@@ -1759,6 +1748,7 @@
     function _setHostCache(data) {
       _assetCache.fleet = data.fleet?.hosts || [];
       _assetCache.zabbix = data.zabbix?.hosts || [];
+      _assetCache.mine = data.mine || null;
       _hostByName = new Map();
       [..._assetCache.fleet, ..._assetCache.zabbix].forEach((h) => { if (!_hostByName.has(h.hostname)) _hostByName.set(h.hostname, h); });
     }
@@ -1771,7 +1761,7 @@
     /* 호스트의 위험 = 그 호스트 취약점의 서버 산정 점수 중 최고 (B2 · D8).
        저장된 평가가 있으면 그 값, 없으면 자동 제안 — 서버(risk-summary)가 정한다. 브라우저에서 다시 계산하지 않는다.
        risk-summary 가 아직 없거나 실패하면 null(표는 '-', 가짜 점수 금지). 항목에 host_id 가 없어 hostname 으로 잇는다. */
-    function _hostRisk(r) { return (_riskSummary.byHost && _riskSummary.byHost.get(r.hostname)) || null; }
+    function _hostRisk(r) { return r.risk_score == null ? null : { score: r.risk_score, level: r.risk_level }; }
     /* hostname → 담당자/팀/예외 전체 데이터 */
     function _getOwnerData(hostname) {
       const found = _hostByName.get(hostname);
@@ -1832,7 +1822,7 @@
         { key: 'risk', label: tt('dash.dyn.lbl.risk_score', '위험점수'), sortable: true, value: (r) => { const x = _hostRisk(r); return x ? x.score : -1; },
           render: (r) => {
             const x = _hostRisk(r);
-            if (!x) return dash;
+            if (!x || !x.score) return dash;
             return _riskBadge(x.level, true, x.score);   // '자동 제안' 칩은 행에서 뺐다 (홈과 같게 — 평가 여부는 매트릭스 머리 '평가 완료 n / m')
           } },
         { key: 'by_sev', label: tt('dash.assets.col.by_severity', '심각도별'),
@@ -1869,13 +1859,8 @@
     const _VSEV_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
     _dlgInit('vuln_list_modal', () => { _currentVulnListHostId = null; _vulnSel.clear(); });
     const _raLabel = (v) => tt('ui.status.risk_assess.' + v, { assessed: '평가 완료', suggested: '자동 제안', doa_accept: '기본 수용' }[v] || v);
-    // CVE 조치 상태는 MoriUI.remState(콘솔과 같은 식). CVE 자체 값이 없고 호스트 단위 계획 · 예외만 있으면 그 값으로 같은 식 (+ "호스트 단위" 칩)
-    function _vulnRem(v, hostRow, today) {
-      if (v.exception_until || v.plan_text) return { state: MoriUI.remState(v, today), host: false };
-      const hp = (hostRow.action_plan || '').trim(), hx = (hostRow.exception_until || '').trim();
-      if (hp || hx) return { state: MoriUI.remState({ plan_text: hp, plan_target_date: hostRow.action_target_date || '', exception_until: hx }, today), host: true };
-      return { state: 'no_plan', host: false };
-    }
+    // CVE 조치 상태는 서버 값(remediation_state — 콘솔 조치 화면 · 미조치 목록과 같은 판정). 호스트 단위 계획 · 예외가 적용된 건은 "호스트 단위" 칩
+    function _vulnRem(v) { return { state: v.remediation_state || 'no_plan', host: v.remediation_host_level === true }; }
     function _vulnBulkBarHtml() {
       return `<div class="ui-toolbar vuln-bulk" role="group" aria-label="${escapeHtml(tt('dash.vuln.bulk_aria', '일괄 조치'))}">
         <span class="tb-lbl">${escapeHtml(tt('dash.dyn.bulk_selected', '선택'))} <b id="vuln_bulk_count">0</b></span>
@@ -1919,9 +1904,8 @@
     function _vulnListColumns(hostRow) {
       const U = MoriUI;
       const dash = '-';
-      const today = MoriUI.today();
-      const hostPlanDate = (hostRow.action_target_date || '').trim();
-      const hostEx = (hostRow.exception_until || '').trim();
+      const hostPlanDate = MoriUI.day(hostRow.action_target_date);
+      const hostEx = MoriUI.day(hostRow.exception_until);
       const cols = [
         { key: 'sel', label: '', render: (v) => `<input type="checkbox" class="vuln_bulk_cb" value="${escapeHtml(v.vuln_id)}" aria-label="${escapeHtml(U.t('dash.vuln.select_one', '{cve} 선택', { cve: v.cve || v.vuln_id }))}"${_vulnSel.has(v.vuln_id) ? ' checked' : ''}>` },
         { key: 'cve', label: 'CVE', sortable: true, primary: true, render: (v) => `<strong class="nowrap">${escapeHtml(v.cve || dash)}</strong>` },
@@ -1943,13 +1927,13 @@
         { key: 'package_name', label: tt('dash.vuln.col.pkg_ver', '패키지 · 버전'), sortable: true, cls: 'nowrap',
           render: (v) => `${escapeHtml(v.package_name || dash)}${v.installed_version ? `<span class="sub"><span class="mono">${escapeHtml(v.installed_version)}</span>${v.fixed_version ? ` → <b class="mono">${escapeHtml(v.fixed_version)}</b>` : ''}</span>` : ''}` },
         { key: 'detected_at', label: tt('dash.dyn.lbl.detected_date', '탐지일'), sortable: true, value: (v) => v.detected_at || '', render: (v) => MoriUI.fmtTimeCell(v.detected_at) },
-        { key: 'rem', label: tt('dash.assets.col.rem_state', '조치 상태'), sortable: true, value: (v) => MoriUI.REM_ORDER[_vulnRem(v, hostRow, today).state],
-          render: (v) => { const r = _vulnRem(v, hostRow, today); return U.statusBadge('remediation', r.state, { small: true }) + (r.host ? ' ' + U.chip(tt('dash.assets.host_level', '호스트 단위')) : ''); } },
+        { key: 'rem', label: tt('dash.assets.col.rem_state', '조치 상태'), sortable: true, value: (v) => MoriUI.REM_ORDER[_vulnRem(v).state],
+          render: (v) => { const r = _vulnRem(v); return U.statusBadge('remediation', r.state, { small: true }) + (r.host ? ' ' + U.chip(tt('dash.assets.host_level', '호스트 단위')) : ''); } },
         // 조치 계획 + 조치 예외를 한 칸 두 줄로 (윗줄 계획 / 아랫줄 '예외: …') — 열 수를 줄여 패널 폭 안에
         { key: 'plan', label: tt('dash.vuln.col.plan_exc', '계획 · 예외'),
           render: (v) => {
             const p = v.plan_text || '';
-            const plan = p ? `<span title="${escapeHtml(p)}">${escapeHtml(p.substring(0, 30))}${p.length > 30 ? '…' : ''}</span>${v.plan_target_date ? ` <span class="muted">~${escapeHtml(v.plan_target_date)}</span>` : ''}`
+            const plan = p ? `<span title="${escapeHtml(p)}">${escapeHtml(p.substring(0, 30))}${p.length > 30 ? '…' : ''}</span>${v.plan_target_date ? ` <span class="muted">~${escapeHtml(MoriUI.day(v.plan_target_date))}</span>` : ''}`
               : (hostRow.action_plan ? `<span class="muted">${escapeHtml(tt('dash.dyn.host_level_applied', '호스트 단위 적용'))}${hostPlanDate ? ' ~' + escapeHtml(hostPlanDate) : ''}</span>`
                 : `<span class="muted">${escapeHtml(tt('dash.dyn.not_set', '미설정'))}</span>`);
             const why = v.exception_reason || '';
@@ -2241,19 +2225,13 @@
     })();
 
     /* ── 위험성 평가 (R-4) ─────────────────────────────────────────────── */
-    let _riskSummary = { items: [], map: {}, byHost: new Map(), matrix: [[0,0,0],[0,0,0],[0,0,0]], by_level: {}, total: 0, assessed: 0 };
-    // risk-summary 를 받으면 색인 두 개를 한 번에 — map: vuln_id → 항목, byHost: hostname → 그 호스트의 최고 점수 위험(_hostRisk)
+    let _riskSummary = { items: [], map: {}, by_level: {} };
+    // risk-summary 를 받으면 색인 하나 — map: vuln_id → 항목. 호스트 위험점수는 /assets 행의 서버 값(risk_score)이라 여기서 다시 계산하지 않는다(J-08)
     function _setRiskSummary(data) {
+      if (data.failed && _riskSummary.level_by_score) data.level_by_score = _riskSummary.level_by_score;
       _riskSummary = data;
       data.map = {};
-      const hosts = new Map();
-      (data.items || []).forEach((it) => {
-        data.map[it.vuln_id] = it;
-        const h = hosts.get(it.hostname);
-        if (!h) hosts.set(it.hostname, { top: it, assessed: !!it.assessed });
-        else { if (it.score > h.top.score) h.top = it; if (!it.assessed) h.assessed = false; }
-      });
-      data.byHost = new Map([...hosts].map(([k, h]) => [k, { score: h.top.score, level: h.top.level, assessed: h.assessed }]));
+      (data.items || []).forEach((it) => { data.map[it.vuln_id] = it; });
     }
     let _riskModalVulnId = null, _riskModalSeq = 0, _riskSaving = false, _riskLoading = null, _doaSaving = false;
     let _riskDoa = 4;  // 위험 수용 기준(DoA) 점수 1~9 /settings/risk 에서 로드
@@ -2413,7 +2391,8 @@
     window.openRiskCellModal = openRiskCellModal;
     window.closeRiskBucketModal = closeRiskBucketModal;
 
-    function _levelForScore(s) { return s>=9?'매우높음':s>=5?'높음':s>=3?'중간':'낮음'; }
+    // 점수 → 등급 경계는 서버(risk_assessment.RISK_LEVELS) — risk-summary 의 level_by_score 를 읽기만 한다(J-09)
+    function _levelForScore(s) { return (_riskSummary.level_by_score || {})[String(s)] || ''; }
 
     // 위험성 평가 매트릭스 — 실제 표 + 칸은 <button>(0건은 disabled). 칸 톤은 공용 상태표 risk 의 tone.
     // DoA 이하 칸은 등급 글자를 지우지 않고 .accepted(점선) + "기본 수용" 글자를 더한다(색만으로 전달하지 않음).
@@ -2430,7 +2409,7 @@
       const ctl = document.getElementById('risk_doa_ctl');
       if (ctl && !ctl.firstElementChild && _canAssessRisk()) _renderDoaCtl();   // /settings/risk 전에 그려도 DoA 칸이 비지 않게
       if (!box) return;
-      const m = data.matrix || [[0,0,0],[0,0,0],[0,0,0]];
+      const cellsData = data.cells || [];                    // 칸별 점수 · 등급 · 건수 · 기본 수용 건수 — 모두 서버 값
       const impactByRow = [3,2,1], likeByCol = [1,2,3];
       const axis = { 3: _impLabel('상'), 2: _impLabel('중'), 1: _impLabel('하') };
       const pt = tt('dash.risk.pt', '점');
@@ -2442,15 +2421,15 @@
         let cells = `<th scope="row">${escapeHtml(axis[impactByRow[r]])}</th>`;
         for (let c = 0; c < 3; c++) {
           const imp = impactByRow[r], lk = likeByCol[c];
-          const s = imp * lk, lvl = _levelForScore(s);
-          const n = Number((m[r] && m[r][c]) || 0);
-          const accepted = s <= _riskDoa;                   // DoA 이하 = 기본 수용 칸
+          const cd = (cellsData[r] && cellsData[r][c]) || {};
+          const s = cd.score ?? '–', lvl = cd.level || '', n = Number(cd.count || 0);
+          const accepted = cd.within_doa === true;          // DoA 이하 칸 — 칸의 '기본 수용 k' 는 서버가 센 건수(머리줄 기본수용 = 칸 합, D-12)
           const lvLabel = U.statusLabel('risk', lvl);
           // 이름 = 보이는 글자 그대로 + 낭독 전용 꼬리(축 · 건수). aria-label 로 덮지 않는다 (axe label-content-name-mismatch). 0건은 '–'
           const tail = U.t('dash.risk.cell_tail', '영향도 {i} × 발생가능성 {l}, {n}건', { i: axis[imp], l: axis[lk], n });
           cells += `<td><button type="button" class="risk-cell t-${escapeHtml(U.statusMeta('risk', lvl).tone)}${accepted ? ' accepted' : ''}" data-risk-cell="${imp}x${lk}"${n ? '' : ' disabled'}>`
             + `<span class="pt">${s}${escapeHtml(pt)}</span><b class="n">${n ? n : '–'}</b><span class="lv">${escapeHtml(lvLabel)}</span>`
-            + (accepted ? `<span class="acc">${escapeHtml(_raLabel('doa_accept'))}</span>` : '') + `<span class="ui-sr-only">, ${escapeHtml(tail)}</span></button></td>`;
+            + (accepted ? `<span class="acc">${escapeHtml(_raLabel('doa_accept') + (n ? ' ' + Number(cd.accepted || 0) : ''))}</span>` : '') + `<span class="ui-sr-only">, ${escapeHtml(tail)}</span></button></td>`;
         }
         body += `<tr>${cells}</tr>`;
       }
@@ -2767,7 +2746,7 @@
         // B2: 취약점 표의 위험점수는 서버 값(risk-summary) — 오면 표를 한 번 더 그린다
         Promise.resolve(loadRiskMatrix()).then(() => { if (seq === _assetSeq) filterAssetTable('trivy'); }).catch(() => { /* 매트릭스 칸이 실패를 보인다 */ });
         if (currentAssetTab === 'mine') renderMyServers();
-        else { _assetMineCount = [...(_assetCache.fleet || []), ...(_assetCache.zabbix || [])].filter(_isMyAsset).length; _renderAssetCounts(); }
+        else { _assetMineCount = (data.mine || {}).assets || 0; _renderAssetCounts(); }   // 서버 값(J-19)
         _assetsLoadedOnce = true;
         _assetGeneratedAt = data.generated_at;
         if (statusEl) statusEl.textContent = `${tt('dash.dyn.assets_updated','자산 현황 업데이트: ')}${formatTime(data.generated_at)}`;
@@ -2831,8 +2810,8 @@
         const cur = document.getElementById('trivy_search_severity')?.value || '';
         tb.innerHTML = [
           U.kpi({ label: tt('dash.assets.trivy_affected', '영향받는 호스트'), value: num(t.affected_hosts), icon: 'infra_server' }),
-          U.kpi({ label: tt('dash.assets.trivy_total', '전체 취약점'), value: num(t.total_vulns), icon: 'nav_list' }),
-          U.kpi({ label: U.statusLabel('severity', 'CRITICAL'), value: num(t.critical), tone: t.critical > 0 ? 'critical' : '', icon: 'status_error', attrs: attrs('trivy', 'critical', cur) }),
+          U.kpi({ label: tt('dash.assets.trivy_total', 'Trivy 취약점'), value: num(t.total_vulns), icon: 'nav_list', title: _metricTip('vulns_open_trivy') }),
+          U.kpi({ label: U.statusLabel('severity', 'CRITICAL'), value: num(t.critical), tone: t.critical > 0 ? 'critical' : '', icon: 'status_error', attrs: attrs('trivy', 'critical', cur), title: _metricTip('vulns_open_trivy') }),
           U.kpi({ label: U.statusLabel('severity', 'HIGH'), value: num(t.high), tone: t.high > 0 ? 'danger' : '', icon: 'status_warning', attrs: attrs('trivy', 'high', cur) }),
         ].join('');
       }
@@ -2881,13 +2860,7 @@
     }
 
     /* 프로필 담당 서버(assigned_servers) 또는 담당자(이름) 일치 = 내 자산 */
-    function _isMyAsset(h) {
-      const assigned = new Set((_currentProfile.assigned_servers || []).map(s => String(s).toLowerCase()));
-      const myName = (_currentProfile.display_name || '').trim().toLowerCase();
-      if (assigned.has(String(h.hostname || '').toLowerCase())) return true;
-      if (myName && String(h.owner || '').trim().toLowerCase() === myName) return true;
-      return false;
-    }
+    function _isMyAsset(h) { return h.is_mine === true; }   // 판정은 서버(metrics.is_my_asset) — /assets 행의 is_mine
     window._isMyAsset = _isMyAsset;
     // 걸러내기 식은 그대로(§2-4). userChange = 사용자가 조건을 바꿈 → 표를 1쪽으로, KPI 눌림 상태를 맞춘다
     function filterAssetTable(tab, userChange) {
@@ -3232,15 +3205,15 @@
       if (card) card.classList.remove('hidden');
       const U = MoriUI;
       await _cmpLoadInto(el, '/compliance/soa', (d) => {
-        const s = d.summary || {}, rows = d.rows || [];
-        // B8: '증적 연결' 은 초안을 포함한 단순 건수 — 그중 검토 완료 수를 덧붙인다(화면 합, 표시만)
-        const reviewed = rows.filter((r) => r.reviewed && (r.evidence_sources || []).length).length;
+        const s = d.summary || {};
+        // B8: '증적 소스 지정' 은 초안을 포함한 건수(카탈로그 기준 — 증적 기록 유무와 다르다) — 그중 검토 완료 수는 서버 값(J-14)
+        const reviewed = Number(s.evidence_wired_reviewed) || 0;
         el.innerHTML = [
           { label: tt('dash.soa.total', '통제'), value: Number(s.total) || 0 },
           { label: tt('dash.soa.applicable', '적용'), value: Number(s.applicable) || 0 },
           { label: tt('dash.soa.excluded', '제외'), value: Number(s.excluded) || 0 },
           { label: tt('dash.soa.implemented', '이행'), value: Number(s.implemented) || 0 },
-          { label: tt('dash.soa.evidence', '증적연결'), value: Number(s.evidence_wired) || 0,
+          { label: tt('dash.soa.evidence', '증적 소스 지정'), value: Number(s.evidence_wired) || 0, title: _metricTip('evidence_source_mapped'),
             sub: U.t('dash.soa.reviewed_sub', '그중 검토 완료 {r}', { r: reviewed }) },
         ].map(U.kpi).join('');
       });
@@ -3849,17 +3822,17 @@
             : `${escapeHtml(String(n))}${escapeHtml(tt('dash.gapdl.left', '일 남음'))}`;
         };
         // 구획 배지: 기한 초과 = remediation:overdue · 예외 만료 = exception_expired · 임박 = exception_soon. 0건은 회색 "없음"(초록 아님)
-        const sec = (kind, title, rows, emptyMsg) => {
+        const sec = (kind, title, rows, emptyMsg, count) => {
           rows = rows || [];
-          return `<section class="cmp-gapsec"><h4>${U.statusBadge('remediation', kind, { small: true })} ${escapeHtml(title)} <span class="sub">(${rows.length})</span></h4>`
+          return `<section class="cmp-gapsec"><h4>${U.statusBadge('remediation', kind, { small: true })} ${escapeHtml(title)} <span class="sub">(${count ?? '–'})</span></h4>`
             + (rows.length
               ? `<div class="ui-table-wrap"><table class="ui-table">${head}<tbody>${rows.map((r) => `<tr><td><span class="mono"><b>${escapeHtml(r.control_id || '-')}</b></span> ${escapeHtml(r.title || '')}</td>`
                 + `<td>${escapeHtml(r.assignee || '–')}</td><td class="nowrap">${escapeHtml(r.due_date || '–')}</td><td class="nowrap">${left(r)}</td></tr>`).join('')}</tbody></table></div>`
               : `<p class="hint">${escapeHtml(emptyMsg)}</p>`) + '</section>';
         };
-        el.innerHTML = sec('overdue', tt('dash.gapdl.overdue', '조치 기한 초과'), d.overdue, tt('dash.gapdl.none_over', '기한 초과 없음'))
-          + sec('exception_expired', tt('dash.gapdl.expired', '예외 만료(재검토 필요)'), d.expired_exception, tt('dash.gapdl.none_exp', '만료 예외 없음'))
-          + sec('exception_soon', tt('dash.gapdl.soon', '예외 만료 임박(14일)'), d.expiring_soon, tt('dash.gapdl.none_soon', '임박 예외 없음'));
+        el.innerHTML = sec('overdue', tt('dash.gapdl.overdue', '조치 기한 초과'), d.overdue, tt('dash.gapdl.none_over', '기한 초과 없음'), (d.counts || {}).overdue)
+          + sec('exception_expired', tt('dash.gapdl.expired', '예외 만료(재검토 필요)'), d.expired_exception, tt('dash.gapdl.none_exp', '만료 예외 없음'), (d.counts || {}).expired_exception)
+          + sec('exception_soon', tt('dash.gapdl.soon', '예외 만료 임박(14일)'), d.expiring_soon, tt('dash.gapdl.none_soon', '임박 예외 없음'), (d.counts || {}).expiring_soon);
       });
     }
 
@@ -3889,8 +3862,8 @@
           <dt>${escapeHtml(tt('dash.chg.appr', '증적 승인/대체'))}</dt><dd>${kv(d.approvals_by_status, st)}</dd>
           <dt>${escapeHtml(tt('dash.chg.new_gap', '신규 Gap'))}</dt><dd>${n(d.new_gap_count)}${gaps(d.new_gaps)}</dd>
           <dt>${escapeHtml(tt('dash.chg.gap_trans', 'Gap 전이'))}</dt><dd>${kv(d.gap_transitions, st)}</dd>
-          <dt>${escapeHtml(tt('dash.chg.resolved', '재검증(resolved)'))}</dt><dd>${n((d.resolved_gaps || []).length)}</dd>
-          <dt>${escapeHtml(tt('dash.chg.exc', '신규 예외'))}</dt><dd>${n((d.new_exceptions || []).length)}</dd></dl>`;
+          <dt>${escapeHtml(tt('dash.chg.resolved', '재검증(resolved)'))}</dt><dd>${n((d.gap_transitions || {}).resolved)}</dd>
+          <dt>${escapeHtml(tt('dash.chg.exc', '신규 예외'))}</dt><dd>${n((d.gap_transitions || {}).accepted_exception)}</dd></dl>`;
       });
     }
 
@@ -3932,10 +3905,9 @@
     // [새로고침] — 다른 사람이 고친 상태까지 다시 받는다(R8)
     function _ctlReload() { Object.keys(_ctlDetailCache).forEach((k) => delete _ctlDetailCache[k]); loadControlTree(); }
     // D2: 머리 숫자를 '검토 완료 + 증적' 과 '초안 증적' 으로 나눈다 — 합(= 예전 mapped 수)은 그대로, 초안이 커버리지처럼 읽히지 않게
-    function _ctlHeadCounts(ctls) {
-      let r = 0, d = 0;
-      ctls.forEach((c) => { if (c.mapped) { if (c.status === 'reviewed') r++; else d++; } });
-      return MoriUI.t('dash.ctl.head_counts', '검토 완료 + 증적 {r} · 초안 증적 {d} / 전체 {t}', { r, d, t: ctls.length });
+    function _ctlHeadCounts(c) {   // c = 트리 노드의 counts(서버) — 화면에서 세지 않는다(J-15)
+      c = c || {};
+      return MoriUI.t('dash.ctl.head_counts', '검토 완료 + 증적 {r} · 초안 증적 {d} / 전체 {t}', { r: c.reviewed_mapped ?? '–', d: c.draft_mapped ?? '–', t: c.total ?? '–' });
     }
     function _renderControlTree() {
       const U = MoriUI, d = _ctlTree, box = _cmpEl('control_tree_box');
@@ -3957,14 +3929,11 @@
       const smap = d.status_map || {};
       let html = '';
       (d.tree || []).forEach((fw) => {
-        const all = [];
-        fw.domains.forEach((dm) => dm.sections.forEach((s) => all.push(...s.controls)));
-        html += `<h3 class="cmp-fw">${escapeHtml(_cmpFwLabel(fw.framework))} <span class="sub">${escapeHtml(_ctlHeadCounts(all))}</span></h3>`;
+        html += `<h3 class="cmp-fw">${escapeHtml(_cmpFwLabel(fw.framework))} <span class="sub">${escapeHtml(_ctlHeadCounts(fw.counts))}</span></h3>`;
         fw.domains.forEach((dm) => {
-          const key = fw.framework + '|' + dm.domain, dctls = [];
-          dm.sections.forEach((s) => dctls.push(...s.controls));
+          const key = fw.framework + '|' + dm.domain;
           html += `<details class="ui-fold cmp-ctl-dom" data-dom="${escapeHtml(key)}"${_ctlOpen.has(key) ? ' open' : ''}>`
-            + `<summary>${escapeHtml(_cmpDomain(dm.domain))} <span class="sub">${escapeHtml(_ctlHeadCounts(dctls))}</span></summary>`;
+            + `<summary>${escapeHtml(_cmpDomain(dm.domain))} <span class="sub">${escapeHtml(_ctlHeadCounts(dm.counts))}</span></summary>`;
           dm.sections.forEach((s) => { html += (s.section ? `<h4 class="cmp-ctl-sec">${escapeHtml(_cmpDomain(s.section))}</h4>` : '') + _ctlRowsHtml(s, smap); });
           html += '</details>';
         });
@@ -4365,7 +4334,7 @@
         const d = await res.json();
         const sch = _cmpEl('snap_schedule'); if (sch) sch.value = d.schedule || 'off';
         const sc = _cmpEl('snap_scope'); if (sc) sc.value = d.scope || 'mapped';
-        if (d.last_run) _cmpMsg(_cmpEl('snap_msg'), '', `${tt('dash.ctl.snap_last', '최근')}: ${String(d.last_run).slice(0, 10)}`);
+        if (d.last_run) _cmpMsg(_cmpEl('snap_msg'), '', `${tt('dash.ctl.snap_last', '최근')}: ${MoriUI.fmtTime(d.last_run).slice(0, 10)}`);
       } catch (e) { /* 설정을 못 받으면 기본값 그대로 */ }
     }
     // 주기 · 범위를 바꾸면 바로 저장(위임 change 리스너). 본문 {schedule, scope} 그대로
@@ -5074,20 +5043,9 @@
         const d = await res.json();
         const evs = d.events || [];
         if (!evs.length) { box.innerHTML = U.empty(tt('dash.ctl.scan_hist_empty', '아직 스캔 이력이 없어요. 스캔을 요청하면 여기에 떠요 (0건 클린 스캔도 기록돼요).')); return; }
-        // findings 수 추출(레코드 우선, 없으면 요약에서 파싱)
-        const _fc = (e) => {
-          if (e.findings_count != null) return Number(e.findings_count);
-          const m = String(e.summary || '').match(/findings\s+(\d+)/);
-          return m ? Number(m[1]) : null;
-        };
-        // 같은 입력(input_signature)인데 findings 수가 다른 = 비결정(주로 AI/Claude). 정직 표기용
-        const _sigFc = {};
-        evs.forEach((e) => {
-          const sig = (e.envelope || {}).input_signature;
-          const fc = _fc(e);
-          if (sig && fc != null) (_sigFc[sig] = _sigFc[sig] || new Set()).add(fc);
-        });
-        const _nondet = evs.some((e) => { const s = (e.envelope || {}).input_signature; return s && _sigFc[s] && _sigFc[s].size > 1; });
+        // findings 수 · 비결정 판정은 서버 값(metrics.scan_event_rows): findings_count(모르면 null) · findings_vary = 같은 입력인데 수가 다름(J-20)
+        const _fc = (e) => e.findings_count;
+        const _nondet = evs.some((e) => e.findings_vary === true);
         const noteEl = _nondet ? U.alert('warning', tt('dash.ctl.scan_nondet_note', '※ AI(Claude) 스캔은 같은 커밋이어도 실행마다 findings 가 달라질 수 있어요(LLM 비결정성). 무료(Semgrep)는 결정적이에요. 무엇이 달라졌는지는 "변경 비교"로 확인하세요.')) : '';
         // ISO 문자열을 잘라 쓰면 UTC 가 그대로 보여 다른 화면(브라우저 현지 시각)과 9시간 어긋났다(B11)
         const when = (e) => MoriUI.fmtTime(e.received_at || (e.envelope || {}).scan_time || '');
@@ -5099,7 +5057,7 @@
           const sig = env.input_signature;
           const badges = U.statusBadge('scan', env.verified ? 'verified' : 'unverified', { small: true })
             + (env.tool ? ' ' + U.chip(env.tool) : '')
-            + ((sig && _sigFc[sig] && _sigFc[sig].size > 1) ? ' ' + U.statusBadge('scan', 'varies', { small: true, title: tt('dash.ctl.scan_nondet_row_t', '같은 입력(sig)인데 findings 수가 달라요 — AI 비결정성. 데이터 오류가 아니라 LLM 특성입니다.') }) : '')
+            + (e.findings_vary === true ? ' ' + U.statusBadge('scan', 'varies', { small: true, title: tt('dash.ctl.scan_nondet_row_t', '같은 입력(sig)인데 findings 수가 달라요 — AI 비결정성. 데이터 오류가 아니라 LLM 특성입니다.') }) : '')
             + provenanceBadges(e.provenance);
           // 재현성 입력(#2): scanner · model · signature — 같은 입력 식별/추적용
           const repro = [env.scanner && ('scanner ' + env.scanner), env.model && ('model ' + env.model),
@@ -5245,7 +5203,7 @@
     //   예전엔 표 4개가 인라인 style + hex, 승인/반려/삭제가 onclick 안에 id 를 넣었고 confirm()/alert()/prompt() 를 썼다.
     //   열람 게이트(_applyAccountGating) · 쓰기 권한(서버 _require_gov) 은 그대로 — 화면은 권한을 새로 판단하지 않는다.
     let _accData = { accounts: [], counts: {}, summary: {}, ip_list: [], dormant_days: 90 };
-    let _accApprovals = [];
+    let _accApprovals = [], _accPending = '–';
     let _accLoadedOnce = false;
     let _accSubTab = 'list';
     const _accGrids = {};                 // 표 이름 → MoriUI.table 핸들 (다시 불러와도 쪽 · 정렬 유지)
@@ -5295,12 +5253,12 @@
       const s = _accData.summary || {}, c = _accData.counts || {};
       const cur = _accEl('acc_filter_finding')?.value || '';
       const pressed = (k) => withPressed ? ` aria-pressed="${cur === k ? 'true' : 'false'}"` : '';
-      const total = s.accounts != null ? s.accounts : (_accData.accounts || []).length;
+      const total = s.accounts ?? '–';                       // 서버 값만(J-18) — 목록 길이로 대신하지 않는다
       const tone = { leaver: 'danger', orphan_priv: 'warning', unapproved_sudo: 'warning', dormant: 'info' };
       const items = [
         U.kpi({ label: tt('dash.acc.accounts', '계정'), value: total, icon: 'people_users',
           sub: `${tt('dash.acc.hosts', '호스트')} ${s.hosts || 0}`, attrs: `data-acc-filter=""${pressed('')}` }),
-        U.kpi({ label: tt('dash.acc.priv', '특권'), value: s.privileged || 0, icon: 'people_shield',
+        U.kpi({ label: tt('dash.acc.priv', '특권 (로컬 계정)'), value: s.local_privileged ?? s.privileged ?? '–', icon: 'people_shield', title: _metricTip('accounts_local_privileged'),
           attrs: `data-acc-filter="privileged"${pressed('privileged')}` }),
       ];
       _ACC_FIND_KEYS.forEach((k) => {
@@ -5315,9 +5273,9 @@
       const box = _accEl('acc_kpis');
       if (box) {
         const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-acc-filter') : null;
-        const pending = _accApprovals.filter((a) => a.status === 'pending').length;
+        const pending = _accPending;                         // 서버 값(/accounts/approvals 의 pending)
         box.innerHTML = _accKpiItems(true).join('')
-          + U.kpi({ label: tt('dash.acc.req.pending_title', '승인 대기 요청'), value: pending, tone: pending ? 'warning' : '',
+          + U.kpi({ label: tt('dash.acc.req.pending_title', '승인 대기 요청'), value: pending, tone: pending > 0 ? 'warning' : '', title: _metricTip('account_approvals_pending'),
             icon: 'status_clock', attrs: 'data-acc-goto="approvals"' });
         if (focused !== null) box.querySelector(`[data-acc-filter="${focused}"]`)?.focus();
       }
@@ -5347,7 +5305,8 @@
         const [ovRes, apRes] = await Promise.all([fetch('/accounts/overview'), fetch('/accounts/approvals')]);
         if (!ovRes.ok) throw new Error('HTTP ' + ovRes.status);
         _accData = await ovRes.json();
-        _accApprovals = apRes.ok ? ((await apRes.json()).approvals || []) : [];
+        const ap = apRes.ok ? await apRes.json() : {};
+        _accApprovals = ap.approvals || []; _accPending = ap.pending ?? '–';
         _accLoadedOnce = true;
         _renderAccKpis();
         renderAccounts(); renderAccApprovals(); renderAccIpList(); loadAccessTrail();
@@ -6071,7 +6030,9 @@
           assigned_servers: Array.isArray(data.assigned_servers) ? data.assigned_servers : [],
         };
         _note(st, 'success', tt('dash.profile.saved', '저장 완료 '));
-        renderMyServers();
+        _assetCache.mine = null;                                 // 내 자산 판정은 서버 — 프로필이 바뀌었으니 다시 받는다
+        if (typeof loadAssets === 'function') loadAssets(); else renderMyServers();
+        renderSecurityHero();
         setTimeout(closeProfileModal, 700);
       } catch(e) {
         _note(st, 'danger', tt('dash.profile.save_fail', '저장 실패: ') + e.message);

@@ -14,12 +14,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import cached_property
 from typing import Any
 
 from mori_soc.services.evidence import content_hash, is_reference_record
-from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings
+from mori_soc.services.risk_assessment import level_for_score, vuln_risk
+from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings, scan_of
 
 # ── 정의(툴팁) — 지표 이름 → 한 줄 정의. 숫자를 읽는 법까지 적는다 ─────────────────────────────────
 DEFINITIONS: dict[str, dict[str, str]] = {
@@ -64,16 +65,16 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Sum of six work-queue tiles: unremediated Critical/High + untriaged alerts + pending code review + pending controls + unmapped assets + servers without an access-record source. 'Remediation overdue' (a subset of pending) and 'Exceptions expiring' (not a gap yet) are not in the total. Equals the readiness 'Total pending' plus unmapped assets and servers without an access-record source.",
     },
     "gaps_overdue": {
-        "ko": "미조치 항목 가운데 조치 기한이 지난 건수. 미조치의 일부라 증적 공백 합계에 다시 더하지 않습니다.",
-        "en": "Pending items whose remediation due date has passed. A subset of pending, so it is not added to the evidence-gap total again.",
+        "ko": "미조치 항목 가운데 기한이 지난 건수: 조치 기한이 지난 통제 점검 + 계획 기한이 지났거나 조치 예외가 만료된 Trivy Critical/High. 기한 당일(UTC)까지는 지나지 않은 것으로 봅니다. 미조치의 일부라 증적 공백 합계에 다시 더하지 않습니다.",
+        "en": "Pending items past their date: control checks past the remediation due time + Trivy Critical/High whose plan date has passed or whose exception has expired. The date itself (UTC) still counts as in time. A subset of pending, so it is not added to the evidence-gap total again.",
     },
     "exceptions_expiring_7d": {
-        "ko": "아직 열려 있는 취약점 가운데 7일 안에 조치 예외가 끝나는 건수. 아직 공백이 아니라 예고이므로 합계에 넣지 않습니다.",
-        "en": "Open vulnerabilities whose remediation exception ends within 7 days. A heads-up, not a gap yet, so it is not in the total.",
+        "ko": "아직 열려 있는 취약점 가운데 조치 예외가 오늘부터 7일 안에 끝나는 건수(호스트 단위 예외가 적용된 건 포함). 아직 공백이 아니라 예고이므로 합계에 넣지 않습니다.",
+        "en": "Open vulnerabilities whose remediation exception ends within 7 days from today (host-level exceptions included). A heads-up, not a gap yet, so it is not in the total.",
     },
     "pending_total": {
-        "ko": "미조치 합계 = 통제 점검(실패·경고) + Trivy Critical/High(유효한 예외 제외) + 높음 이상 경보(최근 7일) + 코드 리뷰(높음 이상·최신 스캔). 목록은 500건까지만 보이지만 이 숫자는 전체입니다.",
-        "en": "Total pending = control checks (fail/warning) + Trivy Critical/High (active exceptions excluded) + high+ alerts (last 7 days) + code review (high+, latest scan). The list shows up to 500 rows; this number is the full count.",
+        "ko": "미조치 합계 = 통제 점검(실패·경고) + Trivy Critical/High(유효한 예외 제외) + 높음 이상 미확인 경보(최근 7일, 검토 중·조치 완료 제외) + 코드 리뷰(높음 이상·레포별 최신 스캔). 목록은 500건까지만 보이지만 이 숫자는 전체입니다.",
+        "en": "Total pending = control checks (fail/warning) + Trivy Critical/High (active exceptions excluded) + untriaged high+ alerts (last 7 days; in review and resolved excluded) + code review (high+, latest scan per repo). The list shows up to 500 rows; this number is the full count.",
     },
     "readiness_pct": {
         "ko": "준비율 = 통과 점검 ÷ 전체 점검(해당 없음·미점검 포함), 정수 반올림. 점검한 항목만 본 비율은 아래 '점검한 항목만 보면'에 따로 나옵니다.",
@@ -106,6 +107,90 @@ DEFINITIONS: dict[str, dict[str, str]] = {
     "coverage": {
         "ko": "커버리지 = 검토 완료 통제 가운데 표시된 소스 집합으로 증적 소스가 지정된 통제 ÷ 전체 통제. 초안 통제는 소스가 적혀 있어도 세지 않습니다. 증적 기록이 실제로 있는지는 증적 신선도 표에서 봅니다.",
         "en": "Coverage = reviewed controls with an evidence source from the listed set ÷ all controls. Draft controls are not counted even if a source is written. Whether evidence records actually exist is shown in the evidence freshness table.",
+    },
+    "vulns_open_all": {
+        "ko": "모든 소스(Trivy · Fleet 등)의 열린 취약점 수. 재스캔에서 사라져 닫힌 건은 세지 않고, 조치 예외가 있어도 열려 있으면 셉니다. Trivy 탭 숫자는 이 가운데 Trivy 것만입니다.",
+        "en": "Open vulnerabilities from every source (Trivy, Fleet, ...). Findings closed by a rescan are not counted; excepted ones still count while open. The Trivy tab shows the Trivy part of this number.",
+    },
+    "vulns_open_trivy": {
+        "ko": "Trivy 가 보고한 열린 취약점 수. 대시보드 'Critical 취약점'(모든 소스)의 일부라 그보다 클 수 없습니다.",
+        "en": "Open vulnerabilities reported by Trivy. A part of the dashboard 'Critical vulns' (all sources), so never larger.",
+    },
+    "remediation_state": {
+        "ko": "취약점 1건의 조치 상태. 예외일이 있으면 그날(UTC)까지 '예외 적용', 지나면 '예외 만료'. 예외가 없고 조치 계획이 있으면 '계획 있음', 계획 기한이 지났으면 '기한 지남'. 둘 다 없으면 '계획 없음'. CVE 에 적힌 값이 없으면 호스트 단위 계획·예외를 같은 규칙으로 적용합니다.",
+        "en": "Remediation state of one vulnerability. With an exception date: 'Exception' through that day (UTC), then 'Exception expired'. Without one: 'Planned' if a plan exists, 'Overdue' once the plan date has passed, 'No plan' otherwise. When the CVE has no values of its own, the host-level plan/exception is applied by the same rule.",
+    },
+    "remediation_counts": {
+        "ko": "Trivy Critical/High 열린 취약점을 조치 상태별로 센 수(서버 계산). 치명 + 높음 = 계획 없음 + 계획 있음 + 기한 지남 + 예외 적용 + 예외 만료. '기한 지남'은 계획 기한이 지난 건만이고, 예외 만료는 따로 셉니다.",
+        "en": "Open Trivy Critical/High vulnerabilities counted by remediation state (server-side). Critical + High = No plan + Planned + Overdue + Exception + Exception expired. 'Overdue' is plan date passed only; expired exceptions are counted separately.",
+    },
+    "my_vulns_actioned": {
+        "ko": "내 서버(프로필의 담당 서버 또는 담당자가 나인 자산)의 Trivy 열린 취약점 가운데 조치 계획이나 예외가 적힌 건의 비율. 대상이 0건이면 값이 없습니다(–).",
+        "en": "Share of open Trivy vulnerabilities on my servers (assigned in my profile or owned by me) that have a plan or an exception. No value (–) when there is nothing to count.",
+    },
+    "host_risk_score": {
+        "ko": "호스트 위험점수 = 그 호스트의 열린 취약점(모든 소스) 위험점수(영향도 × 발생가능성, 1~9) 가운데 최댓값. 0 = 열린 취약점 없음, - = 열람 권한 없음. 같은 호스트는 모든 표에서 같은 값입니다.",
+        "en": "Host risk score = the highest risk score (impact × likelihood, 1-9) among the host's open vulnerabilities from every source. 0 = no open vulnerability, - = no permission. The same host shows the same value in every table.",
+    },
+    "risk_trivy": {
+        "ko": "Trivy 열린 취약점을 위험등급(영향도 × 발생가능성)으로 센 건수 — 호스트 수가 아닙니다. 저장된 평가가 있으면 그 값, 없으면 자동 제안값입니다. 호스트 위험점수는 모든 소스 기준이라 Fleet 취약점만 있는 호스트는 여기에 없습니다.",
+        "en": "Open Trivy vulnerabilities counted by risk level (impact × likelihood), not hosts. Stored assessments win; otherwise the auto-suggested value. Host risk scores cover every source, so a host with Fleet-only vulnerabilities is not in this count.",
+    },
+    "risk_accepted": {
+        "ko": "기본 수용 = 위험점수가 수용 기준(DoA) 이하이고 처리 방안이 '조치'로 지정되지 않은 건수. 매트릭스 칸의 '기본 수용 n'을 모두 더한 값과 같습니다.",
+        "en": "Accepted by default = items scoring at or below the acceptance threshold (DoA) whose treatment is not 'mitigate'. Equals the sum of 'Accepted n' over the matrix cells.",
+    },
+    "alerts_high_24h": {
+        "ko": "최근 24시간 운영 경보(Zabbix · Wazuh 등) 가운데 높음 이상 건수. 코드 리뷰 결함은 세지 않고, 소스에서 이미 해소됐거나 분류를 마친 경보도 발생 건수로 셉니다.",
+        "en": "High-or-above operational alerts (Zabbix, Wazuh, ...) in the last 24 hours. Code review findings are not counted; alerts already resolved at the source or triaged still count as occurrences.",
+    },
+    "alerts_untriaged": {
+        "ko": "최근 7일 운영 경보 가운데 아직 미확인(분류 전)인 건수. 타일의 큰 숫자는 높음 이상만, '전체 미확인'은 모든 심각도 — 분류 화면의 '미확인'과 같습니다. 검토 중인 경보는 세지 않습니다.",
+        "en": "Operational alerts from the last 7 days that are still untriaged. The tile's big number is high-or-above only; 'all untriaged' covers every severity and equals 'Untriaged' on the triage screen. Alerts in review are not counted.",
+    },
+    "alerts_triage": {
+        "ko": "분류 화면의 경보 = 최근 7일 운영 경보 + 그보다 오래됐어도 검토 중인 경보. 전체 = 미확인 + 검토 중 + 조치 완료(서버 계산).",
+        "en": "Alerts on the triage screen = operational alerts from the last 7 days plus older ones still in review. All = untriaged + in review + resolved (server-side).",
+    },
+    "alerts_by_host_24h": {
+        "ko": "그 호스트의 최근 24시간 운영 경보 수 — 모든 심각도(치명·높음은 괄호 안). 대시보드 '24h 경보'는 높음 이상만이라 더 작을 수 있습니다. 같은 호스트명의 기록은 합칩니다.",
+        "en": "Operational alerts on that host in the last 24 hours, every severity (critical/high in brackets). The dashboard '24h alerts' is high-or-above only, so it can be smaller. Records sharing a hostname are merged.",
+    },
+    "vulns_by_host": {
+        "ko": "그 호스트의 열린 취약점 수(모든 소스). 같은 호스트명의 기록은 합칩니다 — 위험점수와 같은 범위입니다.",
+        "en": "Open vulnerabilities on that host (every source). Records sharing a hostname are merged: the same scope as the risk score.",
+    },
+    "code_review_pending": {
+        "ko": "레포별 최신 스캔에 있는 높음 이상 코드 리뷰 결함 가운데 조치 완료가 아닌 건수. 최신 스캔이 0건이면 0입니다. 스캔 이력의 'findings n'은 그 스캔의 전체 심각도 건수라 이 숫자보다 클 수 있습니다.",
+        "en": "High-or-above code review findings in each repo's latest scan that are not resolved. Zero when the latest scan is clean. 'findings n' in the scan history is that scan's count over every severity, so it can be larger.",
+    },
+    "hosts_without_owner": {
+        "ko": "수집된 서버·PC 가운데 담당자가 지정되지 않은 수(이미지 스캔 대상 제외). 심사 준비 진행도와 관리 콘솔 '담당자 없음'이 같은 값입니다.",
+        "en": "Collected servers/PCs with no owner assigned (image scan targets excluded). The readiness rail and the console 'No owner' card show the same value.",
+    },
+    "accounts_local_privileged": {
+        "ko": "수집된 로컬 계정(호스트 × 계정) 가운데 특권 계정 수. 리포트·자산 대사의 '디렉터리 특권 계정'(LDAP/AD 계정)과는 다른 모집단입니다.",
+        "en": "Privileged accounts among collected local accounts (host × account). A different population from 'directory privileged accounts' (LDAP/AD) in reports and reconciliation.",
+    },
+    "accounts_directory_privileged": {
+        "ko": "디렉터리(LDAP/AD) 계정 가운데 특권 계정 수. 계정 탭의 '특권'(호스트에서 수집한 로컬 계정)과는 다른 모집단입니다.",
+        "en": "Privileged accounts among directory (LDAP/AD) accounts. A different population from 'Privileged' on the accounts tab (local accounts collected from hosts).",
+    },
+    "account_approvals_pending": {
+        "ko": "승인 대장에서 아직 승인 대기(pending)인 요청 수.",
+        "en": "Requests in the approval register that are still pending.",
+    },
+    "evidence_source_mapped": {
+        "ko": "카탈로그에 증적 소스가 적힌 통제 수(초안 포함). 증적 기록이 실제로 있는지와는 다릅니다 — 그건 증적 신선도 표에서 봅니다.",
+        "en": "Controls with an evidence source written in the catalog (drafts included). Not the same as having evidence records: see the evidence freshness table for that.",
+    },
+    "audit_chain_count": {
+        "ko": "해시체인을 검증한 행동 감사로그 행 수(DB 의 최근 10만 행, DB 가 비어 있으면 메모리 창). 통합 이력의 '총 n건'과는 다른 모집단입니다.",
+        "en": "Action audit-log rows whose hash chain was verified (latest 100,000 rows in the DB, or the in-memory window when the DB is empty). A different population from the unified log's total.",
+    },
+    "audit_unified_total": {
+        "ko": "통합 이력에서 조건에 맞는 이벤트 수 — 출처마다 최근 창(행동 로그 2,000건 등)만 합친 것이라 DB 전체 건수가 아닙니다. 해시체인 검증 건수와 비교하지 않습니다.",
+        "en": "Matching events in the unified log. Each source contributes only its recent window (e.g. 2,000 action-log rows), so this is not the full DB count and is not comparable to the verified-chain count.",
     },
     "readiness_steps": {
         "ko": "심사 준비 5단계: 보고 중인 소스 1개 이상 · 담당자 없는 서버·PC 0대 · 통제 점검 결과 1건 이상 · 증적 공백 0 · 공백 0이면서 점검 실패·경고 0.",
@@ -160,6 +245,224 @@ def is_scan_artifact(hostname: str) -> bool:
     if ":" not in name:
         return False
     return not name.rsplit(":", 1)[1].isdigit()
+
+
+def to_z(raw: Any) -> Any:
+    """저장된 시각 문자열을 UTC ``…Z`` 로(I12). 날짜만(YYYY-MM-DD)·빈 값·시각이 아닌 값은 그대로 둔다."""
+    if not isinstance(raw, str) or len(raw) <= 10:
+        return raw
+    dt = _parse_dt(raw)
+    return iso_z(dt) if dt is not None else raw
+
+
+_TIME_KEY = re.compile(r"(_at|_until|_time|_date|_due)$|^(generated_at|last_run|ts|timestamp)$")
+
+
+def z_times(obj: Any) -> Any:
+    """응답 본문의 시각 필드(``*_at`` · ``*_until`` · ``*_time`` · ``*_date`` …)를 모두 ``…Z`` 로 맞춘 사본(I12).
+
+    저장된 기록 자체는 바꾸지 않는다(해시 대상) — 화면에 내보내는 지표 응답에만 쓴다."""
+    if isinstance(obj, Mapping):
+        return {k: (to_z(v) if isinstance(v, str) and _TIME_KEY.search(str(k)) else z_times(v)) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [z_times(v) for v in obj]
+    return obj
+
+
+# ── 조치 상태 — 취약점 1건(D-08 · D-09). 날짜 경계 규칙은 day_of 하나 ─────────────────────────────
+REMEDIATION_STATES = ("overdue", "no_plan", "exception_expired", "planned", "exception")   # 할 일이 위로
+_SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+
+def day_of(raw: Any) -> date | None:
+    """기한·예외일의 날짜 — 문자열 앞 10자(YYYY-MM-DD). 그 날(UTC)까지 유효하고 ``day < 오늘(UTC)`` 이면 지난 것."""
+    try:
+        return date.fromisoformat(str(raw or "").strip()[:10])
+    except ValueError:
+        return None
+
+
+def effective_action(action: Mapping[str, Any] | None, host_plan: Mapping[str, Any] | None = None,
+                     owner: Mapping[str, Any] | None = None) -> tuple[Mapping[str, Any], bool]:
+    """취약점 1건에 적용되는 조치 기록과 '호스트 단위인가'. CVE 에 계획·예외가 적혀 있으면 그것,
+    없으면 호스트 단위(조치 계획 · 담당자 레코드의 예외일)를 같은 모양으로."""
+    a = action or {}
+    if str(a.get("exception_until") or "").strip() or str(a.get("plan_text") or "").strip():
+        return a, False
+    hp = str((host_plan or {}).get("text") or "").strip()
+    hx = str((owner or {}).get("exception_until") or "").strip()
+    if hp or hx:
+        return {"plan_text": hp, "plan_target_date": str((host_plan or {}).get("target_date") or ""),
+                "exception_until": hx}, True
+    return a, False
+
+
+def remediation_state(action: Mapping[str, Any], today: date) -> str:
+    """DEFINITIONS["remediation_state"] — exception | exception_expired | overdue | planned | no_plan."""
+    exc = day_of(action.get("exception_until"))
+    if exc is not None:
+        return "exception" if exc >= today else "exception_expired"
+    if str(action.get("plan_text") or "").strip():
+        due = day_of(action.get("plan_target_date"))
+        return "overdue" if due is not None and due < today else "planned"
+    return "no_plan"
+
+
+@dataclass(frozen=True)
+class VulnMetrics:
+    open: list[Any]                              # 열린 취약점(모든 소스)
+    by_source: dict[str, dict[str, int]]         # 소스 | "all" → {critical, high, medium, low, info, total}
+    by_host: dict[str, dict[str, int]]           # 호스트명(소문자) → {total, critical, high} — 같은 호스트명은 합산
+    action_of: dict[str, Mapping[str, Any]]      # vuln_id → 적용되는 조치 기록(effective_action)
+    host_level: frozenset[str]                   # 호스트 단위 계획·예외가 적용된 vuln_id
+    state_of: dict[str, str]                     # vuln_id → remediation_state
+    remediation_counts: dict[str, int]           # Trivy Critical/High: {total, critical, high, <상태 5종>}
+    exceptions_expiring: int                     # 7일 안에 예외가 끝나는 열린 취약점
+
+    def severity(self, source: str = "all") -> dict[str, int]:
+        return self.by_source.get(source) or {**dict.fromkeys(_SEVERITIES, 0), "total": 0}
+
+
+# ── 경보 · 트리아지(D-07 · D-15) ────────────────────────────────────────────────────────────────
+_TRIAGE_BUCKET = {"new": "pending", "acknowledged": "reviewing", "investigating": "reviewing",
+                  "closed": "resolved", "false_positive": "resolved"}   # 옛 상태 이름 → 지금 3단계
+
+
+def triage_bucket(entry: Mapping[str, Any] | None) -> str:
+    """트리아지 기록 → 화면 버킷(pending | reviewing | resolved | superseded). 기록이 없으면 pending."""
+    status = str((entry or {}).get("status") or "pending").strip() or "pending"
+    return _TRIAGE_BUCKET.get(status, status)
+
+
+def _aware(ts: datetime) -> datetime:
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def triage_view(store: Any, triage: Mapping[str, Mapping[str, Any]], now: datetime, days: int = 7) -> dict[str, Any]:
+    """분류 화면의 모집단과 버킷 수 — DEFINITIONS["alerts_triage"]. 운영 경보만(코드 리뷰 제외)."""
+    cutoff = now - timedelta(days=max(1, min(int(days), 90)))
+    alerts, bucket_of = [], {}
+    counts = {"total": 0, "pending": 0, "reviewing": 0, "resolved": 0}
+    for a in store.alerts:
+        if getattr(a, "source", "") == "code_review":
+            continue
+        b = triage_bucket(triage.get(a.alert_id))
+        if _aware(a.observed_at) >= cutoff or b == "reviewing":
+            alerts.append(a)
+            bucket_of[a.alert_id] = b
+            counts["total"] += 1
+            if b in counts:
+                counts[b] += 1
+    return {"alerts": alerts, "bucket_of": bucket_of, "counts": counts}
+
+
+@dataclass(frozen=True)
+class AlertMetrics:
+    high_24h: list[Any]                    # 최근 24시간 운영 경보 중 높음 이상
+    high_12h: list[Any]
+    triage: dict[str, Any]                 # triage_view(7일)
+    untriaged_high_7d: list[Any]           # 최근 7일 · 높음 이상 · 미확인 — 작업 큐 타일
+    untriaged_7d: int                      # 최근 7일 · 모든 심각도 · 미확인 — 분류 화면 "미확인"
+    reviewing_high_7d: int                 # 최근 7일 · 높음 이상 · 검토 중(미조치 합계에는 안 들어간다)
+    by_host_24h: dict[str, dict[str, int]]  # 호스트명(소문자) → {total, critical, high}
+
+
+# ── 위험(D-01 · D-02 · D-12) — 식은 risk_assessment.vuln_risk 하나 ────────────────────────────────
+@dataclass(frozen=True)
+class RiskMetrics:
+    items: list[dict[str, Any]]            # 열린 취약점 1건 = 1행(모든 소스), 점수 내림차순
+    host: dict[str, dict[str, Any]]        # 호스트명 → {score, level} — 그 호스트 행들의 최댓값
+    doa: int
+
+    def summary(self, source: str = "") -> dict[str, Any]:
+        """위험 매트릭스 응답 — source 를 주면 그 소스의 취약점만. cells[r][c]: r = 영향도 상→하, c = 발생가능성 하→상."""
+        items = [it for it in self.items if not source or it["source"] == source]
+        cells = [[{"impact": i, "likelihood": lk, "score": i * lk, "level": level_for_score(i * lk), "count": 0,
+                   "accepted": 0, "within_doa": i * lk <= self.doa} for lk in (1, 2, 3)] for i in (3, 2, 1)]
+        by_level = {"매우높음": 0, "높음": 0, "중간": 0, "낮음": 0}
+        for it in items:
+            cell = cells[3 - it["impact"]][it["likelihood"] - 1]
+            cell["count"] += 1
+            cell["accepted"] += it["doa_accept"]
+            by_level[it["level"]] = by_level.get(it["level"], 0) + 1
+        return {
+            "matrix": [[c["count"] for c in row] for row in cells], "cells": cells, "by_level": by_level,
+            "items": items, "total": len(items), "assessed": sum(1 for it in items if it["assessed"]),
+            "doa": self.doa, "accepted": sum(1 for it in items if it["doa_accept"]),
+            "level_by_score": {str(n): level_for_score(n) for n in range(1, 10)},
+        }
+
+
+# ── 코드 리뷰 — 레포별 최신 스캔(I9) ──────────────────────────────────────────────────────────────
+def latest_code_review_findings(alerts: Iterable[Any], scan_events: Iterable[Mapping[str, Any]]) -> list[Any]:
+    """레포별 **최신 스캔**에 속한 code_review 경보.
+
+    스캔 기록(증적 이벤트 code_review_scan)이 있는 레포는 가장 늦은 기록의 finding_ids — 0건 스캔이면 빈 목록.
+    기록이 없거나(옛 데이터 · 이력 삭제) 기록보다 늦은 scan_time 이 찍힌 행이 있는 레포는 행의 scan_time
+    최댓값으로 판정한다(scan_diff.latest_scan_findings — 이 경우 0건 스캔은 알 수 없다).
+    """
+    cr = [a for a in alerts if getattr(a, "source", "") == "code_review"]
+    newest_row: dict[str, str] = {}
+    for a in cr:
+        repo, ts = scan_of(a)
+        if repo and ts > newest_row.get(repo, ""):
+            newest_row[repo] = ts
+    latest_ev: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    for e in scan_events:
+        if e.get("delta_type") != "code_review_scan":
+            continue
+        env = e.get("envelope") or {}
+        repo, ts = str(env.get("repo") or ""), str(env.get("scan_time") or e.get("received_at") or "")
+        if repo and ts >= latest_ev.get(repo, ("",))[0]:
+            latest_ev[repo] = (ts, e)
+    out: list[Any] = []
+    by_rows: list[Any] = []
+    for a in cr:
+        repo, ts = scan_of(a)
+        hit = latest_ev.get(repo)
+        if hit is None or hit[0] < newest_row.get(repo, ""):
+            by_rows.append(a)
+            continue
+        ids = hit[1].get("finding_ids")
+        if (a.alert_id in ids) if isinstance(ids, list) else ts == hit[0]:
+            out.append(a)
+    return out + latest_scan_findings(by_rows)
+
+
+def scan_event_rows(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """스캔 이력 행 — findings_count 를 늘 정수로(옛 기록은 요약 문장에서 읽고, 모르면 None),
+    findings_vary = 같은 입력 서명(input_signature)인데 findings 수가 다른 스캔이 있다(비결정)."""
+    rows: list[dict[str, Any]] = []
+    seen: dict[str, set[int]] = {}
+    for e in events:
+        fc = e.get("findings_count")
+        if fc is None:
+            m = re.search(r"findings\s+(\d+)", str(e.get("summary") or ""))
+            fc = int(m.group(1)) if m else None
+        row = {**e, "findings_count": None if fc is None else int(fc)}
+        sig = str((e.get("envelope") or {}).get("input_signature") or "")
+        if sig and row["findings_count"] is not None:
+            seen.setdefault(sig, set()).add(row["findings_count"])
+        rows.append(row)
+    for row in rows:
+        sig = str((row.get("envelope") or {}).get("input_signature") or "")
+        row["findings_vary"] = len(seen.get(sig, ())) > 1
+    return rows
+
+
+# ── 내 서버 · 계정 ───────────────────────────────────────────────────────────────────────────────
+def is_my_asset(hostname: Any, owner: Any, profile: Mapping[str, Any] | None) -> bool:
+    """내 자산 = 프로필의 담당 서버(호스트명)이거나 담당자가 내 표시 이름인 자산(대소문자 무시)."""
+    p = profile or {}
+    name = str(hostname or "").strip().lower()
+    me = str(p.get("display_name") or "").strip().lower()
+    return bool(name and name in {str(s).strip().lower() for s in p.get("assigned_servers") or ()}) or bool(
+        me and str(owner or "").strip().lower() == me)
+
+
+def pending_account_approvals(approvals: Mapping[str, Mapping[str, Any]]) -> int:
+    """DEFINITIONS["account_approvals_pending"]."""
+    return sum(1 for a in approvals.values() if a.get("status") == "pending")
 
 
 # ── 수집 소스 ────────────────────────────────────────────────────────────────────────────────────
@@ -352,6 +655,8 @@ def access_record_coverage_sets(server_ids: set[str], log_source_ids: set[str]) 
 
 @dataclass(frozen=True)
 class ReconciliationMetrics:
+    """자산 대사 — 호스트 1대 = 같은 호스트명 1대(HostMetrics 와 같은 모집단). 집합의 원소는 대표 host_id."""
+    canonical_of: dict[str, str]   # host_id → 같은 호스트명의 대표 host_id
     by_source: dict[str, set[str]]
     all_host_ids: set[str]
     covered: set[str]              # 소스가 하나라도 붙은 host_id
@@ -475,6 +780,18 @@ class MetricSnapshot:
     catalog: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None
     settings: Mapping[str, Any] = field(default_factory=dict)
     alert_window_days: int | None = None   # 경보를 DB 에서 창으로 잘라 불러왔으면 그 일수
+    host_plans: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)      # host_id → 호스트 단위 조치 계획
+    risk_register: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)   # vuln_id → 저장된 위험 평가
+    risk_doa: int = 4                                                              # 위험 수용 기준(DoA) 점수
+    scan_events: Iterable[Mapping[str, Any]] | Callable[[], Iterable[Mapping[str, Any]]] | None = None
+
+    @property
+    def today(self) -> date:
+        return self.now.astimezone(timezone.utc).date()
+
+    @cached_property
+    def _hostnames(self) -> dict[str, str]:
+        return {h.host_id: h.hostname for h in self.store.hosts}
 
     @cached_property
     def sources(self) -> SourceMetrics:
@@ -513,17 +830,20 @@ class MetricSnapshot:
 
     @cached_property
     def reconciliation(self) -> ReconciliationMetrics:
-        store = self.store
-        by_source = hosts_by_source(store)
-        all_ids = {h.host_id for h in store.hosts}
+        store, hm = self.store, self.hosts
+        rep_of = {h.hostname.lower(): h.host_id for h in hm.canonical}
+        canon = {h.host_id: rep_of[h.hostname.lower()] for h in store.hosts}
+        # 같은 호스트명의 host_id 들은 대표 하나로 모은다 — 옛 host_id 에만 소스가 없다고 미매핑으로 세지 않는다(D-18)
+        by_source = {src: {canon[h] for h in ids} for src, ids in hosts_by_source(store).items()}
+        all_ids = set(canon.values())
         covered = set().union(*by_source.values()) if by_source else set()
         known = asset_name_keys(store)
-        # 접속기록 소스 커버리지 — in-scope 서버 중 접속기록 로그 소스가 안 붙은 서버(안전조치 제8조 / ISMS-P 2.9.4)
-        servers = by_source.get("zabbix", set()) | {h for h in all_ids if h.startswith("server-")}
+        # 접속기록 소스 커버리지 — 서버(자산 화면의 서버와 같은 분류) 중 접속기록 로그 소스가 안 붙은 서버(안전조치 제8조 / ISMS-P 2.9.4)
+        servers = {h.host_id for h in hm.of_kind("server")}
         logged = by_source.get("wazuh", set()) | by_source.get("loki", set()) | by_source.get("host_log", set())
         access_covered, access_uncovered = access_record_coverage_sets(servers, logged)
         return ReconciliationMetrics(
-            by_source=by_source, all_host_ids=all_ids, covered=covered, no_source=all_ids - covered,
+            canonical_of=canon, by_source=by_source, all_host_ids=all_ids, covered=covered, no_source=all_ids - covered,
             account_unmapped=sorted({str(h) for h in self.account_hosts if str(h).strip().lower() not in known}),
             server_ids=servers, access_covered=access_covered, access_uncovered=access_uncovered,
         )
@@ -548,6 +868,110 @@ class MetricSnapshot:
                                hash_mismatches=sorted(mismatches))
 
     @cached_property
+    def vulns(self) -> VulnMetrics:
+        today, names = self.today, self._hostnames
+        zero = {**dict.fromkeys(_SEVERITIES, 0), "total": 0}
+        by_source: dict[str, dict[str, int]] = {"all": dict(zero)}
+        by_host: dict[str, dict[str, int]] = {}
+        action_of: dict[str, Mapping[str, Any]] = {}
+        state_of: dict[str, str] = {}
+        host_level: set[str] = set()
+        rem = {"total": 0, "critical": 0, "high": 0, **dict.fromkeys(REMEDIATION_STATES, 0)}
+        expiring, soon = 0, today + timedelta(days=7)
+        open_ = [v for v in self.store.vulnerabilities if v.resolved_at is None]
+        for v in open_:
+            name = names.get(v.host_id, v.host_id)
+            for bucket in (by_source["all"], by_source.setdefault(v.source, dict(zero))):
+                bucket[v.severity] = bucket.get(v.severity, 0) + 1
+                bucket["total"] += 1
+            hb = by_host.setdefault(str(name).lower(), {"total": 0, "critical": 0, "high": 0})
+            hb["total"] += 1
+            if v.severity in ("critical", "high"):
+                hb[v.severity] += 1
+            action, from_host = effective_action(self.vuln_actions.get(v.vuln_id), self.host_plans.get(v.host_id),
+                                                 self.asset_owners.get(name))
+            state = remediation_state(action, today)
+            action_of[v.vuln_id], state_of[v.vuln_id] = action, state
+            if from_host:
+                host_level.add(v.vuln_id)
+            if state == "exception" and day_of(action.get("exception_until")) <= soon:   # type: ignore[operator]
+                expiring += 1
+            if v.source == "trivy" and v.severity in ("critical", "high"):
+                rem["total"] += 1
+                rem[v.severity] += 1
+                rem[state] += 1
+        return VulnMetrics(open=open_, by_source=by_source, by_host=by_host, action_of=action_of,
+                           host_level=frozenset(host_level), state_of=state_of, remediation_counts=rem,
+                           exceptions_expiring=expiring)
+
+    def triage_view(self, days: int = 7) -> dict[str, Any]:
+        return triage_view(self.store, self.alert_triage, self.now, days)
+
+    @cached_property
+    def alerts(self) -> AlertMetrics:
+        now, names = self.now, self._hostnames
+        since_24h, since_12h = now - timedelta(hours=24), now - timedelta(hours=12)
+        view = self.triage_view(7)
+        week_ago = now - timedelta(days=7)
+        high_24h: list[Any] = []
+        by_host: dict[str, dict[str, int]] = {}
+        for a in self.store.alerts:
+            if getattr(a, "source", "") == "code_review" or _aware(a.observed_at) < since_24h:
+                continue
+            if a.severity in ("high", "critical"):
+                high_24h.append(a)
+            if a.host_id:
+                hb = by_host.setdefault(str(names.get(a.host_id, a.host_id)).lower(), {"total": 0, "critical": 0, "high": 0})
+                hb["total"] += 1
+                if a.severity in ("critical", "high"):
+                    hb[a.severity] += 1
+        recent = [a for a in view["alerts"] if _aware(a.observed_at) >= week_ago]
+        bucket = view["bucket_of"]
+        high = [a for a in recent if a.severity in ("critical", "high")]
+        return AlertMetrics(
+            high_24h=high_24h, high_12h=[a for a in high_24h if _aware(a.observed_at) >= since_12h], triage=view,
+            untriaged_high_7d=[a for a in high if bucket[a.alert_id] == "pending"],
+            untriaged_7d=sum(1 for a in recent if bucket[a.alert_id] == "pending"),
+            reviewing_high_7d=sum(1 for a in high if bucket[a.alert_id] == "reviewing"),
+            by_host_24h=by_host,
+        )
+
+    @cached_property
+    def code_review_pending(self) -> list[Any]:
+        """DEFINITIONS["code_review_pending"] — 레포별 최신 스캔의 높음 이상 · 조치 완료/대체가 아닌 결함."""
+        cr = [a for a in self.store.alerts if getattr(a, "source", "") == "code_review"]
+        if not cr:
+            return []
+        events = self.scan_events() if callable(self.scan_events) else (self.scan_events or ())
+        return [a for a in latest_code_review_findings(cr, events)
+                if a.severity in ("critical", "high")
+                and triage_bucket(self.alert_triage.get(a.alert_id)) not in ("resolved", SUPERSEDED)]
+
+    @cached_property
+    def risk(self) -> RiskMetrics:
+        """위험 평가 데이터 — admin·security 전용. 응답에 싣는 쪽(ctx.host_risk · risk-summary)이 역할을 확인한다."""
+        names, vm = self._hostnames, self.vulns
+        items: list[dict[str, Any]] = []
+        for v in vm.open:
+            hostname = names.get(v.host_id, v.host_id)
+            r = vuln_risk(v, hostname, asset_owners=self.asset_owners, vuln_actions=vm.action_of,
+                          risk_register=self.risk_register)
+            impact, likelihood, score = int(r["impact"]), int(r["likelihood"]), int(r["score"])
+            items.append({
+                "vuln_id": v.vuln_id, "cve": getattr(v, "cve", None) or v.vuln_id, "hostname": hostname,
+                "source": getattr(v, "source", ""), "severity": getattr(v, "severity", "info"),
+                "impact": impact, "likelihood": likelihood, "score": score, "level": r["level"],
+                "treatment": r["treatment"], "assessed": r["assessed"],
+                # DoA 자동 수용: 점수 ≤ DoA 이고 '조치(mitigate)'로 명시되지 않은 항목
+                "doa_accept": score <= self.risk_doa and r["treatment"] != "mitigate",
+            })
+        items.sort(key=lambda x: (-x["score"], x["cve"]))
+        host: dict[str, dict[str, Any]] = {}
+        for it in items:   # 점수 내림차순이라 처음 만난 행이 그 호스트의 최댓값
+            host.setdefault(it["hostname"], {"score": it["score"], "level": it["level"]})
+        return RiskMetrics(items=items, host=host, doa=self.risk_doa)
+
+    @cached_property
     def pdca(self) -> PdcaMetrics:
         store, now = self.store, self.now
         checks = store.control_checks
@@ -569,15 +993,15 @@ class MetricSnapshot:
                     "source": "control_check",
                 })
 
-        # Trivy critical/high 취약점 — 유효한 예외는 수용된 것으로 보고 뺀다
-        hostnames = {h.host_id: h.hostname for h in store.hosts}
-        for v in store.vulnerabilities:
-            if v.source != "trivy" or v.severity not in {"critical", "high"} or v.resolved_at is not None:
+        # Trivy critical/high 취약점 — 유효한 예외(호스트 단위 포함)는 수용된 것으로 보고 뺀다. 상태는 remediation_state 하나
+        hostnames, vm = self._hostnames, self.vulns
+        for v in vm.open:
+            if v.source != "trivy" or v.severity not in {"critical", "high"}:
                 continue
-            action = self.vuln_actions.get(v.vuln_id, {})
-            ex = _parse_dt(action.get("exception_until"))
-            if ex is not None and ex > now:
+            state = vm.state_of[v.vuln_id]
+            if state == "exception":
                 continue
+            action = vm.action_of[v.vuln_id]
             due = _parse_dt(action.get("plan_target_date"))
             pending.append({
                 "check_id": v.vuln_id, "control_id": "A.8.8", "entity_type": "host",
@@ -587,23 +1011,18 @@ class MetricSnapshot:
                 "owner": str(action.get("plan_updated_by", "") or ""),
                 "note": f"{v.cve or v.vuln_id} ({v.severity})" + (f" · {v.package_name}" if v.package_name else ""),
                 "remediation_due_at": iso_z(due) if due else None,
-                "overdue": due is not None and due < now,
+                "remediation_state": state,
+                "overdue": state in ("overdue", "exception_expired"),   # 계획 기한이 지났거나 예외가 만료됨
                 "source": "trivy",
             })
 
-        # 높음 이상 경보 — 운영 경보는 최근 7일만, 코드 리뷰(정적 결함)는 레포별 최신 스캔에 있는 건을 시간 창 없이(B6 · N2)
-        window_start = now - timedelta(days=7)
-        latest_cr = {a.alert_id for a in latest_scan_findings(store.alerts)}
-        for a in store.alerts:
-            if a.severity not in {"critical", "high"}:
-                continue
-            is_cr = a.source == "code_review"
-            if (is_cr and a.alert_id not in latest_cr) or (not is_cr and a.observed_at < window_start):
-                continue
+        # 높음 이상 경보 — 운영 경보는 최근 7일의 미확인만(검토 중은 분류 화면에서), 코드 리뷰(정적 결함)는
+        # 레포별 최신 스캔에 있는 건을 시간 창 없이(B6 · N2 · I9)
+        def _alert_row(a: Any, is_cr: bool) -> dict[str, Any]:
             triage = self.alert_triage.get(a.alert_id, {})
-            if str(triage.get("status", "")).strip() in ("resolved", SUPERSEDED):
-                continue
-            pending.append({
+            repo, scan_time = scan_of(a) if is_cr else ("", "")
+            return {
+                **({"repo": repo, "scan_time": to_z(scan_time)} if is_cr else {}),   # 어느 스캔의 결함인지(I9)
                 "check_id": a.alert_id, "control_id": "2.8.1" if is_cr else "A.5.24",
                 "entity_type": "application" if is_cr else "host",
                 "entity_id": hostnames.get(a.host_id or "", a.host_id or "-"),
@@ -611,7 +1030,10 @@ class MetricSnapshot:
                 "checked_at": iso_z(a.observed_at), "owner": str(triage.get("analyst", "") or ""),
                 "note": f"[{a.source}] {a.message}", "remediation_due_at": None, "overdue": False,
                 "source": "code_review" if is_cr else "alert",
-            })
+            }
+
+        pending += [_alert_row(a, False) for a in self.alerts.untriaged_high_7d]
+        pending += [_alert_row(a, True) for a in self.code_review_pending]
 
         pending.sort(key=lambda x: (0 if x["overdue"] else 1, x.get("remediation_due_at") or "9999"))
         sources = {k: sum(1 for p in pending if p["source"] == k)
@@ -637,15 +1059,10 @@ class MetricSnapshot:
 
     @cached_property
     def gaps(self) -> GapMetrics:
-        pdca, rec, now = self.pdca, self.reconciliation, self.now
-        open_ids = {v.vuln_id for v in self.store.vulnerabilities if v.resolved_at is None}
-        soon = now + timedelta(days=7)
-        expiring = sum(1 for vid, action in self.vuln_actions.items()
-                       if vid in open_ids and (dt := _parse_dt(action.get("exception_until"))) is not None
-                       and now <= dt <= soon)
+        pdca, rec = self.pdca, self.reconciliation
         gaps = {
             "vuln_pending": pdca.pending_sources["trivy"],
-            "exceptions_expiring": expiring,
+            "exceptions_expiring": self.vulns.exceptions_expiring,
             "untriaged_alerts": pdca.pending_sources["alert"],
             "code_review_pending": pdca.pending_sources["code_review"],
             "overdue": pdca.overdue_count,
@@ -653,15 +1070,7 @@ class MetricSnapshot:
             "unmapped_assets": rec.unmapped_assets,
             "access_uncovered": len(rec.access_uncovered),
         }
-        # 트리아지 화면과 같은 기준의 "전체 미확인"(최근 7일 운영 경보, 심각도 무관, pending) — B9
-        week_ago = now - timedelta(days=7)
-        untriaged_all = 0
-        for a in self.store.alerts:
-            if getattr(a, "source", "") == "code_review":
-                continue
-            ts = a.observed_at if a.observed_at.tzinfo else a.observed_at.replace(tzinfo=timezone.utc)
-            if ts >= week_ago and str((self.alert_triage.get(a.alert_id) or {}).get("status", "pending")) == "pending":
-                untriaged_all += 1
+        untriaged_all = self.alerts.untriaged_7d   # 분류 화면의 "미확인"과 같은 수(B9 · I4)
         return GapMetrics(gaps=gaps, total=sum(gaps[k] for k, in_total in GAP_TILES if in_total),
                           untriaged_alerts_all=untriaged_all, pending_total=pdca.pending_count)
 
@@ -692,6 +1101,10 @@ def build_metric_snapshot(
     catalog: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     settings: Mapping[str, Any] | None = None,
     alert_window_days: int | None = None,
+    host_plans: Mapping[str, Mapping[str, Any]] | None = None,
+    risk_register: Mapping[str, Mapping[str, Any]] | None = None,
+    risk_doa: int = 4,
+    scan_events: Iterable[Mapping[str, Any]] | Callable[[], Iterable[Mapping[str, Any]]] | None = None,
 ) -> MetricSnapshot:
     """store 스냅샷 1개 + 운영 상태에서 지표 스냅샷을 만든다(계산은 도메인을 읽을 때)."""
     return MetricSnapshot(
@@ -699,11 +1112,14 @@ def build_metric_snapshot(
         vuln_actions=vuln_actions or {}, alert_triage=alert_triage or {}, asset_owners=asset_owners or {},
         control_evidence=control_evidence or {}, account_hosts=tuple(str(h) for h in (account_hosts or ())),
         catalog=catalog, settings=settings or {}, alert_window_days=alert_window_days,
+        host_plans=host_plans or {}, risk_register=risk_register or {}, risk_doa=risk_doa, scan_events=scan_events,
     )
 
 
 __all__ = [
     "DEFINITIONS", "GAP_TILES", "MetricSnapshot", "build_metric_snapshot", "canonical_hosts",
     "counts_as_evidence", "effective_host_status", "healthy_sources", "hosts_by_source",
-    "hosts_without_owner", "is_scan_artifact", "iso_z", "reporting_sources", "source_rows",
+    "day_of", "effective_action", "hosts_without_owner", "is_my_asset", "is_scan_artifact", "iso_z",
+    "latest_code_review_findings", "pending_account_approvals", "remediation_state", "reporting_sources",
+    "scan_event_rows", "source_rows", "to_z", "triage_bucket", "triage_view", "z_times",
 ]

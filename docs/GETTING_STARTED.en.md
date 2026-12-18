@@ -103,6 +103,37 @@ The demo ships with role-based accounts (all passwords are `1234`, **demo only**
 - MORI's operational state (owners, remediations, triage, incidents, risk assessments, control implementation status, settings) is all
   **write-through persisted** to PostgreSQL, so it survives restarts and restores. (Schemas `001`–`009`)
 
+### 5-1. Cross-screen number consistency check
+
+```bash
+./scripts/mori-consistency-check.sh              # uses the port and admin account from .env (read-only)
+./scripts/mori-consistency-check.sh --only I1,I3 # only some invariants
+```
+
+Logs in to the running instance, then uses GET requests only to fetch what the screens fetch and checks that the same number
+shown on different screens really is the same (invariants I1–I14 and D-05 in `docs/METRICS_MAP.md` §3). It changes nothing
+and needs only the host's `python3` (3.9+).
+
+| Output | Exit code | Meaning |
+|---|---|---|
+| `OK 15 invariants consistent (I1 … D-05)` | 0 | Every screen agrees |
+| `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (one line per violation) | 1 | Which value on which screen differs |
+| `ERROR could not reach or log in to …` | 2 | Could not connect or log in — nothing was checked |
+
+- Account: when `MORI_AUTH_ENABLED` is on it logs in with `MORI_ADMIN_USER` / `MORI_ADMIN_PASSWORD` from `.env`. To use a
+  dedicated account set `MORI_CHECK_USER` / `MORI_CHECK_PASSWORD` (admin or security role — it must read risk and evidence
+  responses). The address is `MORI_BASE_URL`.
+- cron example (minute 7 of every hour; quiet when consistent, logged otherwise):
+  ```cron
+  7 * * * * cd /opt/mori && ./scripts/mori-consistency-check.sh >> /var/log/mori-consistency.log 2>&1 || logger -t mori "consistency check failed (see /var/log/mori-consistency.log)"
+  ```
+- **On a violation**: (1) run it again — data may have changed between two responses during collection. (2) If it repeats, look
+  up the invariant id in `docs/METRICS_MAP.md` §6-3 to see which two fields are compared. (3) `I13` (evidence hash mismatch) and
+  `I10` (audit chain broken or unpersisted entries) are **record-integrity** signals, not display errors — check
+  `/admin/audit-log/verify` and the evidence record right away. (4) For anything else, file an issue with the output lines
+  before using the on-screen numbers as audit material — every number is computed in one place (`services/metrics.py`), so a
+  violation is a code defect. There is no alerting integration (use the exit code).
+
 ---
 
 ## 6. Demo → production transition checklist

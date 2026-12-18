@@ -272,7 +272,7 @@
     // #redesign-georu 7단계 — 요약 KPI 한 줄 (D4: 요약 띠 #admin_state_strip 은 없앴다 — 띠의 3개 값은 카드에 다 있다).
     // 대시보드 _renderOverviewCards 와 같은 순서 · 톤 규칙 · 아이콘. 다른 점: 사용자 설정으로 가리지 않고 7개 다, 정상 수집기가 보고 중보다 적으면 주의 톤.
     const _ovCardLabel = (key) => tt('admin.ov.card.' + key, userDashboardCardLabels[key] || key);
-    const _OV_METRIC = { total_hosts: 'hosts_total', offline_hosts: 'hosts_offline', sources_reporting: 'sources_reporting', sources_healthy: 'sources_healthy', ingested_records: 'ingested_records' };
+    const _OV_METRIC = { total_hosts: 'hosts_total', offline_hosts: 'hosts_offline', alerts_24h: 'alerts_high_24h', critical_vulns: 'vulns_open_all', sources_reporting: 'sources_reporting', sources_healthy: 'sources_healthy', ingested_records: 'ingested_records' };
     function renderOverview(overview) {
       const U = window.MoriUI; if (!overviewCardsEl) return;
       const n = (k) => (overview && overview[k]) ?? 0;
@@ -974,14 +974,14 @@
         const pct = (c) => (!c.assets ? 'none' : c.coverage_pct >= 90 ? 'good' : c.coverage_pct >= 60 ? 'partial' : 'poor');
         const is = d.in_scope || {};
         _ownKnownTags = d.known_tags || [];
-        // 수집된 전체 자산 기준(B8) — 서버 값이 없을 때만(구버전 응답) 등록 목록으로
-        const noOwner = typeof d.assets_without_owner === 'number' ? d.assets_without_owner : _ownersCache.filter((o) => !o.owner).length;
+        // 수집된 전체 자산 기준(B8)
+        const noOwner = d.assets_without_owner ?? '-';   // 서버 값만 — 등록 목록(다른 모집단)으로 대신하지 않는다(J-22)
         box.innerHTML = U.kpis([                       // 4장 모두 아이콘 (review 2-11 — 예전엔 첫 장만)
             { label: tt('admin.own.kpi.total','등록 자산'), value: d.total_assets ?? 0, icon: 'infra_server' },
             { label: tt('admin.dyn.scope_cov','인증범위 커버리지'), value: is.assets ? is.coverage_pct : '-', unit: is.assets ? '%' : '',
               sub: `${is.monitored || 0} / ${is.assets || 0}`, tone: { good: 'success', partial: 'warning', poor: 'danger', none: '' }[pct(is)], icon: 'people_shield' },
             { label: tt('admin.own.kpi.uncovered','미커버 자산'), value: is.unmonitored || 0, tone: is.unmonitored ? 'danger' : '', icon: 'status_warning' },
-            { label: tt('admin.own.kpi.no_owner','담당자 없음'), value: noOwner, tone: noOwner ? 'warning' : '', icon: 'people_user' },
+            { label: tt('admin.own.kpi.no_owner','담당자 없음'), value: noOwner, tone: noOwner > 0 ? 'warning' : '', icon: 'people_user', title: tt('ui.metric.hosts_without_owner', '') },
           ])
           + '<div class="own-tags">' + ((d.tags || []).length
               ? d.tags.map((t) => U.statusBadge('coverage', pct(t), { label: `${t.tag} ${t.monitored}/${t.assets} (${t.coverage_pct}%)` })).join('')
@@ -1946,14 +1946,15 @@
         if (_seq !== loadUnifiedLog._seq) return;
         _ulogRows = data.logs || [];
         const total = Number(data.total ?? _ulogRows.length);
-        if (ulogStatusEl) ulogStatusEl.textContent = `${tt('admin.dyn.col.total','총')} ${total}${tt('admin.dyn.count_suffix','건')}`;
+        // 통합 이력의 건수는 출처별 최근 창의 합 — 해시체인 검증 건수(행동 로그)와 다른 모집단이라 라벨을 달리한다(D-20)
+        if (ulogStatusEl) { ulogStatusEl.textContent = tt('admin.log.total_window', '통합 이력 {n}건 (출처별 최근 창 기준)', { n: total }); ulogStatusEl.title = tt('ui.metric.audit_unified_total', ''); }
         _ulogCur = -1;
         _ulogGrid = U.table(ulogListEl, _ulogColumns(), { rows: _ulogRows, empty: tt('admin.dyn.none_log','이력 없음'), emptyIcon: (q || category || df || dt) ? 'search' : 'inbox',
           mobile: 'cards', caption: tt('admin.h.unified_log','통합 이력 로그'), onRowClick: _openUlogDetail });
         if (MoriUI.panel.isOpen('log')) MoriUI.panel.close();   // 목록이 바뀌면 열린 상세는 맞지 않는다
         // B10 — 서버는 최근 1,000건까지만 준다. 잘렸으면 알린다.
         if (ulogNoticeEl && total > _ulogRows.length) {
-          ulogNoticeEl.innerHTML = U.alert('info', tt('admin.log.truncated', '최근 {shown}건만 보여요 (전체 {total}건). 기간 · 검색어로 좁혀 보세요.', { shown: _ulogRows.length, total }));
+          ulogNoticeEl.innerHTML = U.alert('info', tt('admin.log.truncated', '최근 {shown}건만 보여요 (조건에 맞는 {total}건 중). 기간 · 검색어로 좁혀 보세요.', { shown: _ulogRows.length, total }));
         }
       } catch(e) {
         U.errorInto(ulogListEl, e.message, loadUnifiedLog);
@@ -1978,7 +1979,7 @@
         const note = d.scope === 'action_audit'
           ? `<p class="muted">${escapeHtml(tt('admin.log.chain_scope_note', '아래 통합 이력은 여러 출처를 합친 조회 화면이며, 해시체인 대상은 행동 감사로그입니다.'))}</p>` : '';
         el.innerHTML = (d.ok
-          ? U.alert('success', tt('admin.log.chain_ok', '행동 감사로그 무결성 정상 — {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
+          ? U.alert('success', tt('admin.log.chain_ok', '행동 감사로그 무결성 정상 — 행동 로그 {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
           : U.alert('danger', tt('admin.log.chain_broken', '행동 감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }))) + pend + note;
       } catch (e) {
         el.innerHTML = '';
@@ -2407,7 +2408,7 @@
         // B3: 남은 일이 있으면 주의 · 기한 초과는 위험 (예전에는 0 보다 크면 초록으로 거꾸로였다)
         { label: tt('admin.dyn.metric.pending', '미조치'), value: p ? (p.pending_count ?? 0) : '-', tone: p && p.pending_count ? 'warning' : '' },
         { label: tt('admin.dyn.metric.overdue', '기한 초과'), value: p ? (p.overdue_count ?? 0) : '-', tone: p && p.overdue_count ? 'danger' : '' },
-        { label: tt('admin.ov.health.incidents', '인시던트'), value: inc ? (inc.total || (inc.incidents || []).length) : '-' },
+        { label: tt('admin.ov.health.incidents', '인시던트'), value: inc ? (inc.total ?? '-') : '-' },   // 서버 total 만(J-25)
       ];
       el.innerHTML = '<div class="ui-kpis sm">' + items.map((it) => U.kpi(it)).join('') + '</div>';
     }
@@ -2464,7 +2465,7 @@
       overdue: (v) => v._state === 'overdue',
       exception: (v) => v._state === 'exception',
     };
-    let _remVulns = [], _remPlans = [], _remVulnGrid = null, _remPlanGrid = null, _remFilter = '';
+    let _remVulns = [], _remPlans = [], _remCounts = {}, _remVulnGrid = null, _remPlanGrid = null, _remFilter = '';
     async function loadAdminRemediation() {
       const el = document.getElementById('admin_vuln_actions'), pl = document.getElementById('admin_action_plans');
       if (!el || !pl) return;
@@ -2476,10 +2477,12 @@
       try {
         const res = await fetch('/assets');
         if (!res.ok) throw await MoriUI.httpError(res);
-        const d = await res.json(), today = MoriUI.today();
+        const d = await res.json();
         _remVulns = [];
+        // 조치 상태(_state)와 KPI 건수는 서버 값 — remediation_state · trivy.remediation_counts(J-23). 화면은 거르고 표시만
+        _remCounts = (d.trivy || {}).remediation_counts || {};
         ((d.trivy || {}).rows || []).forEach((h) => (h.vulns || []).forEach((v) => {
-          if (v.severity === 'critical' || v.severity === 'high') _remVulns.push({ ...v, hostname: h.hostname || h.host_id, _state: MoriUI.remState(v, today) });
+          if (v.severity === 'critical' || v.severity === 'high') _remVulns.push({ ...v, hostname: h.hostname || h.host_id, _state: v.remediation_state || 'no_plan' });
         }));
         // 기본 정렬: 상태 순서 → 심각도 (표는 열 정렬만 가지므로 미리 정렬해 넘긴다)
         _remVulns.sort((a, b) => (MoriUI.REM_ORDER[a._state] - MoriUI.REM_ORDER[b._state]) || ((a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1)));
@@ -2489,8 +2492,8 @@
           const k = h.host_id || h.hostname;
           if (!(h.action_plan || h.action_target_date) || seen.has(k)) return;
           seen.add(k);
-          const due = (h.action_target_date || '').slice(0, 10);
-          _remPlans.push({ hostname: h.hostname || h.host_id || '', source: src, text: h.action_plan || '', due, by: h.action_updated_by || '', overdue: !!due && due < today });
+          const due = MoriUI.day(h.action_target_date);
+          _remPlans.push({ hostname: h.hostname || h.host_id || '', source: src, text: h.action_plan || '', due, by: h.action_updated_by || '', overdue: h.action_overdue === true });   // 기한 지남 판정은 서버
         }));
         _renderRemKpis(); _renderRemVulns(); _renderRemPlans();
       } catch (e) {
@@ -2501,13 +2504,13 @@
     function _renderRemKpis() {
       const box = document.getElementById('admin_rem_kpis'), U = window.MoriUI;
       if (!box) return;
-      const n = (key) => _remVulns.filter(_REM_FILTERS[key]).length;
-      const item = (key, label, tone, icon) => U.kpi({ label, value: n(key), tone, icon,
+      const n = (key) => _remCounts[key] ?? '–';
+      const item = (key, label, tone, icon) => U.kpi({ label, value: n(key), tone, icon, title: tt('ui.metric.remediation_counts', ''),
         attrs: `data-rf="${key}" aria-pressed="${_remFilter === key ? 'true' : 'false'}"` });
       const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute('data-rf') : null;
-      box.innerHTML = item('critical', tt('admin.rem.kpi.critical', '치명'), 'danger', 'status_error')
+      box.innerHTML = item('critical', tt('admin.rem.kpi.critical', '치명 (Trivy)'), 'danger', 'status_error')
         // '높음' 은 표 배지(severity:HIGH = danger)와 대시보드 Trivy KPI 와 같은 톤 + ⚠ (review 2-10 · TOP 13)
-        + item('high', tt('admin.rem.kpi.high', '높음'), 'danger', 'status_warning')
+        + item('high', tt('admin.rem.kpi.high', '높음 (Trivy)'), 'danger', 'status_warning')
         + item('no_plan', tt('admin.rem.kpi.no_plan', '계획 없음'), 'warning', 'status_clock')
         + item('overdue', tt('admin.rem.kpi.overdue', '기한 지남'), 'danger', 'status_error')
         + item('exception', tt('admin.rem.kpi.exception', '예외 적용'), '', 'status_neutral');

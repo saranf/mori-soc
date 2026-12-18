@@ -20,6 +20,7 @@ from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.account_recon import FINDING_KINDS, normalize_account, reconcile
 from mori_soc.services.csv_export import csv_streaming_response
+from mori_soc.services.metrics import pending_account_approvals, z_times
 
 # 계정 수집 설정(ui_settings, schema/008). admin 이 어드민 콘솔에서 조정.
 _COLLECT_ENABLED_KEY = "account_collect_enabled"   # "true"(기본) | "false"
@@ -146,13 +147,18 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             row["asset_linked"] = None if known is None else str(row.get("host_key", "")).strip().lower() in known
         result["ip_list"] = _ip_list()
         result["dormant_days"] = _dormant_days()
+        # 화면이 목록을 세지 않게 서버가 싣는다(J-18). local_privileged = privileged 의 분명한 이름 —
+        # 리포트·대사의 directory_privileged_accounts(디렉터리 계정)와 다른 모집단(D-21)
+        summary = result.setdefault("summary", {})
+        summary["pending_approvals"] = pending_account_approvals(account_approvals)
+        summary["local_privileged"] = summary.get("privileged", 0)
         return result
 
     @app.get("/accounts/overview", tags=["Accounts"])
     def accounts_overview(request: Request) -> dict[str, Any]:
         """접근권한 거버넌스 — findings + 통합 계정 목록 + IP 리스트. admin·security 전용."""
         _require_gov(request)
-        return _overview()
+        return z_times(_overview())
 
     @app.get("/accounts/access-trail", tags=["Accounts"])
     def accounts_access_trail(request: Request, limit: int = 30) -> dict[str, Any]:
@@ -185,7 +191,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     def list_approvals(request: Request) -> dict[str, Any]:
         _require_gov(request)
         items = sorted(account_approvals.values(), key=lambda a: (a.get("username", ""), a.get("kind", "")))
-        return {"approvals": items, "total": len(items)}
+        return {"approvals": items, "total": len(items), "pending": pending_account_approvals(account_approvals)}
 
     @app.post("/accounts/approvals", tags=["Accounts"])
     def add_approval(payload: dict[str, Any], request: Request) -> dict[str, Any]:

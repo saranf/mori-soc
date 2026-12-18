@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -45,8 +46,8 @@ DRAFT_CONTROL = "1.1.1"        # 초안·증적 소스 없음 → 자동 스냅�
 REFERENCE_ONLY_CONTROL = "1.1.2"   # 참고 기록만 있는 통제 → 어디에도 안 센다
 
 # 픽스처에서 손으로 센 기댓값 — build_fixture 의 주석과 짝.
-EXPECTED_GAPS = {"vuln_pending": 2, "exceptions_expiring": 1, "untriaged_alerts": 3, "code_review_pending": 2,
-                 "overdue": 2, "control_pending": 2, "unmapped_assets": 2, "access_uncovered": 4}
+EXPECTED_GAPS = {"vuln_pending": 2, "exceptions_expiring": 1, "untriaged_alerts": 1, "code_review_pending": 1,
+                 "overdue": 2, "control_pending": 2, "unmapped_assets": 2, "access_uncovered": 3}
 EXPECTED_REPORTING = ["fleet", "wazuh", "zabbix", "trivy", "host_log", "ldap", "code_review"]
 EXPECTED_HEALTHY = ["fleet", "zabbix", "ldap", "code_review"]
 
@@ -220,7 +221,7 @@ class MetricInvariantTests(unittest.TestCase):
         self.assertEqual(self._violations("I1"), [])
         d = self.fetch("/dashboard/evidence-gaps")
         self.assertEqual(d["gaps"], EXPECTED_GAPS)
-        self.assertEqual(d["total"], 15)                                     # 2 + 3 + 2 + 2 + 2 + 4
+        self.assertEqual(d["total"], 11)                                     # 2 + 1 + 1 + 2 + 2 + 3
         self.assertNotEqual(d["total"], sum(d["gaps"].values()))             # 8개 전부의 합이 아니다
         outside = [t["key"] for t in d["tiles"] if not t["in_total"]]
         self.assertEqual(outside, ["exceptions_expiring", "overdue"])
@@ -241,9 +242,9 @@ class MetricInvariantTests(unittest.TestCase):
     def test_i2_pending_total_and_difference_to_gap_total(self) -> None:
         self.assertEqual(self._violations("I2"), [])
         p = self.fetch("/compliance/pdca")
-        self.assertEqual(p["pending_sources"], {"control_check": 2, "trivy": 2, "alert": 3, "code_review": 2})
-        self.assertEqual((p["pending_count"], p["overdue_count"]), (9, 2))
-        self.assertEqual(self.fetch("/dashboard/evidence-gaps")["total"] - p["pending_count"], 2 + 4)
+        self.assertEqual(p["pending_sources"], {"control_check": 2, "trivy": 2, "alert": 1, "code_review": 1})
+        self.assertEqual((p["pending_count"], p["overdue_count"]), (6, 2))
+        self.assertEqual(self.fetch("/dashboard/evidence-gaps")["total"] - p["pending_count"], 2 + 3)
 
     # ── I5 — 수집 소스 ────────────────────────────────────────────────────────────────────────────
     def test_i5_reporting_list_equals_collector_table(self) -> None:
@@ -327,7 +328,7 @@ class MetricInvariantTests(unittest.TestCase):
         fetch = http_fetch(make_client(store, repo))
         p = fetch("/compliance/pdca")
         self.assertTrue(p["pending_truncated"])
-        self.assertEqual((len(p["pending_remediations"]), p["pending_count"]), (500, 609))
+        self.assertEqual((len(p["pending_remediations"]), p["pending_count"]), (500, 606))
         self.assertEqual([str(v) for v in metric_invariants.check_all(fetch, ("I1", "I2", "I11"))], [])
 
     # ── D-05 — 준비율 · 취약률은 서버 필드 ────────────────────────────────────────────────────────
@@ -441,38 +442,167 @@ class MetricInvariantTests(unittest.TestCase):
         self.assertTrue(names)
         self.assertLessEqual(names, set(DEFINITIONS))
 
-    # ── part 2 — 아직 다른 도메인의 불변식. 검사를 metric_invariants.CHECKS 에 붙이고 skip 을 지운다 ──────────
-    @unittest.skip("part 2 — I3: summary.overview.critical_vulns/high_vulns == /assets 의 모든 소스 열린 critical/high 수"
-                   " (지금은 assets.trivy.critical=1 · high=2 인데 대시보드는 fleet 포함 critical=2 · high=3);"
-                   " trivy 만 세는 타일은 라벨에 Trivy 를 밝히고 조치 화면 KPI 는 서버 remediation_counts 를 읽는다")
-    def test_i3_critical_high_vulnerabilities_agree(self) -> None: ...
+    # ── I3 — Critical/High 취약점: 모든 소스 vs Trivy ─────────────────────────────────────────────
+    def test_i3_critical_high_vulnerabilities_agree(self) -> None:
+        self.assertEqual(self._violations("I3"), [])
+        ov, a = self.fetch("/dashboard/summary")["overview"], self.fetch("/assets")
+        self.assertEqual((ov["critical_vulns"], ov["high_vulns"]), (2, 3))             # trivy + fleet
+        self.assertEqual((a["trivy"]["critical"], a["trivy"]["high"]), (1, 2))         # trivy 만 — 라벨이 범위를 밝힌다
+        self.assertEqual(a["trivy"]["remediation_counts"],
+                         {"total": 3, "critical": 1, "high": 2, "no_plan": 1, "planned": 0, "overdue": 0,
+                          "exception": 1, "exception_expired": 1})
+        for lang in ("ko", "en"):
+            self.assertIn("Trivy", i18n._DASHBOARD_I18N[lang]["dash.hero.critical_risk"])
+            self.assertIn("Trivy", i18n._DASHBOARD_I18N[lang]["dash.assets.trivy_total"])
+            self.assertIn("Trivy", i18n._ADMIN_I18N[lang]["admin.rem.kpi.critical"])
+        # 조치 화면 KPI 와 조치 상태는 서버 값 — 화면에 상태 판정 함수가 없다(J-23)
+        self.assertIn("remediation_counts", _js("console.js"))
+        self.assertNotIn("remState", _js("ui-kit.js") + _js("console.js") + _js("dashboard.js"))
 
-    @unittest.skip("part 2 — I4: evidence-gaps.gaps.untriaged_alerts <= untriaged_alerts_all, 둘 다 status == 'pending' 기준"
-                   " (픽스처: 타일 3(reviewing 2건 포함) > 전체 미확인 2 → 타일은 1 이 되어야 한다);"
-                   " /alerts 응답 counts.pending == untriaged_alerts_all")
-    def test_i4_untriaged_tile_not_above_triage_screen(self) -> None: ...
+    def test_overdue_follows_one_date_rule(self) -> None:
+        # 기한 당일은 아직 기한 내, 다음 날(UTC)부터 지남 — 계획·예외·호스트 단위 계획 모두 같은 규칙(D-02)
+        from mori_soc.services.metrics import remediation_state
+        today = NOW.date()
+        iso = lambda d: (today + timedelta(days=d)).isoformat()   # noqa: E731
+        self.assertEqual(remediation_state({"plan_text": "p", "plan_target_date": iso(0)}, today), "planned")
+        self.assertEqual(remediation_state({"plan_text": "p", "plan_target_date": iso(-1)}, today), "overdue")
+        self.assertEqual(remediation_state({"exception_until": iso(0) + "T23:00:00+09:00"}, today), "exception")
+        self.assertEqual(remediation_state({"exception_until": iso(-1)}, today), "exception_expired")
+        self.assertEqual(remediation_state({}, today), "no_plan")
 
-    @unittest.skip("part 2 — I6: summary.latest_status[].risk_score == summary.risk_summary[].risk_score =="
-                   " assets.{fleet,zabbix}.hosts[].risk_score == max(/vulnerabilities/risk-summary(소스 필터 없음)"
-                   ".items[hostname].score), assets.trivy.rows[].risk_score 도 같은 값(JS byHost 삭제)")
-    def test_i6_host_risk_score_is_the_same_everywhere(self) -> None: ...
+    # ── I4 — 미트리아지 ───────────────────────────────────────────────────────────────────────────
+    def test_i4_untriaged_tile_not_above_triage_screen(self) -> None:
+        self.assertEqual(self._violations("I4"), [])
+        g, al = self.fetch("/dashboard/evidence-gaps"), self.fetch("/alerts")
+        # 타일 = 미확인(pending) 이면서 높음 이상 1건(a-wazuh-high). 검토 중 2건은 따로, 보통 1건은 전체 미확인에만
+        self.assertEqual((g["gaps"]["untriaged_alerts"], g["untriaged_alerts_all"], g["reviewing_alerts"]), (1, 2, 2))
+        self.assertEqual(al["counts"], {"total": 5, "pending": 2, "reviewing": 2, "resolved": 1})
+        self.assertNotIn("_TRIAGE_BUCKET", _js("dashboard.js"))       # 분류 묶음은 서버 triage_bucket
+        ov = self.fetch("/dashboard/summary")["overview"]
+        self.assertEqual(ov["alerts_24h"], 4)                          # 높음 이상 · 코드 리뷰 제외(D-15)
 
-    @unittest.skip("part 2 — I7: readiness.steps[owners].count == len(readiness.hosts_without_owner) =="
-                   " /assets/scope-coverage.assets_without_owner (픽스처: 5대 — web01 만 담당자 있음, 이미지 제외)")
-    def test_i7_hosts_without_owner_agree(self) -> None: ...
+    # ── I6 — 호스트 위험점수 ──────────────────────────────────────────────────────────────────────
+    def test_i6_host_risk_score_is_the_same_everywhere(self) -> None:
+        self.assertEqual(self._violations("I6"), [])
+        s, a = self.fetch("/dashboard/summary"), self.fetch("/assets")
+        scores = {r["hostname"]: r["risk_score"] for r in s["risk_summary"]}
+        self.assertGreater(scores["web01"], 0)
+        self.assertEqual([r["hostname"] for r in s["risk_summary"]].count("web01"), 1)   # 옛 host_id 와 한 줄(D-16)
+        self.assertEqual({r["hostname"]: r["risk_score"] for r in a["trivy"]["rows"]},
+                         {h: scores[h] for h in ("web01", "db01")})
+        self.assertNotIn("byHost", _js("dashboard.js"))                # 화면에서 다시 계산하던 호스트 위험(J-07)
+        trivy = self.fetch("/vulnerabilities/risk-summary?source=trivy")
+        self.assertEqual((trivy["total"], self.fetch("/vulnerabilities/risk-summary")["total"]), (3, 5))
 
-    @unittest.skip("part 2 — I9: evidence-gaps.gaps.code_review_pending == 레포별 최신 code_review_scan 이벤트의"
-                   " finding_ids 중 high+ 이고 triage 가 resolved 가 아닌 수 (픽스처: org/app 1(cr-a2) + org/empty 0 = 1;"
-                   " 지금은 0건 최신 스캔을 몰라 cr-b1(reviewing)까지 2)")
-    def test_i9_code_review_pending_follows_latest_scan(self) -> None: ...
+    def test_risk_fields_do_not_reach_other_roles(self) -> None:
+        # 위험성 평가는 admin · security 전용 — 새 필드(risk_score · mine)로 새지 않는다
+        from mori_soc.api.routes.auth import _LOGIN_FAILURES
+        _LOGIN_FAILURES.clear()
+        store, repo = build_fixture()
+        env = {"MORI_DEMO_SEED": "0", "MORI_DEMO_MODE": "", "MORI_AUTH_ENABLED": "1", "MORI_ADMIN_USER": "admin",
+               "MORI_ADMIN_PASSWORD": "1234", "MORI_LDAP_ENABLED": "", "MORI_DATABASE_URL": ""}
+        with patch.dict(os.environ, env, clear=False):
+            app = create_app(QueryService(store), state_repo=repo)
+            clients = {}
+            for role in ("admin", "helpdesk", "monitor"):
+                clients[role] = TestClient(app)
+                r = clients[role].post("/auth/login", json={"username": role, "password": "1234"})
+                self.assertEqual(r.status_code, 200, r.text)
+            for role in ("helpdesk", "monitor"):
+                c = clients[role]
+                self.assertEqual(c.get("/vulnerabilities/risk-summary").status_code, 403, role)
+                a, s = c.get("/assets").json(), c.get("/dashboard/summary").json()
+                rows = [*a["fleet"]["hosts"], *a["zabbix"]["hosts"], *a["trivy"]["rows"],
+                        *s["latest_status"], *s.get("risk_summary", [])]
+                self.assertTrue(rows)
+                self.assertEqual({(r.get("risk_score"), r.get("risk_level") or None) for r in rows}, {(None, None)}, role)
+                self.assertNotIn('"score"', json.dumps(a))
+            r = clients["helpdesk"].post("/auth/profile", json={"display_name": "헬프", "assigned_servers": ["DB01"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            mine = clients["helpdesk"].get("/assets").json()["mine"]
+            # 내 서버(db01): 취약점 1건(예외 만료 — 계획이 적혀 있어 조치율의 분자에 든다)
+            self.assertEqual((mine["assets"], mine["vulns_total"], mine["vulns_actioned"], mine["actioned_pct"]), (1, 1, 1, 100))
+            self.assertEqual([(h["hostname"], h["pct"]) for h in mine["hosts"]], [("db01", 100)])
+            self.assertEqual(clients["monitor"].get("/assets").json()["mine"]["assets"], 0)
+            self.assertEqual([str(v) for v in metric_invariants.check_all(http_fetch(clients["admin"]))], [])
 
-    @unittest.skip("part 2 — I10: /admin/audit-log/verify.count == 응답에 추가할 db_rows(ui_audit_log 행 수),"
-                   " source == 'db' 일 때; 통합 로그 total 은 창 한정임을 라벨로")
-    def test_i10_audit_chain_count_equals_db_rows(self) -> None: ...
+    # ── I7 — 담당자 없음 ──────────────────────────────────────────────────────────────────────────
+    def test_i7_hosts_without_owner_agree(self) -> None:
+        self.assertEqual(self._violations("I7"), [])
+        r = self.fetch("/onboarding/readiness")
+        # web01 만 담당자 있음, 컨테이너 이미지(nginx:1.25)는 대상이 아니다
+        self.assertEqual(r["hosts_without_owner"], ["db01", "kim-mac", "log01", "lonely01", "shop-web"])
+        self.assertEqual(self.fetch("/assets/scope-coverage")["assets_without_owner"], 5)
 
-    @unittest.skip("part 2 — I12: 모든 응답을 순회해 시각 필드(*_at · generated_at · *_until · scan_time)가"
-                   r" ^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$ 인지; JS 는 시각 문자열을 slice 하지 않는다")
-    def test_i12_timestamps_are_utc_z(self) -> None: ...
+    # ── I9 — 코드 리뷰 미조치 = 레포별 최신 스캔 ──────────────────────────────────────────────────
+    def test_i9_code_review_pending_follows_latest_scan(self) -> None:
+        self.assertEqual(self._violations("I9"), [])
+        p = self.fetch("/compliance/pdca")
+        rows = [r for r in p["pending_remediations"] if r["source"] == "code_review"]
+        # org/app 최신 스캔의 high 1건(cr-a2). org/empty 는 최신 스캔이 0건이라 옛 cr-b1 은 미조치가 아니다
+        self.assertEqual([r["check_id"] for r in rows], ["cr-a2"])
+        self.assertEqual(self.fetch("/dashboard/evidence-gaps")["gaps"]["code_review_pending"], 1)
+
+        def stale(path: str) -> Any:      # 최신 스캔에 없는 결함이 미조치로 남은 응답
+            if path == metric_invariants.PDCA:
+                return {**p, "pending_remediations": [*p["pending_remediations"], {**rows[0], "check_id": "cr-a1"}],
+                        "pending_truncated": True}
+            return self.fetch(path)
+        got = [str(v) for v in metric_invariants.check_all(stale, ("I9",))]
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("cr-a1", got[0])
+
+    # ── I10 — 감사 로그: 서로 다른 모집단은 서로 다른 라벨 ────────────────────────────────────────
+    def test_i10_audit_counts_are_different_populations_with_different_labels(self) -> None:
+        self.assertEqual(self._violations("I10"), [])
+        scopes = [self.fetch(p)["scope"] for p in ("/admin/audit-log/verify", "/admin/logs?limit=1",
+                                                   "/admin/action-audit-log?limit=1")]
+        self.assertEqual(scopes, ["action_audit", "unified_window", "memory_window"])
+        for lang, chain_word, window_word in (("ko", "행동", "창"), ("en", "action", "window")):
+            chain = i18n._ADMIN_I18N[lang]["admin.log.chain_ok"]
+            window = i18n._ADMIN_I18N[lang]["admin.log.total_window"]
+            self.assertIn(chain_word, chain.lower())
+            self.assertIn(window_word, window)
+            self.assertNotEqual(chain, window)
+        self.assertIn("admin.log.total_window", _js("console.js"))
+
+    # ── I12 — 시각은 UTC Z ────────────────────────────────────────────────────────────────────────
+    def test_i12_timestamps_are_utc_z(self) -> None:
+        self.assertEqual(self._violations("I12"), [])
+        a = self.fetch("/assets")
+        self.assertRegex(a["generated_at"], r"Z$")
+
+        def offset(path: str) -> Any:
+            return {**a, "generated_at": "2026-01-01T09:00:00+09:00"} if path == "/assets" else self.fetch(path)
+        got = [str(v) for v in metric_invariants.check_all(offset, ("I12",))]
+        self.assertEqual(len(got), 1, got)
+        # 화면은 시각 문자열을 잘라 날짜를 만들지 않는다 — MoriUI.day()/fmtTime() 을 거친다
+        raw_slice = re.compile(r"_(at|until|date|time)(\s*\|\|\s*''\))?\.slice\(0, ?10\)")
+        for name in ("dashboard.js", "console.js", "overview.js"):
+            self.assertIsNone(raw_slice.search(_js(name)), name)
+
+    # ── 운영 점검 진입점(scripts/mori-consistency-check.sh 가 부르는 run/main) ───────────────────
+    def test_checker_entry_exit_codes(self) -> None:
+        out = io.StringIO()
+        self.assertEqual(metric_invariants.run(self.fetch, out=out), 0)
+        self.assertRegex(out.getvalue(), r"^OK 15 invariants consistent \(I1 .* D-05\)\n$")
+
+        gaps = self.fetch(metric_invariants.GAPS)
+        out = io.StringIO()
+        code = metric_invariants.run(
+            lambda p: {**gaps, "total": gaps["total"] + 1} if p == metric_invariants.GAPS else self.fetch(p), out=out)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 1)
+        self.assertTrue(lines and all(x.startswith("VIOLATION I") or x.startswith("VIOLATION D-") for x in lines), lines)
+        self.assertIn(f"VIOLATION I1: total vs sum of in_total tiles: {gaps['total'] + 1} != {gaps['total']}", lines)
+
+        def down(path: str) -> Any:
+            raise metric_invariants.CheckerError("connection refused")
+        out = io.StringIO()
+        self.assertEqual(metric_invariants.run(down, out=out), 2)
+        self.assertTrue(out.getvalue().startswith("ERROR "))
+        with patch("sys.stdout", io.StringIO()):
+            self.assertEqual(metric_invariants.main(["--base-url", "http://127.0.0.1:9", "--timeout", "2"]), 2)
 
 
 if __name__ == "__main__":

@@ -43,7 +43,8 @@ def register_audit(ctx: RouteContext) -> None:
         logs = list(reversed(action_audit_log))
         if username:
             logs = [e for e in logs if e["username"] == username]
-        return {"logs": logs[:limit], "total": len(logs)}
+        # scope: 이 total 은 메모리에 둔 최근 창(≤2000건)의 수 — 체인 검증 건수(/admin/audit-log/verify.count)와 다른 모집단
+        return {"logs": logs[:limit], "total": len(logs), "scope": "memory_window"}
 
     @app.post("/admin/action-audit-log", tags=["Admin"])
     def record_action_audit(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -199,7 +200,9 @@ def register_audit(ctx: RouteContext) -> None:
             ]
         events.sort(key=lambda e: e["ts"], reverse=True)
         total = len(events)
-        return {"logs": events[: max(0, limit)], "total": total, "categories": _LOG_CATEGORIES}
+        # scope: total 은 출처별 최근 창을 합친 수(DB 전체 건수가 아니다) — 체인 검증 건수와 비교하지 않는다(D-20 · I10)
+        return {"logs": events[: max(0, limit)], "total": total, "categories": _LOG_CATEGORIES,
+                "scope": "unified_window"}
 
 
 __all__ = ["register_audit"]

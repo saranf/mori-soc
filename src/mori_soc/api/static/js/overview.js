@@ -174,7 +174,7 @@
       U.table(el, [
         hostNameCol(),
         riskCol(),
-        { key: 'alert_count_24h', label: col('alerts_24h', '경보 24h'), num: true, sortable: true },
+        { key: 'alert_count_24h', label: col('alerts_24h', '경보 24h (전체 심각도)'), num: true, sortable: true },
         { key: 'critical_alert_count_24h', label: col('crit_alerts', '치명 경보'), num: true },
         { key: 'high_alert_count_24h', label: col('high_alerts', '높음 경보'), num: true },
         // .ov-vsum — 콘솔은 숫자 뒤 (치명 n · 높음 n) 를 한 줄로 (console.css)

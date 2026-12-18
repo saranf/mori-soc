@@ -978,6 +978,10 @@ def register_sources(ctx: RouteContext) -> None:
             events = [e for e in events if e.get("host_id") == host]
         if delta:
             events = [e for e in events if e.get("delta_type") == delta]
+        if delta == "code_review_scan":
+            # findings_count(늘 정수) · findings_vary(같은 입력인데 결과가 다름)는 서버가 정한다(J-20)
+            from mori_soc.services.metrics import scan_event_rows
+            events = scan_event_rows(events)
         events = events[:capped]
         return {"source": "evidence", "count": len(events), "events": events}
 
