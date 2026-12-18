@@ -165,7 +165,9 @@ class InMemoryRepository(BaseRepository):
             hostname=incoming.hostname or existing.hostname,
             platform=incoming.platform or existing.platform,
             primary_ip=incoming.primary_ip or existing.primary_ip,
-            status=incoming.status if incoming.status != "unknown" else existing.status,
+            # unknown 은 상태의 출처(status_authoritative)가 말할 때만 덮어쓴다 — Postgres 와 같은 규칙
+            status=(incoming.status if incoming.status != "unknown" or incoming.status_authoritative
+                    else existing.status),
             risk_score=max(existing.risk_score, incoming.risk_score),
             first_seen_at=_min_dt(existing.first_seen_at, incoming.first_seen_at),
             last_seen_at=_max_dt(existing.last_seen_at, incoming.last_seen_at),

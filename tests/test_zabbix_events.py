@@ -91,11 +91,15 @@ class ZabbixEventCollectorApiTests(unittest.TestCase):
         with patch.object(collector, "_api_call", side_effect=fake_api_call):
             records = collector._collect_api()
 
-        self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "trigger.get"])
+        self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "problem.get", "trigger.get"])
+        self.assertEqual(calls[1][1]["selectInterfaces"], ["ip", "available", "type"])   # type 으로 에이전트 인터페이스를 가린다
+        self.assertNotIn("recent", calls[2][1])   # 열린 문제 먼저 — 최근 해결분이 limit 을 채워도 잘리지 않게
+        self.assertIs(calls[3][1]["recent"], True)
         self.assertEqual(calls[1][1]["hostids"], ["20084"])   # id 목록 → 묶음 상세 조회(한도에 잘리지 않음)
         self.assertNotIn("selectHosts", calls[2][1])
-        self.assertEqual(calls[3][1]["triggerids"], ["99001"])
-        self.assertEqual(calls[3][1]["selectHosts"], ["hostid", "host", "name"])
+        self.assertEqual(calls[4][1]["triggerids"], ["99001"])
+        self.assertEqual(calls[4][1]["selectHosts"], ["hostid", "host", "name"])
+        self.assertEqual(len(records), 2)   # 두 problem.get 이 같은 문제를 줘도 한 번만
         self.assertEqual(records[1].record_type, "problem")
         self.assertEqual(records[1].host_aliases[0], "srv-01")
         self.assertIn("srv-01", records[1].host_aliases)
@@ -286,6 +290,19 @@ class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
         self.assertEqual(self._status(("0", self.FRESH), ("abc", self.FRESH)), "unknown")
         self.assertEqual(self._status(("0", self.FRESH), ("0", self.OLD)), "unknown")
         self.assertEqual(self._status(("0", self.FRESH), ("0", self.FRESH)), "online")
+
+    def test_future_clock_is_unknown_not_online_or_offline(self) -> None:
+        future = str(int(self.NOW.timestamp()) + 86400)          # 24시간 미래 — 시계 어긋남
+        self.assertEqual(self._status(("0", future)), "unknown")
+        self.assertEqual(self._status(("2", future)), "unknown")
+        near = str(int(self.NOW.timestamp()) + 120)              # 허용 오차(300초) 안
+        self.assertEqual(self._status(("0", near)), "online")
+
+    def test_numeric_zero_failed_step_is_success(self) -> None:
+        collector = ZabbixEventCollector()
+        for value, want in ((0, "online"), ("0", "online"), (2, "offline"), ("", "unknown"), (None, "unknown")):
+            payload = {"web_scenarios": [{"failed_step": value, "lastclock": int(self.FRESH)}]}
+            self.assertEqual(collector._web_scenario_status(payload, now=self.NOW), want, repr(value))
 
     def test_freshness_limit_is_configurable(self) -> None:
         collector = ZabbixEventCollector(web_scenario_stale_seconds=30)

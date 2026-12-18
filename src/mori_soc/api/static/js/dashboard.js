@@ -970,7 +970,7 @@
         && (!q || `${a.hostname || ''} ${a.host_id || ''} ${a.message || ''} ${a.source || ''}`.toLowerCase().includes(q)));
       const countEl = document.getElementById('triage_count');
       if (countEl) countEl.textContent = (q || _triageFilter) ? `${rows.length} / ${_triageAlerts.length}` : '';
-      const empty = _triageAlerts.length ? tt('dash.triage.no_match', '조건에 맞는 경보가 없습니다') : tt('dash.dyn.alerts_empty', '최근 7일 경보 없음');
+      const empty = _triageAlerts.length ? tt('dash.triage.no_match', '조건에 맞는 경보가 없습니다') : tt('dash.dyn.alerts_empty', '최근 7일 경보 · 열린 문제 없음');
       if (!_triageGrid) {
         _triageGrid = MoriUI.table(triageTableEl, _triageColumns(), {
           rows, empty, emptyIcon: _triageAlerts.length ? 'search' : 'check', caption: tt('dash.card.triage', '알림 분류'), rowKey: 'alert_id', mobile: 'cards',
@@ -1647,7 +1647,7 @@
         ${row(tt('dash.mine.category', '분류'), txt(h.category))}
         ${h.isms_control ? row(tt('dash.dyn.lbl.isms_control', 'ISMS-P 통제'), txt(h.isms_control)) : ''}
         ${h.iso27001_control ? row('ISO 27001', txt(h.iso27001_control)) : ''}
-        ${h.latest_metric ? row(tt('dash.dyn.lbl.latest_metric', '최근 메트릭'), escapeHtml(h.latest_metric) + ': ' + txt(h.latest_value)) : ''}
+        ${h.latest_metric ? row(tt('dash.dyn.lbl.latest_metric', '최근 메트릭'), escapeHtml(tt('dash.metric.' + h.latest_metric, h.latest_metric)) + ': ' + txt(tt('dash.metric.' + h.latest_metric + '.' + h.latest_value, h.latest_value))) : ''}
         ${row(tt('dash.dyn.lbl.status', '상태'), U.statusBadge('host', h.status || 'unknown', { small: true }))}
         ${row('IP', `<span class="mono">${txt(h.primary_ip)}</span>`)}
         ${row(tt('dash.dyn.lbl.owner_team', '담당자 / 팀'), `${escapeHtml(ownerLabel)} <button type="button" class="ui-btn sm" data-host-edit>${escapeHtml(tt('dash.dyn.edit_btn', '수정'))}</button>`)}
@@ -5875,7 +5875,7 @@
     const _GAP_TILES = [   // [키, i18n 키, 한국어, 이동, 톤(건수 > 0 일 때)]
       ['vuln_pending', 'dash.gap.vuln', '조치 안 된 Critical/High', 'compliance', 'danger'],
       ['exceptions_expiring', 'dash.gap.exc', '예외 만료 D-7 이내', 'assets', 'warning'],
-      ['untriaged_alerts', 'dash.gap.alert', '미트리아지 경보 (높음 이상·7일)', 'triage', 'warning'],
+      ['untriaged_alerts', 'dash.gap.alert', '미트리아지 경보 (높음 이상 · 7일 + 열린 문제)', 'triage', 'warning'],
       ['code_review_pending', 'dash.gap.code_review', '미조치 코드 보안 리뷰 (높음 이상)', 'compliance', 'warning'],   // 트리아지 비노출 — 심사 준비 › 코드 리뷰(B6)
       ['overdue', 'dash.gap.overdue', '조치 기한 초과', 'compliance', 'danger'],
       ['unmapped_assets', 'dash.gap.unmapped', '미매핑 자산 (자산 대사)', 'assets', 'warning'],
@@ -5895,7 +5895,7 @@
       if (tsEl && data.generated_at) tsEl.textContent = tt('dash.gap.updated', '기준 ') + formatTime(data.generated_at);
       box.innerHTML = '<div class="ui-kpis sm">' + _GAP_TILES.map(([k, key, ko, tab, tone]) => {
         const n = Number(g[k] || 0);
-        // 미트리아지 타일은 높음 이상 · 7일만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
+        // 미트리아지 타일은 높음 이상 · 7일 + 열린 문제만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
         const sub = (k === 'untriaged_alerts' && typeof data.untriaged_alerts_all === 'number')
           ? U.t('dash.gap.alert_all', '전체 미확인 {n}건', { n: data.untriaged_alerts_all }) : '';
         const label = tt(key, ko) + (outside.has(k) ? ' ' + tt('dash.gap.not_in_total', '(합계 제외)') : '');

@@ -119,7 +119,9 @@ class PostgresRepository(BaseRepository):
                         hostname = COALESCE(EXCLUDED.hostname, hosts.hostname),
                         platform = COALESCE(EXCLUDED.platform, hosts.platform),
                         primary_ip = COALESCE(EXCLUDED.primary_ip, hosts.primary_ip),
-                        status = CASE WHEN EXCLUDED.status = 'unknown' THEN hosts.status ELSE EXCLUDED.status END,
+                        -- unknown 은 상태의 출처(status_authoritative)가 말할 때만 덮어쓴다 — 인메모리와 같은 규칙
+                        status = CASE WHEN EXCLUDED.status = 'unknown' AND NOT %s::boolean
+                                      THEN hosts.status ELSE EXCLUDED.status END,
                         risk_score = GREATEST(hosts.risk_score, EXCLUDED.risk_score),
                         first_seen_at = CASE
                             WHEN hosts.first_seen_at IS NULL THEN EXCLUDED.first_seen_at
@@ -142,6 +144,7 @@ class PostgresRepository(BaseRepository):
                         entity.risk_score,
                         entity.first_seen_at,
                         entity.last_seen_at,
+                        entity.status_authoritative,
                     ),
                 )
                 return

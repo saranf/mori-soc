@@ -116,6 +116,9 @@ class RouteContext:
     persist_catalog_edit: Optional[Callable[[str], None]] = None
     delete_catalog_edit: Optional[Callable[[str], None]] = None
     persist_control_evidence: Optional[Callable[[str], None]] = None
+    # 데이터 정리(부팅 자동 실행 · admin API 공용): (user, apply) → 결과 dict. 해당 라우트 모듈이 등록한다.
+    reclassify_unmapped_evidence: Optional[Callable[[str, bool], dict[str, Any]]] = None
+    mark_duplicate_vulnerabilities: Optional[Callable[[str, bool], dict[str, Any]]] = None
     delete_control_evidence: Optional[Callable[[str], None]] = None
     persist_personal_data_flow: Optional[Callable[[str], None]] = None
     delete_personal_data_flow: Optional[Callable[[str], None]] = None

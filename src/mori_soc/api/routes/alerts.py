@@ -46,7 +46,7 @@ def register_alerts(ctx: RouteContext) -> None:
     def alerts_list(request: Request, days: int = 7) -> dict[str, Any]:
         ctx.require_tab(request, "triage", detail="경보 목록은 분류 탭 권한이 있는 사용자만 볼 수 있습니다.")
         # 분류 화면은 30초마다 다시 부른다 — 전체 이력이 아니라 최근 N일(기본 7, 최대 90)과
-        # 아직 검토 중인 알림만 보낸다(수만 건이 쌓여도 응답 크기가 일정).
+        # 아직 검토 중인 알림, 원천(Zabbix)에서 아직 열린 문제만 보낸다(수만 건이 쌓여도 응답 크기가 일정).
         # code_review 는 통제 카탈로그/코드리뷰 증적에서 다루는 정적 코드 결함이라
         # 운영 경보(Zabbix·Wazuh 등) 중심의 Alert Triage 에는 노출하지 않는다.
         # 모집단·버킷·건수는 지표 스냅샷(triage_view) — 화면은 counts 와 행의 triage_bucket 을 그대로 쓴다(J-07).

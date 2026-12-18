@@ -427,6 +427,20 @@ class MetricInvariantTests(unittest.TestCase):
         by_name = {h["hostname"]: h["status"] for h in report["hosts"]}
         self.assertEqual(by_name["log01"], "stale")
 
+    def test_fresh_vulnerability_source_does_not_keep_a_host_online(self) -> None:
+        from types import SimpleNamespace
+
+        from mori_soc.services.metrics import effective_host_status
+        hosts = [Host("h1", "web", status="online"), Host("h2", "scan-only", status="online")]
+        alias = lambda src, hid: SimpleNamespace(source=src, host_id=hid)   # noqa: E731
+        store = SimpleNamespace(hosts=hosts, host_aliases=[alias("zabbix", "h1"), alias("trivy", "h1"), alias("trivy", "h2")])
+        row = lambda src, stale: {"source": src, "last_sync_at": "x", "is_stale": stale}   # noqa: E731
+        # Zabbix(가용성) 오래됨 + Trivy(취약점) 최신 → stale. 가용성 소스가 없는 호스트는 연결된 소스 전체로 본다.
+        self.assertEqual(effective_host_status(store, [row("zabbix", True), row("trivy", False)]),
+                         {"h1": "stale", "h2": "online"})
+        self.assertEqual(effective_host_status(store, [row("zabbix", False), row("trivy", True)]),
+                         {"h1": "online", "h2": "stale"})
+
     # ── 정의(툴팁) ────────────────────────────────────────────────────────────────────────────────
     def test_definitions_reach_both_pages_in_both_languages(self) -> None:
         hangul = re.compile(r"[가-힣]")

@@ -278,7 +278,7 @@ def register_compliance(ctx: RouteContext) -> None:
         # 예외 만료 임박(아직 공백 아님)은 합계 밖이다. pending_total = 심사 준비 "미조치 합계"(= total − 미매핑 − 접속기록).
         return {"generated_at": _isoformat(snap.now), "gaps": dict(g.gaps), "tiles": g.tiles,
                 "untriaged_alerts_all": g.untriaged_alerts_all, "total": g.total,
-                # 검토 중인 높음 이상 경보(최근 7일) — 미트리아지 타일·미조치 합계에 넣지 않고 따로 싣는다(D-07)
+                # 검토 중인 높음 이상 경보(최근 7일 + 원천에서 열린 문제) — 미트리아지 타일·미조치 합계에 넣지 않고 따로 싣는다(D-07)
                 "reviewing_alerts": snap.alerts.reviewing_high_7d,
                 "pending_total": g.pending_total}, snap
 
@@ -1412,12 +1412,14 @@ def register_compliance(ctx: RouteContext) -> None:
         apply 는 JSON boolean 만 받는다("false" 같은 문자열은 400).
         """
         ctx.require_role(request, {"admin"}, detail="증적 재분류는 admin 전용입니다.")
-        user = ctx.session_username(request) or "admin"
-        targets = unmapped_snapshot_records(ctx.control_evidence or {}, _merged_catalog())
         apply = (payload or {}).get("apply", False)
         if not isinstance(apply, bool):
             raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
-        if apply:
+        return _reclassify_unmapped(ctx.session_username(request) or "admin", apply)
+
+    def _reclassify_unmapped(user: str, apply: bool) -> dict[str, Any]:
+        targets = unmapped_snapshot_records(ctx.control_evidence or {}, _merged_catalog())
+        if apply and targets:
             now = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             for rec in targets:
                 classify_as_reference(rec, by=user, reason="증적 소스 없는·draft 통제의 자동 스냅샷", at=now)
@@ -1428,6 +1430,8 @@ def register_compliance(ctx: RouteContext) -> None:
         controls = sorted({str(r.get("control_id")) for r in targets})
         return {"apply": apply, "count": len(targets), "controls": controls,
                 "ids": [r.get("id") for r in targets][:500]}
+
+    ctx.reclassify_unmapped_evidence = _reclassify_unmapped
 
     _snap_busy = threading.Lock()
 

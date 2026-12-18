@@ -22,6 +22,9 @@ class Host:
     risk_score: int = 0  # 쓰지 않는 옛 칸(늘 0) — 화면의 위험점수는 읽을 때 risk_assessment.host_risk_scores 로 계산한다
     first_seen_at: datetime | None = None
     last_seen_at: datetime | None = None
+    # 쓰기 힌트(저장 안 함): 이 레코드가 상태의 출처(예: Zabbix host.get)다 → status 가 unknown 이어도 저장된 값을
+    # 덮어쓴다. 기본(False)은 상태를 모르는 소스(Trivy · Fleet 질의 · 경보)의 unknown 이 기존 상태를 지우지 않게 한다.
+    status_authoritative: bool = False
 
 
 @dataclass(slots=True)

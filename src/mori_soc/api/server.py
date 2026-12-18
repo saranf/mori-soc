@@ -2317,6 +2317,27 @@ The 3×3 methodology (Impact × Likelihood) is the general risk assessment appro
     from mori_soc.api.routes.onboarding import register_onboarding
     register_onboarding(ctx)
 
+    # ── 부팅 데이터 정리 ───────────────────────────────────────────────────────
+    # 예전 버그가 남긴 데이터(증적 소스 없는 통제의 자동 스냅샷 · Trivy 재스캔 중복 행)를 부팅 때마다 표시한다.
+    # 삭제 없음 · 멱등 · 감사 로그에 system 으로 남는다. 판정은 admin API(dry-run)와 같은 함수. 끄려면 MORI_BOOT_DATA_CLEANUP=false.
+    def _boot_data_cleanup() -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name, fn in (("evidence_reclassified", ctx.reclassify_unmapped_evidence),
+                         ("vulnerability_duplicates_marked", ctx.mark_duplicate_vulnerabilities)):
+            try:
+                out[name] = fn("system", True)["count"] if fn else 0
+            except Exception as exc:  # 정리 실패가 부팅을 막지 않게
+                out[name] = None
+                logger.warning("[boot-cleanup] %s failed: %s", name, exc)
+        logger.info("[boot-cleanup] %s", out)
+        return out
+
+    app.state.boot_data_cleanup = _boot_data_cleanup
+    from mori_soc._env import env_flag
+    if service is None and os.getenv("MORI_DATABASE_URL", "").strip() and env_flag("MORI_BOOT_DATA_CLEANUP", True):
+        # 프로세스마다 돈다 — 증적은 각 프로세스 메모리에도 반영돼야 하고, 두 정리 모두 멱등이다.
+        threading.Thread(target=_boot_data_cleanup, name="mori-boot-cleanup", daemon=True).start()
+
     return app
 
 

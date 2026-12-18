@@ -108,6 +108,7 @@ class EnvelopeEntityMapper:
                 status=status,  # type: ignore[arg-type]
                 first_seen_at=envelope.observed_at,
                 last_seen_at=envelope.observed_at,
+                status_authoritative=normalized.get("status_authoritative") is True,
             )
         ]
         records.extend(self._build_alias_records(host_id, aliases, envelope.source, envelope.observed_at))

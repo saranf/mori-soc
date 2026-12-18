@@ -155,7 +155,7 @@ def check_i13(get: Fetch) -> list[str]:
 
 
 def check_i14(get: Fetch) -> list[str]:
-    """보고 소스가 모두 오래된(stale) 호스트는 온라인으로 세지 않는다. 호스트 수는 대시보드 = 자산 화면."""
+    """가용성 소스(없으면 보고 소스 전체)가 모두 오래된(stale) 호스트는 온라인으로 세지 않는다. 호스트 수는 대시보드 = 자산 화면."""
     s, a, out = get(SUMMARY), get(ASSETS), []
     ov, rows = s["overview"], s["source_coverage"]
     tracked = {r["source"] for r in rows if r["last_sync_at"]}
@@ -163,8 +163,9 @@ def check_i14(get: Fetch) -> list[str]:
     listed = s["overview_details"]["total_hosts"]
     for h in [*listed, *a["fleet"]["hosts"], *a["zabbix"]["hosts"]]:
         mine = set(h["sources"]) & tracked
+        mine = (mine & {"zabbix", "fleet"}) or mine   # 가용성 소스가 있으면 그것만 본다(metrics.AVAILABILITY_SOURCES)
         if h["status"] == "online" and mine and mine <= stale:
-            out.append(f"host {h['hostname']} is online but every reporting source is stale: {sorted(mine)}")
+            out.append(f"host {h['hostname']} is online but every availability source is stale: {sorted(mine)}")
     _eq(out, "overview.total_hosts vs host list", ov["total_hosts"], len(listed))
     for field, status in (("online_hosts", "online"), ("offline_hosts", "offline"), ("stale_hosts", "stale")):
         _eq(out, f"overview.{field} vs host list", ov[field], sum(1 for h in listed if h["status"] == status))

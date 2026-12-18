@@ -92,6 +92,17 @@ class RouteTests(unittest.TestCase):
         self.assertEqual((done["apply"], done["count"], done["controls"]), (True, 1, ["1.1.1"]))
         self.assertNotEqual(self._stored(), before)
 
+    def test_boot_cleanup_reclassifies_as_system_and_is_idempotent(self) -> None:
+        self.assertEqual(self.c.get("/compliance/pdca").json()["controls_with_evidence"], 2)
+        out = self.c.app.state.boot_data_cleanup()
+        self.assertEqual(out["evidence_reclassified"], 1)
+        self.assertEqual(self.c.get("/compliance/pdca").json()["controls_with_evidence"], 1)
+        self._assert_hashes_match()
+        (rec,) = [r for r in self._stored().values() if r["control_id"] == "1.1.1"]
+        self.assertEqual((rec["classification"], rec["classification_history"][0]["by"]), ("reference", "system"))
+        self.assertEqual(self.c.app.state.boot_data_cleanup()["evidence_reclassified"], 0)   # 멱등
+        self.assertEqual(len(rec["classification_history"]), 1)
+
     def test_reclassify_preserves_record_and_hash(self) -> None:
         before = self._stored()
         self._assert_hashes_match()

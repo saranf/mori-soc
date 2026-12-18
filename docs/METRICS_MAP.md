@@ -429,6 +429,10 @@ I12 위반 목록
 - 규칙 함수(한 곳): `day_of`(날짜 경계) · `effective_action`(호스트 단위 계획 · 예외 적용) · `remediation_state` · `triage_bucket` · `latest_code_review_findings` · `scan_event_rows` · `is_my_asset` · `to_z` / `z_times`(응답 시각 형식).
 - 리포트(`services/reports.py`)의 모든 빌더는 `metrics=` 로 같은 스냅샷을 받는다(`generate_report(report_type, service, metrics=None)`).
 - 리포트 QA(N4~N7)에서 더한 도메인: `vuln_period`(최근 `VULN_PERIOD_DAYS`=30일의 신규 · 해결 취약점, 재스캔 중복 행 제외 · `duplicates_excluded`) · `directory`(디렉터리 계정 행 + 특권 판정, `directory_rows`) · `accounts`(서버 · PC 로컬 계정 대사 — 계정 탭 라우트와 같은 `account_governance`). 스냅샷 입력에 `host_accounts` · `account_approvals` 가 늘었다. 리포트의 새 표시 문구는 "한국어 / English" 한 줄(`reports.UTC_NOTE` · `NOT_CONFIGURED` · `RESOLVED_IN_PERIOD` · `SECTION_*`), CSV 의 시각 열 머리는 `(UTC)`, PDF 는 머리말에 "모든 시각 UTC / All times UTC".
+- QA N12 · N13(Zabbix)에서 바뀐 정의:
+  - 호스트 상태의 출처: Zabbix 호스트 레코드만 `Host.status_authoritative`(쓰기 힌트 · 저장 안 함)로 저장된 상태를 unknown 으로도 덮어쓴다. 그 밖의 소스(Trivy · Fleet 질의 · 경보)가 쓰는 unknown 은 기존 상태를 지우지 않는다(`repositories/memory.py:_save_host` · `postgres.py` hosts upsert — 같은 규칙). `effective_host_status` 와 상태 값(online · offline · unknown · stale) · I14 는 그대로.
+  - Zabbix 상태 판정(`collectors/zabbix_events.py:_host_status_and_metric`): 감시 꺼짐 → offline / 에이전트(인터페이스 type 1 + `active_available`) 하나라도 불가 → offline, 아니면 하나라도 가능 → online / 에이전트 정보가 없으면 SNMP · IPMI · JMX 인터페이스 / 그것도 없으면 웹 시나리오(ok → online · failed → offline · stale) / 모두 없으면 unknown. 호스트당 관측 1건의 `metric_name` 이 그 근거다(`zabbix_agent_status` · `zabbix_interface_status` · `zabbix_web_scenario_status`) — `/assets` `zabbix.hosts[].latest_metric / latest_value`.
+  - 열린 문제(`M.is_open_problem`): `source ∈ STATEFUL_ALERT_SOURCES`(= zabbix) 이고 `resolved_at` 이 없는 경보. `triage_view` 모집단 = 최근 N일 **또는** 검토 중 **또는** 열린 문제. 따라서 G01~G04 · A09(`gaps.untriaged_alerts`) · A10(`untriaged_alerts_all`) · C05 의 경보 항(`pending_sources.alert`) · `reviewing_alerts` 가 7일보다 오래된 열린 Zabbix 문제를 포함한다. 필드 이름의 `_7d` 는 호환으로 남겼다. "24h 경보"(A04 · B10) · 호스트별 24h · 월간 30일은 발생 건수라 창 그대로. I4 그대로 성립.
 - 운영 점검: `scripts/mori-consistency-check.sh` → `metric_invariants.main()`(`http_fetcher` — 로그인 POST 한 번, 나머지 GET · 표준 라이브러리만). 종료 코드 0 일치 / 1 위반 / 2 접속 실패. 사용법은 `docs/GETTING_STARTED.md` §5-1.
 
 ## 5. 확인하지 못한 것
@@ -526,7 +530,7 @@ JS 에 남긴 표시 규칙(값을 만들지 않는 것): 톤 임계(J-06 · J-1
 | I11 | 잠금 | `check_i11`. |
 | I12 | 잠금 · 한계 있음 | `check_i12`: 지표 응답 17개(리포트 5종 포함)의 `*_at` · `*_until` · `*_time` · `*_date` · `generated_at` · `last_run` 이 UTC `…Z`(날짜만인 값은 날짜 그대로). 서버는 응답을 낼 때만 바꾼다(`M.z_times`) — 저장된 기록은 해시 대상이라 그대로. JS 는 시각 문자열을 자르지 않는다(`MoriUI.day`). **문서화된 한계**: `/evidence`(저장 기록 원문) · `/admin/logs`(출처별 원문 시각) · 접속 발자취(`loki_client` 의 시간대 없는 문자열) · `change_report` 와 통합 로그의 문자열 기간 비교는 범위 밖. |
 | I13 | 잠금 | `evidence-freshness.integrity.hash_mismatches` 가 비어 있음. |
-| I14 | 잠금 | `check_i14`. |
+| I14 | 잠금 | `check_i14`. 온라인 호스트의 stale 판정은 가용성 소스(`M.AVAILABILITY_SOURCES` = zabbix · fleet)의 신선도만 본다 — Trivy 등 다른 소스가 최신이어도 가용성 소스가 모두 오래됐으면 stale. 가용성 소스가 없는 호스트는 연결된 소스 전체. |
 | I15 | 잠금 | `check_i15`: 계정 탭 요약(`accounts` · `privileged` · `counts`) = 계정/권한 리포트의 로컬 계정 구획(요약 · 행 수 · 행별 이상 판정) = 월간 리포트 `identity.local_*`. 디렉터리 특권 계정 수 = 리포트 행 수 = 월간 리포트. 계정 열람 역할로 점검(다른 역할의 월간 리포트에는 `local_*` 가 없다). |
 | D-05 | 잠금 | `check_rates`. |
 

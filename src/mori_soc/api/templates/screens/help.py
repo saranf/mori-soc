@@ -32,6 +32,7 @@ def help_templates_html() -> str:
         + _tpl("triage", _sec("dash.help.this_screen", "dash.card.triage.help"), _NAV)
         + _tpl("incidents", _sec("dash.help.this_screen", "dash.card.incidents.sub"), _NAV)
         + _tpl("assets", _sec("dash.help.this_screen", "dash.assets.row_hint"), _NAV,
+               _sec("dash.host.status_help_t", "dash.host.status_help"),
                _sec("dash.help.risk_basis_t", "dash.risk.basis_note"), _sec("dash.host.remed_help_t", "dash.host.remed_help"))
         + _tpl("compliance", _sec("dash.pdca.criteria", "dash.compliance.sub", "criteria"),
                _sec("dash.fresh.btn", "dash.fresh.help", "fresh"), _sec("dash.sample.btn", "dash.sample.help", "sample"),
