@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import (
     _query_csv_filename,
     build_dashboard_payload,
@@ -43,6 +44,7 @@ def register_query(ctx: RouteContext) -> None:
 
     @app.post("/query")
     def query(payload: dict[str, Any], http_request: Request, format: str = "json") -> Any:
+        format = require_format(format, "json", "csv")   # 질의를 실행하기 전에 거른다
         try:
             request = build_query_request(payload)
         except ValueError as exc:
@@ -63,8 +65,6 @@ def register_query(ctx: RouteContext) -> None:
                 media_type="text/csv; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             )
-        if format != "json":
-            raise HTTPException(status_code=400, detail="format must be either json or csv")
         return response.to_dict()
 
     @app.post("/interpret")

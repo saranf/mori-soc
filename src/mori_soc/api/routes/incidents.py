@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.csv_export import csv_streaming_response
@@ -26,9 +27,18 @@ def register_incidents(ctx: RouteContext) -> None:
     _get_session_username = ctx.get_session_username
     _persist_incident = ctx.persist_incident
 
+    def _ledger(actor: str, action: str, incident: dict[str, Any], what: str) -> None:
+        """인시던트 변경을 해시체인 원장에도 남긴다 — 이력(ui_incidents)은 고칠 수 있는 표라 그것만으로는 변조를 못 잡는다.
+
+        노트 본문은 넣지 않는다(원장은 지울 수 없다 — 개인정보·민감 내용이 영구히 남지 않게 식별자와 길이만).
+        """
+        if ctx.log_action:
+            ctx.log_action(actor, action, f"{str(incident.get('incident_id', ''))[:8]} {what}")
+
     @app.get("/incidents", tags=["Incidents"])
     def incidents_list(request: Request, date_from: str = "", date_to: str = "", search: str = "", format: str = "json") -> Any:
         ctx.require_tab(request, "incidents", detail="사고 목록은 사고 탭 권한이 있는 사용자만 볼 수 있습니다.")
+        format = require_format(format, "json", "csv")
         all_items = list(incidents.values())
         # Date filtering on created_at
         if date_from:
@@ -128,6 +138,7 @@ def register_incidents(ctx: RouteContext) -> None:
         }
         incidents[incident["incident_id"]] = incident
         _persist_incident(incident["incident_id"])
+        _ledger(incident["history"][0]["analyst"], "INCIDENT_CREATE", incident, title)
         return incident
 
     @app.patch("/incidents/{incident_id}", tags=["Incidents"])
@@ -139,6 +150,7 @@ def register_incidents(ctx: RouteContext) -> None:
         valid_statuses = {"open", "investigating", "resolved", "closed"}
         now_str = _isoformat(datetime.now(tz=timezone.utc))
         actor = ctx.actor(request, payload.get("actor"))
+        history_before = len(incident.get("history") or [])
         if "status" in payload:
             new_status = payload["status"]
             if new_status not in valid_statuses:
@@ -184,6 +196,13 @@ def register_incidents(ctx: RouteContext) -> None:
             incident["alert_ids"] = list(payload["alert_ids"] or [])
         incident["updated_at"] = now_str
         _persist_incident(incident_id)
+        # 이번 요청이 이력에 더한 변경(상태·담당자·조치자)만 원장에 — 바뀐 것이 없으면 남기지 않는다.
+        changes = []
+        for h in (incident.get("history") or [])[history_before:]:
+            kind = str(h.get("event", "")).replace("_changed", "")
+            changes.append(f"{kind}: {h.get(f'from_{kind}', '') or '-'}→{h.get(f'to_{kind}', '') or '-'}")
+        if changes:
+            _ledger(actor, "INCIDENT_UPDATE", incident, ", ".join(changes))
         return incident
 
     @app.post("/incidents/{incident_id}/notes", tags=["Incidents"])
@@ -204,6 +223,7 @@ def register_incidents(ctx: RouteContext) -> None:
         incident["notes"].append(note)
         incident["updated_at"] = note["created_at"]
         _persist_incident(incident_id)
+        _ledger(note["analyst"], "INCIDENT_NOTE", incident, f"note {note['note_id'][:8]} ({len(text)}자)")
         return note
 
 

@@ -1020,9 +1020,10 @@
       openTriageModal(a.alert_id, _triageStatusOf(a), t.analyst || '', t.note || '', a.message || '', owner, grid);
     }
 
-    // 고친 것 판정 — 연 때(또는 저장한 때)의 상태 · 담당자 · 변경자 · 메모와 비교. 상태도 [저장]을 눌러야 저장된다(N11 — 요청 1번 · 이력 1건)
+    // 고친 것 판정 — 연 때(또는 저장한 때)의 상태 · 담당자 · 메모와 비교. 상태도 [저장]을 눌러야 저장된다(N11 — 요청 1번 · 이력 1건)
+    // 기록자 칸은 읽기 전용(로그인한 계정) — 서버가 세션 사용자로 기록하므로 보내지도, 고친 것으로 세지도 않는다
     let _triageBase = '';
-    const _triageFormVal = () => [triageModalStatusEl.value, triageModalAnalystEl.value, (document.getElementById('triage_modal_actor') || {}).value || '', triageModalNoteEl.value].join('\u0001');
+    const _triageFormVal = () => [triageModalStatusEl.value, triageModalAnalystEl.value, triageModalNoteEl.value].join('\u0001');
     const _triageDirty = () => _isOpen(triageModalEl) && _triageFormVal() !== _triageBase;
     // [저장 후 다음] — 다음 행이 없으면 끈다
     function _triageNextState(grid) {
@@ -1051,7 +1052,12 @@
       if (histEl) {
         histEl.innerHTML = hist.length && U
           ? `<h3 class="triage-h">${escapeHtml(tt('dash.triage.history', '처리 이력'))}</h3>`
-            + hist.map((h) => `<div class="triage-hrow">${U.statusBadge('triage', h.to_status, { small: true })}<span>${escapeHtml(h.analyst || '-')}</span><span class="muted">${escapeHtml(formatTime(h.changed_at))}</span></div>`).join('')
+            // 누가 바꿨는지(changed_by = 로그인한 계정)를 먼저, 담당자가 다른 사람이면 뒤에 따로 적는다(예전엔 담당자만 보여 남이 처리한 것처럼 보였다)
+            + hist.map((h) => {
+              const by = h.changed_by || h.analyst || '-';
+              const assignee = (h.analyst && h.analyst !== by) ? ` <span class="muted">(${escapeHtml(tt('dash.f.analyst', '담당자'))}: ${escapeHtml(h.analyst)})</span>` : '';
+              return `<div class="triage-hrow">${U.statusBadge('triage', h.to_status, { small: true })}<span>${escapeHtml(by)}${assignee}</span><span class="muted">${escapeHtml(formatTime(h.changed_at))}</span></div>`;
+            }).join('')
           : '';
       }
       triageModalStatusEl.value = (a && a.triage_bucket) || status || 'pending';
@@ -1059,7 +1065,7 @@
       triageModalAnalystEl.value = analyst || serverOwner || '';
       triageModalNoteEl.value = note || '';
       const actorEl = document.getElementById('triage_modal_actor');
-      if (actorEl) actorEl.value = '';
+      if (actorEl) actorEl.value = _currentUsername || '';   // 읽기 전용 — 서버가 기록하는 이름을 그대로 보여 준다
       _setTriageLine('', '');
       _triageBase = _triageFormVal();
       if (grid) _triageNavGrid = grid; else if (!_isOpen(triageModalEl)) _triageNavGrid = null;
@@ -1070,8 +1076,7 @@
 
     async function _saveTriage() {
       if (!currentTriageAlertId) return false;
-      const actor = (document.getElementById('triage_modal_actor')?.value || '').trim();
-      const body = { status: triageModalStatusEl.value, analyst: triageModalAnalystEl.value, note: triageModalNoteEl.value, actor };
+      const body = { status: triageModalStatusEl.value, analyst: triageModalAnalystEl.value, note: triageModalNoteEl.value };
       _setTriageLine('info', tt('dash.dyn.saving', '저장 중...'));
       try {
         const res = await fetch(`/alerts/${encodeURIComponent(currentTriageAlertId)}/triage`, {
@@ -1217,9 +1222,11 @@
       _renderIncidentTable(true);
     }
 
-    // 고친 것 판정 — 입력 다섯 칸 중 하나라도 글자가 있거나 상태를 바꿨으면(저장 단추가 둘이라 닫기 · 넘기기 전에 확인)
+    // 고친 것 판정 — 입력 세 칸 중 하나라도 글자가 있거나 상태를 바꿨으면(저장 단추가 둘이라 닫기 · 넘기기 전에 확인)
+    // 기록자 · 작성자 칸(_INC_RECORDER)은 읽기 전용(로그인한 계정)이라 고친 것으로 세지 않는다
     let _incBaseStatus = '';
-    const _INC_INPUTS = ['incident_modal_note_text', 'incident_modal_analyst', 'incident_modal_status_analyst', 'incident_modal_edit_analyst', 'incident_modal_edit_handler'];
+    const _INC_INPUTS = ['incident_modal_note_text', 'incident_modal_edit_analyst', 'incident_modal_edit_handler'];
+    const _INC_RECORDER = ['incident_modal_analyst', 'incident_modal_status_analyst'];
     const _incDirty = () => _isOpen(incidentModalEl) && (_INC_INPUTS.some((id) => ((document.getElementById(id) || {}).value || '').trim())
       || (document.getElementById('incident_modal_status') || {}).value !== _incBaseStatus);
     let _incOpenSeq = 0;
@@ -1232,8 +1239,8 @@
       let title = tt('dash.dyn.incident_detail_title', '인시던트 상세');
       document.getElementById('incident_modal_badge').innerHTML = '';
       _note(document.getElementById('incident_modal_status_line'), '', '');
-      ['incident_modal_note_text', 'incident_modal_analyst', 'incident_modal_status_analyst', 'incident_modal_edit_analyst', 'incident_modal_edit_handler']
-        .forEach((id) => { const el = document.getElementById(id); if (el) el.value = ''; });
+      _INC_INPUTS.forEach((id) => { const el = document.getElementById(id); if (el) el.value = ''; });
+      _INC_RECORDER.forEach((id) => { const el = document.getElementById(id); if (el) el.value = _currentUsername || ''; });
       let inc = null;
       try {
         // 목록에 없으면(필터 밖 · 방금 바뀜) 전체에서 다시 찾는다
@@ -1272,12 +1279,10 @@
     document.getElementById('incident_modal_update_status')?.addEventListener('click', async () => {
       if (!currentIncidentId) return;
       const status = document.getElementById('incident_modal_status').value;
-      const actor = document.getElementById('incident_modal_status_analyst').value.trim();
       const newAnalyst = document.getElementById('incident_modal_edit_analyst').value.trim();
       const newHandler = document.getElementById('incident_modal_edit_handler').value.trim();
       const sl = document.getElementById('incident_modal_status_line');
-      const body = { status };
-      if (actor) body.actor = actor;
+      const body = { status };   // 기록자는 보내지 않는다 — 서버가 로그인한 계정으로 남긴다
       if (newAnalyst) body.analyst = newAnalyst;
       if (newHandler) body.handler = newHandler;
       _note(sl, 'info', tt('dash.dyn.saving', '저장 중...'));
@@ -1294,13 +1299,12 @@
       if (!currentIncidentId) return;
       const textEl = document.getElementById('incident_modal_note_text');
       const text = textEl.value.trim();
-      const analyst = document.getElementById('incident_modal_analyst').value.trim();
       const sl = document.getElementById('incident_modal_status_line');
       if (!text) { _note(sl, 'warning', tt('dash.dyn.note_required', '노트 내용을 입력하세요.')); textEl.focus(); return; }
       _note(sl, 'info', tt('dash.dyn.adding', '추가 중...'));
       try {
         const res = await fetch(`/incidents/${encodeURIComponent(currentIncidentId)}/notes`, {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text, analyst }),
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text }),
         });
         if (res.ok) { await openIncidentModal(currentIncidentId); _note(sl, 'success', tt('dash.dyn.note_added', '노트 추가 완료')); loadIncidents(); }
         else _note(sl, 'danger', `${tt('dash.dyn.error_prefix', '오류: ')}${res.status}`);
@@ -5727,7 +5731,8 @@
       try {
         let text = opts.text;
         if (opts.url) {
-          const res = await fetch(opts.url);
+          // 미리보기도 파일을 받아 가는 요청이라 서버가 원장에 남긴다(EXPORT) — 실제 내려받기와 구분되게 표시를 붙인다
+          const res = await fetch(opts.url, { headers: { 'X-MORI-Preview': '1' } });
           if (!res.ok) throw await MoriUI.httpError(res);
           text = await res.text();
         } else if (dlEl) {

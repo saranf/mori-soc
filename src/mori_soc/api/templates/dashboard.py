@@ -114,8 +114,8 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
     </div>
     <div class="field"><label for="triage_modal_analyst" data-i18n="dash.f.analyst">담당자</label><input id="triage_modal_analyst" placeholder="예: alice" data-i18n-placeholder="dash.ph.alice" />
       <p class="hint" data-i18n="dash.modal.analyst_default_hint2">비워 두면 서버 담당자가 기본이에요.</p></div>
-    <div class="field"><label for="triage_modal_actor" data-i18n="dash.f.changed_by">변경자(작성)</label><input id="triage_modal_actor" />
-      <p class="hint" data-i18n="dash.ph.alice_login_hint">비워 두면 로그인한 사용자로 남아요.</p></div>
+    <div class="field"><label for="triage_modal_actor" data-i18n="dash.f.changed_by">기록자</label><input id="triage_modal_actor" readonly />
+      <p class="hint" data-i18n="dash.ph.alice_login_hint">로그인한 계정으로 기록돼요. 바꿀 수 없어요.</p></div>
     <div class="field"><label for="triage_modal_note" data-i18n="dash.f.note">메모</label><textarea id="triage_modal_note" rows="3"></textarea></div>
     <div class="triage-history" id="triage_modal_history"></div>
     <div id="triage_modal_status_line" aria-live="polite"></div>
@@ -141,8 +141,8 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
             <option value="closed" data-i18n="ui.status.incident.closed">종결</option>
           </select>
         </div>
-        <div class="field"><label for="incident_modal_status_analyst" data-i18n="dash.f.changed_by">변경자(작성)</label><input id="incident_modal_status_analyst" />
-          <p class="hint" data-i18n="dash.ph.alice_login_hint">비워 두면 로그인한 사용자로 남아요.</p></div>
+        <div class="field"><label for="incident_modal_status_analyst" data-i18n="dash.f.changed_by">기록자</label><input id="incident_modal_status_analyst" readonly />
+          <p class="hint" data-i18n="dash.ph.alice_login_hint">로그인한 계정으로 기록돼요. 바꿀 수 없어요.</p></div>
         <div class="field"><label for="incident_modal_edit_analyst" data-i18n="dash.modal.analyst_label">담당자(분석)</label><input id="incident_modal_edit_analyst" />
           <p class="hint" data-i18n="dash.ph.no_change_hint">비워 두면 바꾸지 않아요.</p></div>
         <div class="field"><label for="incident_modal_edit_handler" data-i18n="dash.f.handler">조치자</label><input id="incident_modal_edit_handler" />
@@ -154,7 +154,7 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
       <div id="incident_modal_notes" class="inc-notes"></div>
       <div class="field"><label for="incident_modal_note_text" data-i18n="dash.f.note_content">노트 내용</label><textarea id="incident_modal_note_text" rows="3"></textarea></div>
       <div class="m-cols">
-        <div class="field"><label for="incident_modal_analyst" data-i18n="dash.f.author">작성자</label><input id="incident_modal_analyst" placeholder="예: alice" data-i18n-placeholder="dash.ph.alice" /></div>
+        <div class="field"><label for="incident_modal_analyst" data-i18n="dash.f.author">작성자</label><input id="incident_modal_analyst" readonly /></div>
         <div class="m-inline-actions inc-note-act"><button id="incident_modal_add_note" type="button" class="ui-btn" data-i18n="dash.modal.add_note">노트 추가</button></div>
       </div>
     </div>

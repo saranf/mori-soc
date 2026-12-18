@@ -21,6 +21,21 @@ def to_utf8_bom(text: str) -> bytes:
     return (_UTF8_BOM + text).encode("utf-8")
 
 
+# 감사 원장 한 항목의 길이 상한 — 원장은 지울 수 없어서(append-only) 외부 입력이 그대로 들어가면 영구히 남는다.
+AUDIT_USERNAME_MAX = 64
+AUDIT_ACTION_MAX = 64
+AUDIT_DETAIL_MAX = 1000
+
+
+def audit_text(value: object, limit: int) -> str:
+    """원장에 넣을 문자열 — 제어문자(줄바꿈 등)는 공백으로, ``limit`` 을 넘으면 잘라 끝에 … 를 붙인다.
+
+    로그인 아이디처럼 인증 전 입력이 원장을 부풀리거나, 줄바꿈으로 다른 항목처럼 보이게 하는 것을 막는다.
+    """
+    text = "".join(ch if ch.isprintable() else " " for ch in str(value if value is not None else "")).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def request_lang(request: object) -> str:
     """요청 언어 결정(ko/en): ?lang= 우선 → mori_lang 쿠키 → 기본 ko.
 
@@ -41,4 +56,5 @@ def request_lang(request: object) -> str:
     return "en" if lang == "en" else "ko"
 
 
-__all__ = ["now_iso", "to_utf8_bom", "request_lang"]
+__all__ = ["AUDIT_ACTION_MAX", "AUDIT_DETAIL_MAX", "AUDIT_USERNAME_MAX", "audit_text", "now_iso", "to_utf8_bom",
+           "request_lang"]

@@ -218,8 +218,16 @@ class RouteContext:
                                 detail=f"직무분리(SoD): {what} 은(는) 작성자({created_by})와 다른 사람이 수행해야 합니다.")
 
     def actor(self, request: Any, claimed: Any = "") -> str:
-        """기록 행위자 — 로그인 세션 사용자 우선(본문 actor/*_by 위조 차단), 인증 off 일 때만 본문값."""
-        return self.session_username(request) or str(claimed or "").strip() or "unknown"
+        """기록 행위자 — 로그인 세션 사용자. 본문 actor/*_by 는 인증 off 일 때만 쓴다(위조 차단).
+
+        인증이 켜져 있으면 본문값은 어떤 경우에도 쓰지 않는다 — 세션을 못 읽은 경우에도 "unknown" 이지 남의 이름이 아니다.
+        """
+        user = self.session_username(request)
+        if user:
+            return user
+        if self.auth_enabled:
+            return "unknown"
+        return str(claimed or "").strip() or "unknown"
 
     def require_ingest_auth(self, request: Any) -> None:
         """/ingest/* 공통 인증: MORI_INGEST_TOKEN(상수시간 비교) 또는 admin/security 세션.

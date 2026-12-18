@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import build_assets_payload
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.csv_export import csv_streaming_response
@@ -212,6 +213,7 @@ def register_sources(ctx: RouteContext) -> None:
     @app.get("/trivy/vulnerabilities", tags=["Trivy"])
     def trivy_vulnerabilities_get(format: str = "json", severity: str = "all") -> Any:
         """Trivy(취약점) 전용 취약점 목록 API. severity=critical|high|medium|low|all"""
+        format = require_format(format, "json", "csv")
         try:
             payload = build_assets_payload(get_query_service(), owners=asset_owners, plans=action_plans, vuln_actions=vuln_actions,
                                            metrics=ctx.metric_snapshot())

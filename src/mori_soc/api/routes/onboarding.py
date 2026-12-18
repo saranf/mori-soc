@@ -186,7 +186,7 @@ def register_onboarding(ctx: RouteContext) -> None:
 
         elapsed_ms = int((time.monotonic() - started) * 1000)
         if ctx.log_action:
-            ctx.log_action(actor or "admin", "CONNECTOR_TEST",
+            ctx.log_action(actor or "anonymous", "CONNECTOR_TEST",
                            f"{source} ok={ok} sample={sample} {elapsed_ms}ms")
         return {"ok": ok, "source": source, "sample_count": sample,
                 "elapsed_ms": elapsed_ms, "error": error}

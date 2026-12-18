@@ -17,6 +17,19 @@ def _utc_stamp() -> str:
     return datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def require_format(value: str, *allowed: str) -> str:
+    """``?format=`` 검증 — 허용 목록 밖이면 400.
+
+    전에는 모르는 형식(xlsx 등)이 조용히 JSON 으로 내려갔다(200). 다른 열거형 쿼리(severity · source)와 같은
+    400 + "… must be one of: …" 로 맞춘다.
+    """
+    fmt = (value or "").strip().lower()
+    if fmt not in allowed:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=f"format must be one of: {', '.join(allowed)}")
+    return fmt
+
+
 def pdf_response(pdf_bytes: bytes, filename_prefix: str, *, timestamp: str | None = None) -> "Response":
     """PDF 바이트 → 다운로드 응답(`<prefix>-<UTC>.pdf`, application/pdf)."""
     from fastapi.responses import Response

@@ -168,10 +168,28 @@ def register_accounts_gov(ctx: RouteContext) -> None:
                 "shown": len(rec.get("entries", [])), "selector": sel,
                 "grafana_url": grafana_explore_expr_url(sel)}
 
+    def _require_known_host(host_key: str) -> None:
+        """자산에도 계정 수집 기록에도 없는 호스트 키는 404.
+
+        자산 상세가 자산마다 이 경로를 부르므로, **아는 자산인데 계정이 0건**인 경우는 전처럼 200(이유를 함께 싣는다).
+        자산 목록을 못 읽으면 404 로 단정하지 않는다.
+        """
+        key = host_key.strip().lower()
+        if any(str(k).strip().lower() == key for k in host_accounts):
+            return
+        try:
+            from mori_soc.api.payloads import asset_name_keys
+            known = asset_name_keys(ctx.get_query_service().store)
+        except Exception:
+            return
+        if key not in known:
+            raise HTTPException(status_code=404, detail=f"host '{host_key}' not found")
+
     @app.get("/accounts/host/{host_key}", tags=["Accounts"])
     def accounts_for_host(host_key: str, request: Request) -> dict[str, Any]:
-        """한 호스트의 계정(서버/PC 자산 상세 섹션용). admin·security 전용."""
+        """한 호스트의 계정(서버/PC 자산 상세 섹션용). admin·security 전용. 모르는 호스트는 404."""
         _require_gov(request)
+        _require_known_host(host_key)
         ov = _overview()
         rows = [a for a in ov["accounts"] if a["host_key"] == host_key]
         # 계정이 0건일 때 화면이 진짜 이유를 말하게: 수집 자체가 없는지 / 수집 호스트명이 자산명과 달라 안 이어졌는지(N8)
@@ -246,6 +264,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             owner = str((ctx.asset_owners or {}).get(host_key, {}).get("owner", "")).strip()
             if not uname or owner != uname:
                 raise
+        _require_known_host(host_key)
         ov = _overview()
         rows = [a for a in ov["accounts"] if a["host_key"] == host_key and a.get("is_privileged")]
 
@@ -358,7 +377,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             if ctx.persist_setting:
                 ctx.persist_setting(_COLLECT_SOURCE_KEY, actor)
         if ctx.log_action:
-            ctx.log_action(actor or "admin", "ACCOUNT_COLLECTION_SET",
+            ctx.log_action(actor or "anonymous", "ACCOUNT_COLLECTION_SET",
                            f"enabled={_collection_enabled()} source={_collection_source()}")
         return {"enabled": _collection_enabled(), "source": _collection_source()}
 
@@ -385,7 +404,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         if ctx.persist_setting:
             ctx.persist_setting("account_view_roles", actor)
         if ctx.log_action:
-            ctx.log_action(actor or "admin", "ACCOUNT_VIEW_ROLES_SET", ",".join(roles))
+            ctx.log_action(actor or "anonymous", "ACCOUNT_VIEW_ROLES_SET", ",".join(roles))
         return {"roles": roles}
 
     # ── CSV evidence export ───────────────────────────────────────────────────

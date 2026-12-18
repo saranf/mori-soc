@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import _assets_csv, _isoformat, build_assets_payload
 from mori_soc.api.routes.context import RouteContext
 
@@ -180,6 +181,7 @@ def register_assets(ctx: RouteContext) -> None:
     # ── Asset Collection Board ───────────────────────────────────────────────
     @app.get("/assets", tags=["Assets"])
     def assets_get(request: Request, format: str = "json", source: str = "all") -> Any:
+        format = require_format(format, "json", "csv")
         try:
             service = get_query_service()
             snap = ctx.metric_snapshot(service)

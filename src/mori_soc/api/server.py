@@ -36,6 +36,12 @@ from mori_soc.api.templates import (
 )
 from mori_soc.repositories import InMemoryStateRepository, StateRepository
 from mori_soc.services.query_service import InMemoryQueryStore, QueryService
+from mori_soc.util import (
+    AUDIT_ACTION_MAX,
+    AUDIT_DETAIL_MAX,
+    AUDIT_USERNAME_MAX,
+    audit_text,
+)
 
 try:
     from fastapi import FastAPI, HTTPException, Request
@@ -557,8 +563,11 @@ def create_app(
                 return entry
             return _build
 
+        # 길이 상한·제어문자 제거는 여기 한 곳에서(호출부가 무엇을 넘기든 원장에는 정리된 값만 들어간다).
         item = {"ts": _isoformat(datetime.now(tz=timezone.utc)),
-                "username": username, "action": action, "detail": detail}
+                "username": audit_text(username, AUDIT_USERNAME_MAX) or "anonymous",
+                "action": audit_text(action, AUDIT_ACTION_MAX),
+                "detail": audit_text(detail, AUDIT_DETAIL_MAX)}
         # head 읽기~append 직렬화 — 스레드는 _audit_lock, 프로세스 간은 저장소(advisory lock)가 맡는다.
         # 영속 실패 시 인메모리 체인을 전진시키지 않는다(DB 와 갈라진 seq 방지) — 보류했다가 다음에 재기록.
         # shortcut: 보류 목록은 프로세스 메모리뿐 — 복구 전에 프로세스가 죽으면 그 항목은 사라진다(로컬 spool 이 업그레이드 경로).
@@ -580,6 +589,8 @@ def create_app(
                 action_audit_log.append(entry)
             if len(action_audit_log) > 2000:
                 del action_audit_log[:-2000]
+
+    app.state.log_action = _log_action   # 미들웨어(내려받기 기록)·테스트가 같은 원장 기록 함수를 쓴다
 
     # Role permissions: role -> list of allowed tab ids (defaults from auth.py)
     _DEFAULT_ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS
@@ -1919,6 +1930,10 @@ The 3×3 methodology (Impact × Likelihood) is the general risk assessment appro
         state_repo=state_repo,
     )
     ctx.log_action = _log_action
+
+    # 파일 내려받기(첨부 응답)를 한 곳에서 원장에 남긴다 — 리포트·증적·SoA·개인정보·계정/자산/인시던트 CSV 전부.
+    from mori_soc.api.export_audit import build_export_audit_middleware
+    app.add_middleware(build_export_audit_middleware(_log_action, ctx.session_username, _auth_enabled))
 
     # ── Write-through hooks (M2-1.0d) ─────────────────────────────────────────
     # Handlers mutate the in-memory cache then call ctx.persist_*(key) to flush

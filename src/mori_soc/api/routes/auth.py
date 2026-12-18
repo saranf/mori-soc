@@ -30,6 +30,7 @@ from mori_soc.api.ratelimit import _client_ip
 from mori_soc.api.routes.context import ADMIN, ADMIN_SECURITY, RouteContext
 from mori_soc.api.templates import render_login_html, render_signup_request_html
 from mori_soc.api.templates._theme import theme_from_request
+from mori_soc.util import AUDIT_USERNAME_MAX, audit_text
 
 
 def _cookie_secure() -> bool:
@@ -61,6 +62,12 @@ def _login_cfg() -> tuple[int, int]:
 
 
 
+# 로그인 아이디 길이 상한 — 실제 계정명은 이보다 길 수 없다. 넘으면 원장·실패 카운터에 닿기 전에 400.
+_USERNAME_MAX = 128
+# 실패 카운터 키 수 상한 — 아이디를 바꿔 가며 실패하면 키가 끝없이 늘어난다(메모리 고갈). 넘으면 만료된 키부터 정리.
+_LOGIN_FAILURE_KEYS_MAX = 10000
+
+
 def _login_key(username: str, ip: str) -> str:
     return f"{username.lower()}|{ip}"
 
@@ -70,16 +77,34 @@ def _login_locked_seconds(username: str, ip: str) -> int:
     import time
     max_fail, window = _login_cfg()
     now = time.time()
-    fails = [t for t in _LOGIN_FAILURES.get(_login_key(username, ip), []) if now - t < window]
-    _LOGIN_FAILURES[_login_key(username, ip)] = fails
+    key = _login_key(username, ip)
+    fails = [t for t in _LOGIN_FAILURES.get(key, []) if now - t < window]
+    if fails:
+        _LOGIN_FAILURES[key] = fails
+    else:
+        _LOGIN_FAILURES.pop(key, None)   # 실패 이력이 없는 키는 남기지 않는다(조회만으로 키가 쌓이던 것)
     if len(fails) >= max_fail:
         return int(window - (now - min(fails))) + 1
     return 0
 
 
+def _prune_login_failures(now: float) -> None:
+    """창 밖으로 나간 실패 이력을 지우고, 그래도 상한이면 가장 오래 조용한 키부터 10% 버린다."""
+    _, window = _login_cfg()
+    for key in [k for k, ts in _LOGIN_FAILURES.items() if not any(now - t < window for t in ts)]:
+        _LOGIN_FAILURES.pop(key, None)
+    if len(_LOGIN_FAILURES) >= _LOGIN_FAILURE_KEYS_MAX:
+        oldest = sorted(_LOGIN_FAILURES, key=lambda k: max(_LOGIN_FAILURES[k], default=0.0))
+        for key in oldest[: max(1, _LOGIN_FAILURE_KEYS_MAX // 10)]:
+            _LOGIN_FAILURES.pop(key, None)
+
+
 def _record_login_failure(username: str, ip: str) -> None:
     import time
-    _LOGIN_FAILURES.setdefault(_login_key(username, ip), []).append(time.time())
+    now = time.time()
+    if len(_LOGIN_FAILURES) >= _LOGIN_FAILURE_KEYS_MAX:
+        _prune_login_failures(now)
+    _LOGIN_FAILURES.setdefault(_login_key(username, ip), []).append(now)
 
 
 def _clear_login_failures(username: str, ip: str) -> None:
@@ -120,15 +145,20 @@ def register_auth(ctx: RouteContext) -> None:
         password = str(payload.get("password", ""))
         if not username or not password:
             raise HTTPException(status_code=400, detail="아이디와 비밀번호를 입력하세요.")
+        if len(username) > _USERNAME_MAX:   # 원장·실패 카운터에 닿기 전에 거부(기록도 남기지 않는다)
+            raise HTTPException(status_code=400, detail="아이디가 너무 깁니다.")
         ip = _client_ip(request)
+        # 인증 전 입력은 행위자가 아니다 — 실패·잠금은 anonymous 로 남기고, 입력한 아이디는 상세에 잘라 적는다.
+        # (아이디를 행위자 칸에 그대로 쓰면 밖에서 남의 이름으로 원장 항목을 만들 수 있다.)
+        claimed = audit_text(username, AUDIT_USERNAME_MAX)
         locked_for = _login_locked_seconds(username, ip)
         if locked_for > 0:
-            _log_action(username, "LOGIN_LOCKED", f"ip={ip} {locked_for}s 남음")
+            _log_action("anonymous", "LOGIN_LOCKED", f"user={claimed} ip={ip} {locked_for}s 남음")
             raise HTTPException(status_code=429,
                                 detail=f"로그인 시도가 너무 많습니다. {locked_for}초 후 다시 시도하세요.")
         if not _verify_credentials(username, password):
             _record_login_failure(username, ip)
-            _log_action(username, "LOGIN_FAIL", f"잘못된 비밀번호 ip={ip}")
+            _log_action("anonymous", "LOGIN_FAIL", f"user={claimed} ip={ip} 잘못된 비밀번호")
             raise HTTPException(status_code=401, detail="아이디 또는 비밀번호가 올바르지 않습니다.")
         _clear_login_failures(username, ip)   # 성공 시 실패 카운터 리셋
         token = secrets.token_urlsafe(32)   # 256비트 — 저장소엔 SHA-256 만 남는다(repositories)
@@ -160,8 +190,10 @@ def register_auth(ctx: RouteContext) -> None:
         token = ""
         if hasattr(request, "cookies"):
             token = request.cookies.get("mori_session", "")
-        sess = sessions.pop(token, {})
-        _log_action(sess.get("username", "unknown"), "LOGOUT", "")
+        sess = sessions.pop(token, None) if token else None
+        # 세션이 있었을 때만 기록한다 — 공개 GET 이라, 세션 없는 호출(외부 링크·이미지 태그)이 원장에 쌓이지 않게.
+        if sess:
+            _log_action(sess.get("username") or "unknown", "LOGOUT", "")
         resp = RedirectResponse(url="/login", status_code=302)
         resp.delete_cookie("mori_session")
         return resp

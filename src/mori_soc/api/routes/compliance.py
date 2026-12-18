@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from mori_soc.api.http_helpers import pdf_response
+from mori_soc.api.http_helpers import pdf_response, require_format
 from mori_soc.api.payloads import (
     _isoformat,
     build_crosscheck_payload,
@@ -859,6 +859,12 @@ def register_compliance(ctx: RouteContext) -> None:
                      "breakdown": inc_bd, "more": max(0, len(inc_vals) - limit)}
         return m
 
+    def _require_known_control(control_id: str) -> None:
+        """카탈로그에 없는 통제 ID 로는 기록을 만들지 않는다 — 404(예전엔 고아 증적 + 원장 항목이 생겼다)."""
+        valid_ids = {c.get("id") for c in _merged_catalog().get("controls", [])}
+        if valid_ids and control_id not in valid_ids:
+            raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
+
     @app.get("/controls/detail/{control_id}", tags=["Compliance"])
     def control_detail(control_id: str, request: Request) -> dict[str, Any]:
         """한 통제의 증적 상세(매핑·결함·증적 소스 + 라이브 실증적 + 현재 공백). admin·security 전용."""
@@ -880,9 +886,7 @@ def register_compliance(ctx: RouteContext) -> None:
         변경은 control_status 에 write-through 영속(재시작 후 유지)되고, action-audit-log 에 기록된다.
         """
         _require_ev(request)
-        valid_ids = {c.get("id") for c in _merged_catalog().get("controls", [])}
-        if valid_ids and control_id not in valid_ids:
-            raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
+        _require_known_control(control_id)
         status = str(payload.get("status", "")).strip() or "미정"
         if status not in _CONTROL_STATUSES:
             raise HTTPException(status_code=400, detail=f"status must be one of {sorted(_CONTROL_STATUSES)}")
@@ -1211,6 +1215,7 @@ def register_compliance(ctx: RouteContext) -> None:
     def add_evidence_record(control_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """수기 증적 기록 추가 {title, body?, collected_by?, collected_at?, reference?}. admin·security."""
         _require_ev(request)
+        _require_known_control(control_id)
         import uuid
         title = str(payload.get("title", "")).strip()
         if not title:
@@ -1673,9 +1678,10 @@ def register_compliance(ctx: RouteContext) -> None:
 
     @app.get("/compliance/reports/{report_type}", tags=["Compliance"])
     def compliance_report_get(report_type: str, request: Request, format: str = "json") -> Any:
-        """증적 리포트 생성. format=json|csv|pdf"""
+        """증적 리포트 생성. format=json|csv|pdf (그 밖의 값은 400), 없는 리포트 종류는 404."""
         if report_type not in REPORT_TYPES:
-            raise HTTPException(status_code=400, detail=f"Unknown report type: {report_type}. Valid: {', '.join(REPORT_TYPES)}")
+            raise HTTPException(status_code=404, detail=f"Unknown report type: {report_type}. Valid: {', '.join(REPORT_TYPES)}")
+        format = require_format(format, "json", "csv", "pdf")
         # 화면 권한과 같은 선 — 위험 대장은 위험평가 역할, 계정 권한 보고서는 계정 열람 역할만.
         if report_type == "risk_register":
             ctx.require_admin_or_security(request, detail="위험 대장은 admin/security 전용입니다.")

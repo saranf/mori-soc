@@ -86,6 +86,10 @@ def register_alerts(ctx: RouteContext) -> None:
             "changed_at": entry["updated_at"],
         })
         _persist_triage(alert_id)
+        # 처리 이력(ui_triage_state)은 고칠 수 있는 표다 — 누가 무엇을 바꿨는지는 해시체인 원장에도 남긴다.
+        if ctx.log_action:
+            assignee = f" 담당={entry['analyst']}" if entry["analyst"] else ""
+            ctx.log_action(changed_by, "TRIAGE_UPDATE", f"{alert_id}: {prev_status}→{status}{assignee}")
 
         # Alert 객체는 Zabbix write-back(모든 상태)과 Slack 알림(reviewing/resolved)이
         # 공유한다 — 둘 중 하나라도 필요하면 한 번만 조회한다.
