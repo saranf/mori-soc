@@ -895,6 +895,7 @@
     let _triageFilter = '';
     let _triageGrid = null;
     let _triageLoadedOnce = false;
+    const _triageStatusOf = (a) => (a.triage && a.triage.status) || 'pending';   // 배지 · 분류 창은 저장된 원래 상태 그대로
     const _triageBucketOf = (a) => a.triage_bucket || 'pending';   // 옛 상태 이름 → 3단계 변환은 서버(metrics.triage_bucket)
 
     function _triageInitChrome() {
@@ -1019,9 +1020,9 @@
       openTriageModal(a.alert_id, _triageStatusOf(a), t.analyst || '', t.note || '', a.message || '', owner, grid);
     }
 
-    // 고친 것 판정 — 연 때(또는 저장한 때)의 담당자 · 변경자 · 메모와 비교. 상태는 바꾸면 바로 저장되므로 보지 않는다
+    // 고친 것 판정 — 연 때(또는 저장한 때)의 상태 · 담당자 · 변경자 · 메모와 비교. 상태도 [저장]을 눌러야 저장된다(N11 — 요청 1번 · 이력 1건)
     let _triageBase = '';
-    const _triageFormVal = () => [triageModalAnalystEl.value, (document.getElementById('triage_modal_actor') || {}).value || '', triageModalNoteEl.value].join('\u0001');
+    const _triageFormVal = () => [triageModalStatusEl.value, triageModalAnalystEl.value, (document.getElementById('triage_modal_actor') || {}).value || '', triageModalNoteEl.value].join('\u0001');
     const _triageDirty = () => _isOpen(triageModalEl) && _triageFormVal() !== _triageBase;
     // [저장 후 다음] — 다음 행이 없으면 끈다
     function _triageNextState(grid) {
@@ -1067,36 +1068,31 @@
       _triageNextState(_triageNavGrid);
     }
 
-    async function _saveTriage(auto) {
+    async function _saveTriage() {
       if (!currentTriageAlertId) return false;
       const actor = (document.getElementById('triage_modal_actor')?.value || '').trim();
       const body = { status: triageModalStatusEl.value, analyst: triageModalAnalystEl.value, note: triageModalNoteEl.value, actor };
-      _setTriageLine('info', auto ? tt('dash.dyn.autosaving', '자동 저장 중...') : tt('dash.dyn.saving', '저장 중...'));
+      _setTriageLine('info', tt('dash.dyn.saving', '저장 중...'));
       try {
         const res = await fetch(`/alerts/${encodeURIComponent(currentTriageAlertId)}/triage`, {
           method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
         });
         if (!res.ok) { _setTriageLine('danger', `${tt('dash.dyn.error_prefix', '오류: ')}${await MoriUI.respDetail(res)}`); return false; }
-        _setTriageLine('success', auto ? tt('dash.dyn.autosaved', '자동 저장됨') : tt('dash.dyn.saved', '저장 완료'));
+        _setTriageLine('success', tt('dash.dyn.saved', '저장 완료'));
         return true;
       } catch (err) { _setTriageLine('danger', `${tt('dash.dyn.error_prefix', '오류: ')}${err.message}`); return false; }
     }
 
     document.getElementById('triage_modal_save')?.addEventListener('click', async () => {
-      if (await _saveTriage(false)) { _triageBase = _triageFormVal(); setTimeout(() => { _dlgClose('triage_modal'); loadTriage(); }, 600); }
+      if (await _saveTriage()) { _triageBase = _triageFormVal(); setTimeout(() => { _dlgClose('triage_modal'); loadTriage(); }, 600); }
     });
     // [저장 후 다음] — 저장 → 목록 새로 받기 → 표의 다음 경보(거르기에서 빠졌으면 그 자리에 온 행). 다음이 없으면 닫는다
     document.getElementById('triage_modal_save_next')?.addEventListener('click', async () => {
-      if (!(await _saveTriage(false))) return;
+      if (!(await _saveTriage())) return;
       _triageBase = _triageFormVal();
       await loadTriage();
       const g = _triageNavGrid;
       if (!(g && g.step(1))) _dlgClose('triage_modal');
-    });
-
-    // Auto-save triage status when dropdown changes
-    triageModalStatusEl.addEventListener('change', async () => {
-      if (await _saveTriage(true)) { await loadTriage(); _triageNextState(_triageNavGrid); if (_triageNavGrid) MoriUI.panel.setNav('alert', _triageNavGrid.canStep(-1) ? () => _triageNavGrid.step(-1) : null, _triageNavGrid.canStep(1) ? () => _triageNavGrid.step(1) : null); }
     });
 
     document.getElementById('reload_triage')?.addEventListener('click', loadTriage);
@@ -1694,7 +1690,10 @@
       const U = MoriUI;
       const items = (bucket && bucket.items) || [];
       if (!items.length) return '';
+      // 같은 CVE 가 패키지마다 한 줄 — 패키지 · 버전을 같이 보여 중복처럼 보이지 않게(N9)
+      const pkg = (it) => [it.package_name, it.installed_version].filter(Boolean).join(' ') + (it.fixed_version ? ` → ${it.fixed_version}` : '');
       const li = items.map(it => `<li><span class="lbl">${escapeHtml(it.label || it.id)}</span>
+        ${pkg(it) ? `<span class="mono">${escapeHtml(pkg(it))}</span>` : ''}
         ${it.severity ? U.statusBadge('severity', it.severity, { small: true }) : ''}
         ${it.exception_until ? `<span class="muted">~${escapeHtml(MoriUI.day(it.exception_until))}</span>` : ''}
         ${it.plan_target_date ? `<span class="muted">D:${escapeHtml(MoriUI.day(it.plan_target_date))}</span>` : ''}</li>`).join('');
@@ -1706,16 +1705,16 @@
       const n = (b) => (b && b.count) || 0;
       const head = `<h3>${escapeHtml(tt('dash.host.remed_title', '조치현황 (미조치 {n}건)', { n: d.total || 0 }))}</h3>`;
       if (!d.total) return head + U.empty(tt('dash.host.remed_clear', '미조치 항목이 없습니다.'));
-      // 톤은 건수 > 0 일 때만 — 상태표(remediation)대로 예외 만료 = 주의, 기한 초과 = 위험, 기타 = 톤 없음
-      const kp = U.kpis([
-        { label: tt('dash.host.bucket_exc', '예외 만료'), value: n(bk.exception_expired), tone: n(bk.exception_expired) ? 'warning' : '' },
-        { label: tt('dash.host.bucket_overdue', '조치기한 초과'), value: n(bk.overdue), tone: n(bk.overdue) ? 'danger' : '' },
-        { label: tt('dash.host.bucket_other', '기타 위험'), value: n(bk.other) },
-      ]);
-      return head + kp
-        + _remedBucket(tt('dash.host.bucket_exc', '예외 만료'), bk.exception_expired)
-        + _remedBucket(tt('dash.host.bucket_overdue', '조치기한 초과'), bk.overdue)
-        + _remedBucket(tt('dash.host.bucket_other', '기타 위험'), bk.other);
+      // 버킷은 서버가 나눈 그대로(조치 상태 = metrics.remediation_state, 경보는 따로). 톤은 건수 > 0 일 때만 — 상태표(remediation)대로
+      const defs = [
+        ['exception_expired', tt('dash.host.bucket_exc', '예외 만료'), 'warning'],
+        ['overdue', tt('dash.host.bucket_overdue', '조치기한 초과'), 'danger'],
+        ['no_plan', tt('dash.host.bucket_no_plan', '조치 계획 없음'), 'warning'],
+        ['planned', tt('dash.host.bucket_planned', '조치 예정(기한 전)'), ''],
+        ['alerts', tt('dash.host.bucket_alerts', '미해결 경보'), ''],
+      ];
+      return head + U.kpis(defs.map(([k, label, tone]) => ({ label, value: n(bk[k]), tone: n(bk[k]) ? tone : '' })))
+        + defs.map(([k, label]) => _remedBucket(label, bk[k])).join('');
     }
     // 호스트 계정 섹션 (계정 열람 역할 전용, admin 조정 가능) — 실패는 조용히 비움(best-effort)
     async function _loadHostAccounts(hostname, seq) {
@@ -1729,7 +1728,13 @@
         if (seq !== _hostDetailSeq) return;
         const title = escapeHtml(tt('dash.acc.host_title', '로컬 계정'));
         if (!ad.count) {
-          acctEl.innerHTML = `<h3>${title}</h3>${U.empty(tt('dash.acc.host_none', '수집된 계정 없음 (osquery push 필요)'))}`;
+          // 빈 이유는 서버 값으로: 수집이 아예 없음 / 수집 호스트명이 자산명과 달라 안 이어짐(미연결 호스트 이름) / 이 자산만 없음 (N8)
+          const names = ad.unlinked_hosts || [], more = (Number(ad.unlinked_total) || 0) - names.length;
+          const hosts = names.join(', ') + (more > 0 ? ' ' + tt('dash.acc.host_unlinked_more', '외 {n}', { n: more }) : '');
+          const msg = names.length ? tt('dash.acc.host_unlinked', '이 자산과 연결된 계정 없음 — 계정 수집 호스트명이 자산명과 다를 수 있어요(미연결 호스트: {hosts})', { hosts })
+            : ad.inventory_hosts ? tt('dash.acc.host_no_link', '이 자산과 연결된 계정 없음 (다른 호스트의 계정은 수집됨)')
+            : tt('dash.acc.host_none', '수집된 계정 없음 (계정 수집 스크립트 또는 osquery push 필요)');
+          acctEl.innerHTML = `<h3>${title}</h3>${U.empty(msg)}`;
           return;
         }
         const rows = (ad.accounts || []).map(a => `<li class="acc-privreq-row"><span class="mono">${escapeHtml(a.username)}</span>`

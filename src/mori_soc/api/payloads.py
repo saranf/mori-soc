@@ -294,7 +294,7 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None,
                 "title": "LDAP/AD 계정 현황",
                 "description": "디렉터리 계정 수와 권한 바인딩 현황을 요약합니다.",
                 "total_accounts": len(store.directory_accounts),
-                "privileged_accounts": (dir_priv := sum(1 for a in store.directory_accounts if a.is_privileged)),
+                "privileged_accounts": (dir_priv := sum(1 for a in m.directory if a["is_privileged"])),
                 # 같은 값의 분명한 이름 — 계정 탭의 "특권"(로컬 계정, local_privileged)과 다른 모집단(D-21)
                 "directory_privileged_accounts": dir_priv,
                 "total_privilege_bindings": len(store.privilege_bindings),

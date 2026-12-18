@@ -478,6 +478,7 @@ class MetricInvariantTests(unittest.TestCase):
         self.assertEqual((g["gaps"]["untriaged_alerts"], g["untriaged_alerts_all"], g["reviewing_alerts"]), (1, 2, 2))
         self.assertEqual(al["counts"], {"total": 5, "pending": 2, "reviewing": 2, "resolved": 1})
         self.assertNotIn("_TRIAGE_BUCKET", _js("dashboard.js"))       # 분류 묶음은 서버 triage_bucket
+        self.assertIn("const _triageStatusOf =", _js("dashboard.js"))   # 배지 · 분류 창이 아직 쓰는 원래 상태 읽기 — 지우면 표가 안 그려진다
         ov = self.fetch("/dashboard/summary")["overview"]
         self.assertEqual(ov["alerts_24h"], 4)                          # 높음 이상 · 코드 리뷰 제외(D-15)
 
@@ -585,7 +586,7 @@ class MetricInvariantTests(unittest.TestCase):
     def test_checker_entry_exit_codes(self) -> None:
         out = io.StringIO()
         self.assertEqual(metric_invariants.run(self.fetch, out=out), 0)
-        self.assertRegex(out.getvalue(), r"^OK 15 invariants consistent \(I1 .* D-05\)\n$")
+        self.assertRegex(out.getvalue(), r"^OK 16 invariants consistent \(I1 .* D-05\)\n$")
 
         gaps = self.fetch(metric_invariants.GAPS)
         out = io.StringIO()

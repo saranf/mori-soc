@@ -36,10 +36,15 @@ UNIFIED_LOGS = "/admin/logs?limit=1"
 ACTION_LOG = "/admin/action-audit-log?limit=1"
 GAP_DEADLINES = "/gaps/deadlines"
 ACCOUNTS = "/accounts/overview"
+REPORT_ASSETS = "/compliance/reports/asset_inspection"
+REPORT_ACCOUNTS = "/compliance/reports/account_privilege"
+REPORT_LOGS = "/compliance/reports/log_collection_status"
+REPORT_VULNS = "/compliance/reports/vulnerability_assessment"
+REPORT_MONTHLY = "/compliance/reports/monthly_operations"
 # I12 가 시각 형식을 확인하는 응답 — 지표를 싣는 화면 응답 전부. 저장된 기록을 그대로 돌려주는 SCANS(/evidence)는
 # 기록 당시 문자열을 지키므로(해시·대조 대상) 넣지 않는다.
 TIME_CHECKED = (SUMMARY, GAPS, PDCA, READINESS, FRESHNESS, ASSETS, ALERTS, RISK, SCOPE, AUDIT_VERIFY,
-                GAP_DEADLINES, ACCOUNTS)
+                GAP_DEADLINES, ACCOUNTS, REPORT_ASSETS, REPORT_ACCOUNTS, REPORT_LOGS, REPORT_VULNS, REPORT_MONTHLY)
 TIME_KEY = re.compile(r"(_at|_until|_time|_date)$|^(generated_at|last_run)$")
 TIME_VALUE = re.compile(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d:\d\d(\.\d+)?Z)?$")   # 날짜만 또는 UTC …Z
 
@@ -200,7 +205,8 @@ def check_rates(get: Fetch) -> list[str]:
 
 
 def check_i3(get: Fetch) -> list[str]:
-    """Critical/High 취약점 수: 대시보드·콘솔(모든 소스) = 자산 응답의 all, Trivy 탭 = 조치 화면 KPI = 그 일부."""
+    """Critical/High 취약점 수: 대시보드·콘솔(모든 소스) = 자산 응답의 all = 위험 요약 = 취약점 리포트 = 월간 리포트
+    (모두 열린 취약점), Trivy 탭 = 조치 화면 KPI = 그 일부."""
     ov, a, out = get(SUMMARY)["overview"], get(ASSETS), []
     t, rc = a["trivy"], a["trivy"]["remediation_counts"]
     open_all, open_trivy = a["vulns_open"]["all"], a["vulns_open"].get("trivy", {})
@@ -228,6 +234,27 @@ def check_i3(get: Fetch) -> list[str]:
         _eq(out, "overdue trivy rows vs remediation overdue + exception_expired",
             sum(1 for r in p["pending_remediations"] if r["source"] == "trivy" and r["overdue"]),
             rc["overdue"] + rc["exception_expired"])
+    # 리포트 = 화면(N4): 취약점 리포트·월간 리포트의 수는 열린 취약점 — 닫힌 건은 "해결(기간 내)"로만 나온다
+    risk, rep, mon = get(RISK), get(REPORT_VULNS), get(REPORT_MONTHLY)["vulnerabilities"]
+    summary, hosts = rep["summary"], rep["by_host"]
+    for sev in ("critical", "high"):
+        _eq(out, f"risk-summary {sev} items vs vulns_open.all.{sev}",
+            sum(1 for it in risk["items"] if it["severity"] == sev), open_all[sev])
+        _eq(out, f"vulnerability report {sev} vs vulns_open.all.{sev}",
+            summary["severity_distribution"].get(sev, 0), open_all[sev])
+        _eq(out, f"vulnerability report sum(by_host.{sev}) vs vulns_open.all.{sev}", sum(r[sev] for r in hosts),
+            open_all[sev])
+        _eq(out, f"monthly report open.{sev} vs vulns_open.all.{sev}", mon["open"][sev], open_all[sev])
+    _eq(out, "vulnerability report total vs risk-summary total", summary["total_vulnerabilities"], risk["total"])
+    _eq(out, "vulnerability report total vs sum(by_host.total)", summary["total_vulnerabilities"],
+        sum(r["total"] for r in hosts))
+    _eq(out, "monthly report open.total vs vulnerability report total", mon["open"]["total"],
+        summary["total_vulnerabilities"])
+    _eq(out, "vulnerability report resolved_in_period vs sum(by_host)", summary["resolved_in_period"],
+        sum(r["resolved_in_period"] for r in hosts))
+    _eq(out, "monthly report resolved_30d vs vulnerability report resolved_in_period", mon["resolved_30d"],
+        summary["resolved_in_period"])
+    _eq(out, "monthly report new_30d vs vulnerability report new_in_period", mon["new_30d"], summary["new_in_period"])
     return out
 
 
@@ -353,6 +380,27 @@ def check_i10(get: Fetch) -> list[str]:
     return out
 
 
+def check_i15(get: Fetch) -> list[str]:
+    """계정 수: 계정 탭 요약 = 계정/권한 리포트의 로컬 계정 구획 = 월간 리포트. 디렉터리 특권 계정 수도 두 리포트가 같다."""
+    ov, rep, mon, out = get(ACCOUNTS), get(REPORT_ACCOUNTS), get(REPORT_MONTHLY)["identity"], []
+    tab, counts, summary = ov["summary"], ov["counts"], rep["summary"]
+    for field, key in (("local_accounts", "accounts"), ("local_privileged", "privileged")):
+        _eq(out, f"account report {field} vs accounts tab {key}", summary[field], tab[key])
+        _eq(out, f"monthly report {field} vs accounts tab {key}", mon[field], tab[key])
+    _eq(out, "account report local rows vs accounts tab accounts", len(rep["local_accounts"]), tab["accounts"])
+    _eq(out, "account report local_findings vs accounts tab counts", summary["local_findings"], counts)
+    for kind, n in counts.items():
+        _eq(out, f"monthly report local_{kind} vs accounts tab counts.{kind}", mon[f"local_{kind}"], n)
+        _eq(out, f"account report rows flagged {kind} vs accounts tab counts.{kind}",
+            sum(1 for a in rep["local_accounts"] if kind in a["findings"]), n)
+    _eq(out, "account report directory rows vs directory_accounts", len(rep["accounts"]), summary["directory_accounts"])
+    _eq(out, "account report directory_privileged_accounts vs rows", summary["directory_privileged_accounts"],
+        sum(1 for a in rep["accounts"] if a["is_privileged"]))
+    for field in ("directory_accounts", "directory_privileged_accounts"):
+        _eq(out, f"monthly report {field} vs account report", mon[field], summary[field])
+    return out
+
+
 def _walk_times(node: Any, path: str, out: list[str]) -> None:
     if isinstance(node, dict):
         for k, v in node.items():
@@ -379,7 +427,7 @@ def check_i12(get: Fetch) -> list[str]:
 CHECKS: tuple[tuple[str, Callable[[Fetch], list[str]]], ...] = (
     ("I1", check_i1), ("I2", check_i2), ("I3", check_i3), ("I4", check_i4), ("I5", check_i5), ("I6", check_i6),
     ("I7", check_i7), ("I8", check_i8), ("I9", check_i9), ("I10", check_i10), ("I11", check_i11),
-    ("I12", check_i12), ("I13", check_i13), ("I14", check_i14), ("D-05", check_rates),
+    ("I12", check_i12), ("I13", check_i13), ("I14", check_i14), ("I15", check_i15), ("D-05", check_rates),
 )
 
 

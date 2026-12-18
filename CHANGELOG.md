@@ -27,6 +27,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 - 배포: rsync 가 `backups/` 를 지우던 것, 복원 실패가 성공으로 보이던 것(`--single-transaction --exit-on-error`), 백업은 임시 파일에 쓴 뒤 이동.
 - main CI: ruff import 정렬 7건.
 
+### Fixed — 리포트
+- 취약점 리포트 · 월간 리포트: 합계 · 심각도 · 호스트별 수는 열린 취약점만 센다(화면 · 위험 요약과 같은 수, 불변식 I3). 전에는 `total_vulnerabilities` 에 닫힌 행이 들어갔고 월간 심각도는 30일 신규 기준이었다. 닫힌 건은 "해결(기간 내) / Resolved (in period)"(최근 30일) 열 · 항목으로 따로 나온다. 리포트 JSON 의 `summary.resolved`(전체 − 열림)와 월간 `vulnerabilities.by_severity` 는 없어졌다(`resolved_in_period` · `open`).
+- 재스캔 중복 취약점: 2026-12-03 이전 Trivy id 가 재스캔마다 만든 중복 행이 "해결"로 세이던 것. `vulnerabilities.resolved_reason`(037) 에 `duplicate_superseded` 로 표시하고(삭제 없음) 해결 · 신규 통계에서 뺀다. 표시는 `scripts/cleanup_duplicate_vulnerabilities.py`(`--dry-run` 확인 뒤 `--apply`, 감사 로그 `VULN_DUPLICATE_MARK`) — 배포 뒤 운영 서버에서 사람이 한 번 돌린다. `docs/GETTING_STARTED.md` §5-2.
+- 월간 "30일 신규": 최초 탐지 시각 기준, 재스캔 중복 행 제외.
+- 계정/권한 리포트: 디렉터리 계정(LDAP/AD)만 있던 것에 서버 · PC 로컬 계정 구획을 더했다 — 계정 탭과 같은 데이터 · 같은 이상 판정(CSV 는 첫 열 "구분 / Section"). 월간 리포트의 계정 수도 계정 탭과 같다(불변식 I15, `total_accounts` · `privileged_accounts` → `local_*` · `directory_*`). 계정 열람 역할이 아니면 월간 리포트에 로컬 계정 수치가 없다.
+- 디렉터리 계정 특권 판정: MORI 역할이 admin 이거나 `-admins` 로 끝나는 그룹에 속하면 특권이다(전에는 잘 알려진 특권 그룹만). 자산 대사의 디렉터리 특권 계정 수도 같은 판정.
+- 로그 수집 리포트: 미설정 소스(fleet · wazuh · host_log 등)도 "미설정 / Not configured" 행으로 나온다. 행 목록은 진단 수집기 표와 같고, 호스트 수는 서로 다른 호스트 수다. `total_sources` 는 미설정을 포함한 행 수(`not_configured_sources` 추가).
+- 리포트 CSV 의 시각 열 머리에 `(UTC)`(최종확인일시 · 최종로그인 · 비밀번호설정일 · 최종동기화 · 최종성공 · 평가일시), 리포트 PDF 머리말에 "모든 시각 UTC / All times UTC".
+
+### Fixed — 화면
+- 호스트 상세 › 로컬 계정: 계정이 0건일 때 이유를 구분해 적는다. 계정은 수집됐지만 수집 호스트명이 자산명과 달라 이어지지 않은 경우 "이 자산과 연결된 계정 없음 — … (미연결 호스트: ubuntu)"(앞 3개 + "외 N", 서버 값 `unlinked_hosts` · `unlinked_total` · `inventory_hosts`). 전에는 항상 "수집된 계정 없음 (osquery push 필요)" 였다.
+- 호스트 상세 › 조치현황: 줄마다 패키지 · 설치 버전(→ 고쳐진 버전)을 보인다. 같은 CVE 가 패키지마다 한 줄이라 중복처럼 보이던 것. `/dashboard/host-remediation` 항목에 `package_name` · `installed_version` · `fixed_version`.
+- 호스트 상세 › 조치현황: "기타 위험" 묶음은 계획 없는 취약점 · 기한 전 계획 · 미해결 경보가 섞여 있었다 → "조치 계획 없음" · "조치 예정(기한 전)" · "미해결 경보"로 나눴다(응답 `buckets.other` → `no_plan` · `planned` · `alerts`, 합계는 그대로).
+- 독(질의 · 도움말 단추): 행 상세 · 경보 처리 패널이 열린 동안 숨긴다. 패널 왼쪽에 붙어 목록 표를(좁은 화면은 패널 바닥 단추를) 가리던 것. 독에서 연 패널(질의 · 도움말 · 진단)은 그대로. `/ui` · `/admin` 공통.
+- 경보 처리: 상태를 바꿔도 바로 저장하지 않는다. 상태 · 담당자 · 메모를 [저장] / [저장 후 다음] 한 번에 저장한다(요청 1건 · 처리 이력 1건). 저장하지 않고 닫거나 넘기면 버릴지 묻는다. 전에는 상태 변경 즉시 저장 + [저장] 으로 이력이 2건 남았다. 도움말에 저장 시점 · 상태 배지 읽는 법.
+
 ### Security
 - 증적 승인: 검토·승인된 통제를 수정으로 우회하던 것 차단(400), 해시는 서버가 계산, 직무 분리 강제, 승인본에 든 증적 삭제는 409. 승인 시점 스냅샷 보관(034)과 검증.
 - 감사 체인: 앞부분 삭제 감지(`full` 검증), append-only 트리거(035), 기록 실패분은 보류 목록에 두고 검증 응답의 `unpersisted` 로 드러낸다. 거버넌스 이벤트 기록 실패는 503.
@@ -77,7 +93,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 - 지표 응답의 시각은 모두 UTC `…Z`(전에는 `+00:00` 이 섞여 있었다). 저장된 증적 기록은 그대로다.
 
 ### Added
-- `scripts/mori-consistency-check.sh`: 실행 중인 인스턴스에서 화면 간 숫자 불변식 15개를 읽기 전용으로 점검(종료 코드 0/1/2). `docs/GETTING_STARTED.md` §5-1.
+- `scripts/mori-consistency-check.sh`: 실행 중인 인스턴스에서 화면 간 숫자 불변식 16개를 읽기 전용으로 점검(종료 코드 0/1/2). `docs/GETTING_STARTED.md` §5-1.
 
 ### Docs
 - `docs/METRICS_MAP.md`: 화면 숫자 122개의 계산 위치·정의·중복·불변식 현황, §6 해결 현황(최종).

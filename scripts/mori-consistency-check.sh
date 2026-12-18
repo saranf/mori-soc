@@ -9,11 +9,11 @@
 #
 # 동작:
 #   실행 중인 인스턴스에 로그인(POST /auth/login 한 번)한 뒤 GET 만으로 화면 응답을 받아
-#   docs/METRICS_MAP.md §3 의 불변식(I1~I14 · D-05)을 검사한다. 아무것도 바꾸지 않는다.
+#   docs/METRICS_MAP.md §3 의 불변식(I1~I15 · D-05)을 검사한다. 아무것도 바꾸지 않는다.
 #   검사 본체: src/mori_soc/services/metric_invariants.py (테스트가 쓰는 것과 같은 함수, 표준 라이브러리만)
 #
 # 출력 · 종료 코드 (cron 에 그대로 걸 수 있다):
-#   0  "OK 15 invariants consistent (...)" 한 줄
+#   0  "OK 16 invariants consistent (...)" 한 줄
 #   1  위반마다 한 줄 — "VIOLATION <id>: <무엇이 다른가>: <값> != <값>"
 #   2  "ERROR ..." — 접속·로그인 실패(점검을 못 했다)
 #

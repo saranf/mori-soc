@@ -18,9 +18,15 @@ from fastapi import HTTPException, Request
 from mori_soc.api.auth import _ALL_ROLES, parse_account_view_roles
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
-from mori_soc.services.account_recon import FINDING_KINDS, normalize_account, reconcile
+from mori_soc.services.account_recon import FINDING_KINDS, normalize_account
 from mori_soc.services.csv_export import csv_streaming_response
-from mori_soc.services.metrics import pending_account_approvals, z_times
+from mori_soc.services.metrics import (
+    account_governance,
+    dormant_days,
+    pending_account_approvals,
+    unlinked_account_hosts,
+    z_times,
+)
 
 # 계정 수집 설정(ui_settings, schema/008). admin 이 어드민 콘솔에서 조정.
 _COLLECT_ENABLED_KEY = "account_collect_enabled"   # "true"(기본) | "false"
@@ -65,21 +71,6 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             raise HTTPException(status_code=403, detail="account collection is disabled by admin")
         ctx.require_ingest_auth(request)
 
-    def _directory() -> list[dict[str, Any]]:
-        """LDAP/AD directory accounts from the query store (ldap_sync), if any."""
-        try:
-            store = ctx.get_query_service().store
-        except Exception:
-            return []
-        out: list[dict[str, Any]] = []
-        for d in getattr(store, "directory_accounts", []) or []:
-            out.append({
-                "username": getattr(d, "username", "") or "",
-                "status": getattr(d, "status", "active") or "active",
-                "is_privileged": bool(getattr(d, "is_privileged", False)),
-            })
-        return out
-
     def _ip_list() -> list[dict[str, Any]]:
         try:
             store = ctx.get_query_service().store
@@ -97,10 +88,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         return rows
 
     def _dormant_days() -> int:
-        try:
-            return max(1, int(str(ctx.settings.get("accounts_dormant_days", "90")).strip()))
-        except (TypeError, ValueError):
-            return 90
+        return dormant_days(ctx.settings)
 
     # ── Ingest (osquery push) ─────────────────────────────────────────────────
     @app.post("/ingest/accounts", tags=["Sources"])
@@ -133,10 +121,12 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     # ── Overview (governance) ─────────────────────────────────────────────────
     def _overview() -> dict[str, Any]:
         now = datetime.now(tz=timezone.utc)
-        # 승인 완료(approved)만 이상 검출 기준선에 반영. 대기(pending) 요청은 억제하지 않음.
-        approved = [a for a in account_approvals.values() if a.get("status", "approved") == "approved"]
-        result = reconcile(host_accounts, _directory(), approved,
-                          now=now, dormant_days=_dormant_days())
+        # 대사 계산은 지표 서비스 한 곳(account_governance) — 계정/권한 리포트·월간 리포트가 같은 함수를 쓴다(N5).
+        try:
+            dir_store = ctx.get_query_service().store   # LDAP/AD 디렉터리(없으면 디렉터리 없이 대사)
+        except Exception:
+            dir_store = None
+        result = account_governance(dir_store, host_accounts, account_approvals, ctx.settings, now)
         # 계정 호스트가 자산(Zabbix/Fleet)과 이름으로 연결되는지 — 화면에 "자산 미연결" 표시(B16)
         try:
             from mori_soc.api.payloads import asset_name_keys
@@ -145,6 +135,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             known = None
         for row in result.get("accounts", []):
             row["asset_linked"] = None if known is None else str(row.get("host_key", "")).strip().lower() in known
+        result["asset_link"] = unlinked_account_hosts(host_accounts, known)
         result["ip_list"] = _ip_list()
         result["dormant_days"] = _dormant_days()
         # 화면이 목록을 세지 않게 서버가 싣는다(J-18). local_privileged = privileged 의 분명한 이름 —
@@ -183,8 +174,9 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         _require_gov(request)
         ov = _overview()
         rows = [a for a in ov["accounts"] if a["host_key"] == host_key]
+        # 계정이 0건일 때 화면이 진짜 이유를 말하게: 수집 자체가 없는지 / 수집 호스트명이 자산명과 달라 안 이어졌는지(N8)
         return {"host_key": host_key, "accounts": rows, "count": len(rows),
-                "flagged": sum(1 for a in rows if a["findings"])}
+                "flagged": sum(1 for a in rows if a["findings"]), **ov["asset_link"]}
 
     # ── Approvals allow-list ──────────────────────────────────────────────────
     @app.get("/accounts/approvals", tags=["Accounts"])

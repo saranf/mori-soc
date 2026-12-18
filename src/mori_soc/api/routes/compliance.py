@@ -193,11 +193,13 @@ def register_compliance(ctx: RouteContext) -> None:
 
     @app.get("/dashboard/host-remediation/{hostname}", tags=["Compliance"])
     def host_remediation(hostname: str) -> dict[str, Any]:
-        """'내 담당 서버' 상세창용 — 한 호스트의 미조치 항목을 3버킷으로 분류.
+        """'내 담당 서버' 상세창용 — 한 호스트의 미조치 항목을 5버킷으로 분류.
 
-        예외 만료 / 조치기한 초과 / 기타 위험. 심사관이 서버 더블클릭 → 조치현황을
-        바로 볼 수 있도록 통제·분류 컬럼 대신 '지금 뭘 해야 하나'를 요약한다.
+        예외 만료 / 조치기한 초과 / 조치 계획 없음 / 조치 예정(기한 전) / 미해결 경보. 심사관이 서버 더블클릭 →
+        조치현황을 바로 볼 수 있도록 통제·분류 컬럼 대신 '지금 뭘 해야 하나'를 요약한다.
         활성 예외(만료 전)는 수용된 것으로 보고 미조치에서 제외한다.
+        예전 "기타 위험"은 계획 없음 · 조치 예정 · 경보가 섞인 버킷이라 이름만으로 뜻을 알 수 없었다 → 모집단대로 나눔(N9).
+        같은 CVE 가 패키지마다 한 줄이므로 항목에 패키지 · 버전을 싣는다(없으면 화면이 같은 줄 반복으로 보인다).
         """
         store_ = get_query_service().store
         host = next((h for h in store_.hosts if h.hostname == hostname), None)
@@ -210,7 +212,7 @@ def register_compliance(ctx: RouteContext) -> None:
         vm = ctx.metric_snapshot().vulns
         host_ids = {h.host_id for h in store_.hosts if h.hostname == host.hostname}
         buckets: dict[str, list[dict[str, Any]]] = {
-            "exception_expired": [], "overdue": [], "other": [],
+            "exception_expired": [], "overdue": [], "no_plan": [], "planned": [], "alerts": [],
         }
         for v in vm.open:
             if v.host_id not in host_ids:
@@ -223,16 +225,18 @@ def register_compliance(ctx: RouteContext) -> None:
             item = {
                 "kind": "vuln", "id": v.vuln_id, "label": getattr(v, "cve", None) or v.vuln_id,
                 "severity": getattr(v, "severity", "info"), "remediation_state": state,
+                "package_name": v.package_name or "", "installed_version": v.installed_version or "",
+                "fixed_version": v.fixed_version or "",
                 "exception_until": to_z(str(action.get("exception_until", "") or "")),
                 "plan_target_date": to_z(str(action.get("plan_target_date", "") or "")),
             }
-            buckets[state if state in ("exception_expired", "overdue") else "other"].append(item)
+            buckets[state].append(item)   # state ∈ exception_expired | overdue | planned | no_plan (exception 은 위에서 뺌)
         for a in store_.alerts:
             if a.host_id not in host_ids or a.resolved_at is not None:
                 continue
             if getattr(a, "severity", "info") not in ("critical", "high"):
                 continue
-            buckets["other"].append({
+            buckets["alerts"].append({
                 "kind": "alert", "id": a.alert_id,
                 "label": getattr(a, "rule_name", None) or (a.message or "")[:60],
                 "severity": getattr(a, "severity", "info"),
@@ -1683,6 +1687,12 @@ def register_compliance(ctx: RouteContext) -> None:
                 report = generate_report(report_type, get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"report generation failed: {exc}") from exc
+        if report_type == "monthly_operations":
+            # 로컬 계정 수치는 계정 탭과 같은 선 — 계정 열람 역할이 아니면 싣지 않는다(디렉터리 계정 수는 그대로)
+            try:
+                ctx.require_account_view(request)
+            except HTTPException:
+                report["identity"] = {k: v for k, v in report["identity"].items() if not k.startswith("local_")}
         if format == "csv":
             return csv_text_response(report_to_csv(report), f"mori-{report_type.replace('_', '-')}")
         if format == "pdf":

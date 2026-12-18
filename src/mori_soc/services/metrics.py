@@ -18,9 +18,11 @@ from datetime import date, datetime, timedelta, timezone
 from functools import cached_property
 from typing import Any
 
+from mori_soc.services.account_recon import reconcile
 from mori_soc.services.evidence import content_hash, is_reference_record
 from mori_soc.services.risk_assessment import level_for_score, vuln_risk
 from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings, scan_of
+from mori_soc.services.vuln_duplicates import DUPLICATE_SUPERSEDED
 
 # ── 정의(툴팁) — 지표 이름 → 한 줄 정의. 숫자를 읽는 법까지 적는다 ─────────────────────────────────
 DEFINITIONS: dict[str, dict[str, str]] = {
@@ -173,8 +175,16 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Privileged accounts among collected local accounts (host × account). A different population from 'directory privileged accounts' (LDAP/AD) in reports and reconciliation.",
     },
     "accounts_directory_privileged": {
-        "ko": "디렉터리(LDAP/AD) 계정 가운데 특권 계정 수. 계정 탭의 '특권'(호스트에서 수집한 로컬 계정)과는 다른 모집단입니다.",
-        "en": "Privileged accounts among directory (LDAP/AD) accounts. A different population from 'Privileged' on the accounts tab (local accounts collected from hosts).",
+        "ko": "디렉터리(LDAP/AD) 계정 가운데 특권 계정 수 — 잘 알려진 특권 그룹 소속이거나, MORI 역할이 admin 이거나, 이름이 '-admins' 로 끝나는 그룹 소속. 계정 탭의 '특권'(호스트에서 수집한 로컬 계정)과는 다른 모집단입니다.",
+        "en": "Privileged accounts among directory (LDAP/AD) accounts: member of a well-known privileged group, MORI role admin, or member of a group whose name ends in '-admins'. A different population from 'Privileged' on the accounts tab (local accounts collected from hosts).",
+    },
+    "vulns_resolved_in_period": {
+        "ko": "최근 30일 안에 닫힌 취약점 수. 재스캔 중복으로 표시된 행(duplicate_superseded)은 조치가 아니므로 세지 않습니다. 열린 취약점 수와는 별도 항목입니다.",
+        "en": "Vulnerabilities closed in the last 30 days. Rows marked as rescan duplicates (duplicate_superseded) are not remediations and are not counted. Reported separately from open vulnerabilities.",
+    },
+    "vulns_new_in_period": {
+        "ko": "최초 탐지 시각이 최근 30일 안인 취약점 수(지금 닫혔어도 포함). 재스캔 중복으로 표시된 행은 세지 않습니다.",
+        "en": "Vulnerabilities first detected in the last 30 days (including ones closed since). Rows marked as rescan duplicates are not counted.",
     },
     "account_approvals_pending": {
         "ko": "승인 대장에서 아직 승인 대기(pending)인 요청 수.",
@@ -463,6 +473,63 @@ def is_my_asset(hostname: Any, owner: Any, profile: Mapping[str, Any] | None) ->
 def pending_account_approvals(approvals: Mapping[str, Mapping[str, Any]]) -> int:
     """DEFINITIONS["account_approvals_pending"]."""
     return sum(1 for a in approvals.values() if a.get("status") == "pending")
+
+
+VULN_PERIOD_DAYS = 30            # 리포트의 "기간 내"(신규·해결) 창
+LDAP_ROLE_PREFIX = "ldaprole:"   # settings 키 — LDAP 사용자의 MORI 역할(routes/auth.py · ldap_admin.py 가 쓴다)
+
+
+def dormant_days(settings: Mapping[str, Any] | None) -> int:
+    """휴면 계정 기준 일수(설정 accounts_dormant_days, 기본 90)."""
+    try:
+        return max(1, int(str((settings or {}).get("accounts_dormant_days", "90")).strip()))
+    except (TypeError, ValueError):
+        return 90
+
+
+def directory_rows(store: Any, settings: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+    """디렉터리(LDAP/AD) 계정 행 — DEFINITIONS["accounts_directory_privileged"].
+
+    특권 = 수집기 판정(잘 알려진 특권 그룹) ∨ MORI 역할 admin(settings ``ldaprole:<사용자>``) ∨ ``-admins`` 로 끝나는 그룹 소속.
+    """
+    cfg = settings or {}
+    groups: dict[str, list[str]] = {}
+    for gm in getattr(store, "group_memberships", None) or ():
+        groups.setdefault(gm.account_id, []).append(gm.group_name)
+    rows = []
+    for d in getattr(store, "directory_accounts", None) or ():
+        mine = sorted(groups.get(d.account_id, ()))
+        role = str(cfg.get(LDAP_ROLE_PREFIX + str(d.username or "")) or "")
+        rows.append({
+            "account_id": d.account_id, "username": d.username or "", "status": d.status or "active",
+            "groups": mine, "mori_role": role,
+            "is_privileged": bool(d.is_privileged) or role == "admin"
+            or any(str(g).strip().lower().endswith("-admins") for g in mine),
+        })
+    return rows
+
+
+def account_governance(store: Any, host_accounts: Mapping[str, list[dict[str, Any]]],
+                       approvals: Mapping[str, Mapping[str, Any]], settings: Mapping[str, Any] | None,
+                       now: datetime) -> dict[str, Any]:
+    """서버·PC 로컬 계정 대사(계정 탭 · 계정/권한 리포트 · 월간 리포트 공용) — account_recon.reconcile 한 번.
+
+    승인 완료(approved)만 이상 검출 기준선에 넣는다. 대기(pending) 요청은 억제하지 않는다.
+    """
+    approved = [a for a in (approvals or {}).values() if a.get("status", "approved") == "approved"]
+    return reconcile(dict(host_accounts or {}), directory_rows(store, settings), approved,
+                     now=now, dormant_days=dormant_days(settings))
+
+
+def unlinked_account_hosts(host_accounts: Mapping[str, Any], known: set[str] | None, cap: int = 3) -> dict[str, Any]:
+    """계정은 수집됐지만 자산명과 이름이 맞지 않는 호스트(계정 탭의 "자산 미연결"과 같은 판정) — 호스트 상세의 빈 안내용(N8).
+
+    known = payloads.asset_name_keys(소문자 자산명). None(자산 조회 실패)이면 미연결이라고 단정하지 않는다(빈 목록).
+    unlinked_hosts 는 앞 cap 개만, 전체 수는 unlinked_total — 화면은 세지 않고 이 값만 쓴다.
+    """
+    keys = sorted(str(k).strip() for k in (host_accounts or {}) if str(k).strip())
+    unlinked = [] if known is None else [k for k in keys if k.lower() not in known]
+    return {"inventory_hosts": len(keys), "unlinked_hosts": unlinked[:cap], "unlinked_total": len(unlinked)}
 
 
 # ── 수집 소스 ────────────────────────────────────────────────────────────────────────────────────
@@ -777,6 +844,8 @@ class MetricSnapshot:
     asset_owners: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     control_evidence: Mapping[str, dict[str, Any]] = field(default_factory=dict)
     account_hosts: tuple[str, ...] = ()
+    host_accounts: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)       # host_key → 로컬 계정 목록
+    account_approvals: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)      # 승인 대장
     catalog: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None
     settings: Mapping[str, Any] = field(default_factory=dict)
     alert_window_days: int | None = None   # 경보를 DB 에서 창으로 잘라 불러왔으면 그 일수
@@ -903,6 +972,32 @@ class MetricSnapshot:
         return VulnMetrics(open=open_, by_source=by_source, by_host=by_host, action_of=action_of,
                            host_level=frozenset(host_level), state_of=state_of, remediation_counts=rem,
                            exceptions_expiring=expiring)
+
+    @cached_property
+    def vuln_period(self) -> dict[str, Any]:
+        """최근 VULN_PERIOD_DAYS 일의 신규·해결 취약점(모든 소스) — DEFINITIONS["vulns_new_in_period" / "vulns_resolved_in_period"].
+
+        재스캔 중복으로 표시된 행(resolved_reason = duplicate_superseded)은 신규에도 해결에도 세지 않는다.
+        신규는 최초 탐지 시각(detected_at — 재수집해도 가장 이른 값을 지킨다) 기준.
+        """
+        since = self.now - timedelta(days=VULN_PERIOD_DAYS)
+        real = [v for v in self.store.vulnerabilities if getattr(v, "resolved_reason", None) != DUPLICATE_SUPERSEDED]
+        return {
+            "days": VULN_PERIOD_DAYS, "since": since,
+            "new": [v for v in real if _aware(v.detected_at) >= since],
+            "resolved": [v for v in real if v.resolved_at is not None and _aware(v.resolved_at) >= since],
+            "duplicates_excluded": len(self.store.vulnerabilities) - len(real),
+        }
+
+    @cached_property
+    def directory(self) -> list[dict[str, Any]]:
+        """디렉터리(LDAP/AD) 계정 행(특권 판정 포함) — directory_rows."""
+        return directory_rows(self.store, self.settings)
+
+    @cached_property
+    def accounts(self) -> dict[str, Any]:
+        """서버·PC 로컬 계정 대사 — 계정 탭(/accounts/overview)과 같은 계산(account_governance)."""
+        return account_governance(self.store, self.host_accounts, self.account_approvals, self.settings, self.now)
 
     def triage_view(self, days: int = 7) -> dict[str, Any]:
         return triage_view(self.store, self.alert_triage, self.now, days)
@@ -1098,6 +1193,8 @@ def build_metric_snapshot(
     asset_owners: Mapping[str, Mapping[str, Any]] | None = None,
     control_evidence: Mapping[str, dict[str, Any]] | None = None,
     account_hosts: Iterable[Any] | None = None,
+    host_accounts: Mapping[str, list[dict[str, Any]]] | None = None,
+    account_approvals: Mapping[str, Mapping[str, Any]] | None = None,
     catalog: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     settings: Mapping[str, Any] | None = None,
     alert_window_days: int | None = None,
@@ -1110,14 +1207,17 @@ def build_metric_snapshot(
     return MetricSnapshot(
         store=store, now=now or datetime.now(tz=timezone.utc),
         vuln_actions=vuln_actions or {}, alert_triage=alert_triage or {}, asset_owners=asset_owners or {},
-        control_evidence=control_evidence or {}, account_hosts=tuple(str(h) for h in (account_hosts or ())),
+        control_evidence=control_evidence or {},
+        account_hosts=tuple(str(h) for h in (account_hosts if account_hosts is not None else (host_accounts or ()))),
+        host_accounts=host_accounts or {}, account_approvals=account_approvals or {},
         catalog=catalog, settings=settings or {}, alert_window_days=alert_window_days,
         host_plans=host_plans or {}, risk_register=risk_register or {}, risk_doa=risk_doa, scan_events=scan_events,
     )
 
 
 __all__ = [
-    "DEFINITIONS", "GAP_TILES", "MetricSnapshot", "build_metric_snapshot", "canonical_hosts",
+    "DEFINITIONS", "GAP_TILES", "MetricSnapshot", "VULN_PERIOD_DAYS", "account_governance", "build_metric_snapshot",
+    "canonical_hosts", "directory_rows", "dormant_days",
     "counts_as_evidence", "effective_host_status", "healthy_sources", "hosts_by_source",
     "day_of", "effective_action", "hosts_without_owner", "is_my_asset", "is_scan_artifact", "iso_z",
     "latest_code_review_findings", "pending_account_approvals", "remediation_state", "reporting_sources",

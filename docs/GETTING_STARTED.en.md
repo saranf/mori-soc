@@ -111,12 +111,12 @@ The demo ships with role-based accounts (all passwords are `1234`, **demo only**
 ```
 
 Logs in to the running instance, then uses GET requests only to fetch what the screens fetch and checks that the same number
-shown on different screens really is the same (invariants I1–I14 and D-05 in `docs/METRICS_MAP.md` §3). It changes nothing
+shown on different screens really is the same (invariants I1–I15 and D-05 in `docs/METRICS_MAP.md` §3). It changes nothing
 and needs only the host's `python3` (3.9+).
 
 | Output | Exit code | Meaning |
 |---|---|---|
-| `OK 15 invariants consistent (I1 … D-05)` | 0 | Every screen agrees |
+| `OK 16 invariants consistent (I1 … D-05)` | 0 | Every screen agrees |
 | `VIOLATION I3: overview.critical_vulns vs assets.vulns_open.all.critical: 12 != 9` (one line per violation) | 1 | Which value on which screen differs |
 | `ERROR could not reach or log in to …` | 2 | Could not connect or log in — nothing was checked |
 
@@ -133,6 +133,29 @@ and needs only the host's `python3` (3.9+).
   `/admin/audit-log/verify` and the evidence record right away. (4) For anything else, file an issue with the output lines
   before using the on-screen numbers as audit material — every number is computed in one place (`services/metrics.py`), so a
   violation is a code defect. There is no alerting integration (use the exit code).
+
+### 5-2. One-off cleanup scripts
+
+These scripts **mark, never delete**, records left behind by past bugs. Neither writes to the database directly: they call the
+MORI API as an admin so the change lands in the audit log, and running them again gives the same result. After deploying a
+new version, **a person runs them on the ops server**: `--dry-run` first, review the counts, then `--apply` (nothing runs them
+automatically).
+
+```bash
+export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD=…
+./scripts/cleanup_duplicate_vulnerabilities.py --dry-run   # target count and per-host counts only (default, changes nothing)
+./scripts/cleanup_duplicate_vulnerabilities.py --apply     # mark + audit log VULN_DUPLICATE_MARK
+```
+
+| Script | What it marks | Where the result shows |
+|---|---|---|
+| `cleanup_duplicate_vulnerabilities.py` | Duplicate vulnerability rows created by Trivy rescans before 2026-12-03 (another row for the same host, image, path, package, version and CVE outlived the row) → `resolved_reason = duplicate_superseded` (`schema/037`) | Left out of "Resolved (in period)" and "New in 30d" in the vulnerability and monthly reports; the count appears as "Rescan duplicates excluded". Open vulnerability counts do not change |
+| `cleanup_unmapped_snapshots.py` | Automatic snapshots attached to controls with no evidence source or still in draft → reference records (`classification = reference`) | Left out of evidence counts, freshness, the monthly change report and bundles. Audit log `EVIDENCE_RECLASSIFY` |
+
+- Sample output (`--dry-run`; the script prints Korean): `대상(dry-run): 35건 → resolved_reason=duplicate_superseded (삭제 없음), 호스트 2대` (35 target rows, nothing deleted, 2 hosts) / `Trivy 행: 열림 8 · 닫힘 37 (그중 이미 표시됨 0)` (Trivy rows: 8 open, 37 closed, 0 already marked) / per-host counts.
+  "closed − targets" is what still counts as resolved afterwards. Targets being most of the closed rows is the expected picture (rescan duplicates); 0 targets means there is nothing to do.
+- The full rule is in `./scripts/cleanup_duplicate_vulnerabilities.py --help`. A vulnerability that reappeared after it was closed (fixed, then back) and a row that was closed on its own (a real fix) are not marked.
+- Report numbers change once the query cache (`MORI_QUERY_CACHE_TTL`, 10 s by default) expires. Confirm report = screen with `./scripts/mori-consistency-check.sh --only I3`.
 
 ---
 

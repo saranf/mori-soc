@@ -283,6 +283,7 @@ class RouteContext:
             svc.store, vuln_actions=self.vuln_actions, alert_triage=self.triage_store,
             asset_owners=self.asset_owners, control_evidence=self.control_evidence,
             account_hosts=list((self.host_accounts or {}).keys()), catalog=self.merged_catalog,
+            host_accounts=self.host_accounts or {}, account_approvals=self.account_approvals or {},
             settings=self.settings,
             alert_window_days=_alert_window_days() if os.getenv("MORI_DATABASE_URL", "").strip() else None,
             host_plans=self.action_plans, risk_register=self.risk_register, risk_doa=read_risk_doa(self.settings),

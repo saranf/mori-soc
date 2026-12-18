@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mori_soc.services.csv_export import safe_dict_writer, safe_writer
-from mori_soc.services.metrics import MetricSnapshot, build_metric_snapshot, iso_z
+from mori_soc.services.metrics import MetricSnapshot, build_metric_snapshot, iso_z, to_z
 from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
 from mori_soc.services.pdf import pdf_table  # re-export (하위호환)
 from mori_soc.services.query_service import QueryService
@@ -51,6 +51,14 @@ def _isoformat(dt: datetime | None) -> str | None:
 
 def _now() -> datetime:
     return datetime.now(tz=timezone.utc)
+
+
+# 새로 붙는 표시 문구는 "한국어 / English" 한 줄로 쓴다 — 리포트는 언어 선택 없이 한 파일이 나가기 때문이다.
+UTC_NOTE = "모든 시각 UTC / All times UTC"
+NOT_CONFIGURED = "미설정 / Not configured"
+RESOLVED_IN_PERIOD = "해결(기간 내) / Resolved (in period)"
+SECTION_DIRECTORY = "디렉터리 계정(LDAP/AD) / Directory accounts (LDAP/AD)"
+SECTION_LOCAL = "서버·PC 로컬 계정 / Server & PC local accounts"
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +117,14 @@ def build_asset_inspection_report(service: QueryService, metrics: MetricSnapshot
 # ---------------------------------------------------------------------------
 
 def build_account_privilege_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
-    """계정, 권한 바인딩, 그룹 멤버십을 종합한 계정/권한 점검 리포트."""
+    """계정/권한 점검 리포트 — ① 디렉터리 계정(LDAP/AD) ② 서버·PC 로컬 계정 두 구획.
+
+    ② 는 계정 탭(/accounts/overview)과 같은 데이터·같은 이상 판정이다(지표 스냅샷 accounts — account_governance).
+    ① 의 특권 여부는 지표 스냅샷 directory — 잘 알려진 특권 그룹 ∨ MORI 역할 admin ∨ ``-admins`` 로 끝나는 그룹.
+    예전엔 ① 만 실려 로컬 계정이 빠졌고, 특권 여부는 수집기 값만 봤다(N5).
+    """
     store = service.store
-    now = _now()
+    m = metrics or build_metric_snapshot(store)
 
     # Privilege summary per account
     priv_by_account: dict[str, list[dict]] = defaultdict(list)
@@ -125,13 +138,10 @@ def build_account_privilege_report(service: QueryService, metrics: MetricSnapsho
             "granted_by": pb.granted_by,
         })
 
-    # Group memberships per account
-    groups_by_account: dict[str, list[str]] = defaultdict(list)
-    for gm in store.group_memberships:
-        groups_by_account[gm.account_id].append(gm.group_name)
-
+    directory = {d["account_id"]: d for d in m.directory}
     accounts_data = []
     for acc in store.directory_accounts:
+        d = directory[acc.account_id]
         accounts_data.append({
             "account_id": acc.account_id,
             "username": acc.username,
@@ -139,40 +149,51 @@ def build_account_privilege_report(service: QueryService, metrics: MetricSnapsho
             "email": acc.email,
             "department": acc.department,
             "status": acc.status,
-            "is_privileged": acc.is_privileged,
+            "is_privileged": d["is_privileged"],
+            "mori_role": d["mori_role"],
             "last_login_at": _isoformat(acc.last_login_at),
             "password_last_set": _isoformat(acc.password_last_set),
             "privilege_count": len(priv_by_account.get(acc.account_id, [])),
             "privileges": priv_by_account.get(acc.account_id, []),
-            "groups": groups_by_account.get(acc.account_id, []),
+            "groups": d["groups"],
         })
 
     status_dist = Counter(a.status for a in store.directory_accounts)
-    privileged_count = sum(1 for a in store.directory_accounts if a.is_privileged)
+    privileged_count = sum(1 for d in m.directory if d["is_privileged"])
 
     # Account observations (login failures etc.)
     obs_by_type: dict[str, int] = Counter()
     for obs in store.account_observations:
         obs_by_type[obs.observation_type] += 1
 
+    gov = m.accounts
+    local_rows = [{**a, "last_login": to_z(a.get("last_login")), "pwd_last_change": to_z(a.get("pwd_last_change"))}
+                  for a in gov["accounts"]]
+
     return {
         "report_type": "account_privilege",
-        "generated_at": _isoformat(now),
+        "generated_at": _isoformat(m.now),
         "title": "계정/권한 점검 리포트",
         "summary": {
-            "total_accounts": len(store.directory_accounts),
+            # ① 디렉터리(LDAP/AD) 계정
+            "directory_accounts": len(store.directory_accounts),
             "active": status_dist.get("active", 0),
             "disabled": status_dist.get("disabled", 0),
             "locked": status_dist.get("locked", 0),
             "expired": status_dist.get("expired", 0),
-            "privileged_accounts": privileged_count,
-            # 같은 값의 분명한 이름 — 디렉터리(LDAP/AD) 계정 기준. 계정 탭의 "특권"(로컬 계정)과 다른 모집단(D-21)
             "directory_privileged_accounts": privileged_count,
             "total_privilege_bindings": len(store.privilege_bindings),
             "total_group_memberships": len(store.group_memberships),
             "observation_counts": dict(obs_by_type),
+            # ② 서버·PC 로컬 계정 — 계정 탭 요약과 같은 값(불변식 I15)
+            "local_accounts": gov["summary"]["accounts"],
+            "local_privileged": gov["summary"]["privileged"],
+            "local_hosts": gov["summary"]["hosts"],
+            "local_flagged": gov["summary"]["flagged"],
+            "local_findings": dict(gov["counts"]),   # leaver · orphan_priv · unapproved_sudo · dormant
         },
         "accounts": sorted(accounts_data, key=lambda x: (-x["privilege_count"], x["username"])),
+        "local_accounts": local_rows,
     }
 
 
@@ -183,29 +204,32 @@ def build_account_privilege_report(service: QueryService, metrics: MetricSnapsho
 def build_log_collection_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
     """Source sync 현황, 수집 레코드 수, 에러율을 종합한 로그 수집 상태 리포트.
 
-    "정상 소스"(healthy_sources)·호스트 수·오래됨은 지표 스냅샷의 sources — 콘솔 "정상 수집기"와 같은 정의
-    (보고 중 ∧ 성공/수집 중 ∧ SLA 안). 예전엔 status == success 만 세어 오래된 소스도 정상이었다(D-03 ⑤).
+    행은 진단 창 수집기 표와 같은 목록(지표 스냅샷 sources.rows — 지원 소스 ∪ 호스트를 보고한 소스 ∪ 동기화 이력이
+    있는 소스)이다. 한 번도 돌지 않은 소스도 "미설정" 행으로 나온다 — 예전엔 행이 없어 "접속기록 미수집"이 안 보였다(N6).
+    호스트 수는 그 소스가 보고한 서로 다른 호스트 수(같은 호스트명 1대, alias 행 수가 아님).
+    "정상 소스"(healthy_sources)·오래됨은 콘솔 "정상 수집기"와 같은 정의(보고 중 ∧ 성공/수집 중 ∧ SLA 안, D-03 ⑤).
     """
     store = service.store
     m = metrics or build_metric_snapshot(store)
     now = m.now
-    rows = {r["source"]: r for r in m.sources.rows}
 
     syncs_data = []
-    for sync in store.source_syncs:
-        row = rows.get(sync.source, {})
+    for row in m.sources.rows:
+        configured = row["status"] != "inactive"
         syncs_data.append({
-            "source": sync.source,
-            "status": sync.status,
-            "is_stale": bool(row.get("is_stale")),
-            "last_sync_at": _isoformat(sync.last_sync_at),
-            "last_success_at": _isoformat(sync.last_success_at),
-            "last_error_at": _isoformat(sync.last_error_at),
-            "message": sync.message,
-            "records_collected": sync.records_collected,
-            "envelopes_normalized": sync.envelopes_normalized,
-            "entities_saved": sync.entities_saved,
-            "host_count": row.get("host_count", 0),   # 같은 호스트명 1대 — 수집기 표와 같은 수
+            "source": row["source"],
+            "status": row["status"],                  # inactive = 미설정(동기화 이력도 호스트도 없음)
+            "status_label": row["status"] if configured else NOT_CONFIGURED,
+            "configured": configured,
+            "is_stale": bool(row["is_stale"]),
+            "last_sync_at": row["last_sync_at"],
+            "last_success_at": row["last_success_at"],
+            "last_error_at": row["last_error_at"],
+            "message": row["message"],
+            "records_collected": row["records_collected"],
+            "envelopes_normalized": row["envelopes_normalized"],
+            "entities_saved": row["entities_saved"],
+            "host_count": row["host_count"],          # 서로 다른 호스트 수 — 수집기 표와 같은 수
         })
 
     # Collection error observations
@@ -220,7 +244,8 @@ def build_log_collection_report(service: QueryService, metrics: MetricSnapshot |
         "generated_at": _isoformat(now),
         "title": "로그 수집 상태 리포트",
         "summary": {
-            "total_sources": len(store.source_syncs),   # 동기화 이력이 있는 소스(아래 sources 행 수)
+            "total_sources": len(syncs_data),           # 아래 sources 행 수(미설정 포함)
+            "not_configured_sources": sum(1 for r in syncs_data if not r["configured"]),
             "reporting_sources": len(m.sources.reporting),
             "healthy_sources": len(m.sources.healthy),
             "error_sources": sum(1 for s in store.source_syncs if s.status == "error"),
@@ -249,46 +274,58 @@ def build_log_collection_report(service: QueryService, metrics: MetricSnapshot |
 def build_vulnerability_report(service: QueryService, metrics: MetricSnapshot | None = None) -> dict[str, Any]:
     """호스트별/심각도별 취약점 현황을 종합한 취약점 점검 리포트.
 
-    심각도 분포 · 호스트별 표 · 영향 호스트 수는 **열린** 취약점(모든 소스) — 대시보드 "Critical 취약점"과 같은 수.
-    해결된 건은 resolved 로만 센다(예전엔 분포·호스트 표에 해결된 건도 섞였다, D-04). 같은 호스트명은 한 행.
+    합계 · 심각도 분포 · 호스트별 표 · 영향 호스트 수는 **열린** 취약점(모든 소스) — 대시보드 "Critical 취약점" ·
+    위험 요약(/vulnerabilities/risk-summary)과 같은 모집단(불변식 I3). 닫힌 건은 합계에 넣지 않고
+    "해결(기간 내)"(최근 30일, 재스캔 중복 행 제외 — 지표 스냅샷 vuln_period)로 따로 싣는다(N4). 같은 호스트명은 한 행.
     """
     store = service.store
     m = metrics or build_metric_snapshot(store)
     hostnames = {h.host_id: h.hostname for h in store.hosts}
+    period = m.vuln_period
 
     by_host: dict[str, dict[str, Any]] = {}
-    for v in m.vulns.open:
+
+    def _bucket(v: Any) -> dict[str, Any]:
         name = hostnames.get(v.host_id, v.host_id)
-        bucket = by_host.setdefault(str(name).lower(), {
+        return by_host.setdefault(str(name).lower(), {
             "host_id": v.host_id,
             "hostname": name,
             "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0, "total": 0,
+            "resolved_in_period": 0,
             "cves": [],
         })
+
+    for v in m.vulns.open:
+        bucket = _bucket(v)
         bucket[v.severity] = bucket.get(v.severity, 0) + 1
         bucket["total"] += 1
         if v.cve:
             bucket["cves"].append(v.cve)
+    for v in period["resolved"]:   # 열린 건이 없는 호스트도 행으로 남긴다(합계 0 · 해결 n) — 열의 합 = 요약 값
+        _bucket(v)["resolved_in_period"] += 1
 
     unresolved = len(m.vulns.open)
     open_all = m.vulns.severity("all")
 
     vuln_rows = sorted(by_host.values(), key=lambda x: (-x["critical"], -x["high"], -x["total"]))
     for row in vuln_rows:
-        row["cves"] = sorted(set(row["cves"]))[:10]  # top 10 unique CVEs
+        row["cves"] = sorted(set(row["cves"]))[:10]  # top 10 unique CVEs (열린 것만)
 
     return {
         "report_type": "vulnerability_assessment",
         "generated_at": _isoformat(m.now),
         "title": "취약점 점검 리포트",
+        "period": {"from": _isoformat(period["since"]), "to": _isoformat(m.now), "days": period["days"]},
         "summary": {
-            "total_vulnerabilities": len(store.vulnerabilities),
-            "resolved": len(store.vulnerabilities) - unresolved,
+            "total_vulnerabilities": unresolved,   # 열린 취약점 — 화면과 같은 수(닫힌 건은 아래 resolved_in_period)
             "unresolved": unresolved,
-            "scope": "open",   # 아래 분포·호스트 수·by_host 는 열린 취약점 기준
+            "scope": "open",   # 합계 · 분포 · 호스트 수 · by_host 의 심각도 열은 열린 취약점 기준
             "severity_distribution": {k: n for k, n in open_all.items() if k != "total" and n},
             "by_source": {src: c["total"] for src, c in sorted(m.vulns.by_source.items()) if src != "all"},
-            "affected_hosts": len(by_host),
+            "affected_hosts": sum(1 for r in vuln_rows if r["total"]),
+            "resolved_in_period": len(period["resolved"]),          # 최근 30일에 닫힌 건(재스캔 중복 제외)
+            "new_in_period": len(period["new"]),                    # 최근 30일에 처음 탐지된 건(재스캔 중복 제외)
+            "duplicates_excluded": period["duplicates_excluded"],   # 재스캔 중복으로 표시돼 해결·신규에서 뺀 행
         },
         "by_host": vuln_rows,
     }
@@ -366,20 +403,18 @@ def build_monthly_operations_report(service: QueryService, metrics: MetricSnapsh
     since_30d = now - timedelta(days=30)
 
     alerts_30d = [a for a in store.alerts if a.observed_at >= since_30d]
-    vulns_30d = [v for v in store.vulnerabilities if v.detected_at >= since_30d]
-    resolved_30d = [v for v in store.vulnerabilities if v.resolved_at and v.resolved_at >= since_30d]
+    period = m.vuln_period   # 신규 = 최초 탐지 기준, 해결 = 기간 내 닫힘 — 재스캔 중복 행 제외(N4)
 
     alert_sev = Counter(a.severity for a in alerts_30d)
     alert_src = Counter(a.source for a in alerts_30d)
-    vuln_sev = Counter(v.severity for v in vulns_30d)
 
     # Compliance summary
     checks = store.control_checks
     status_counts = Counter(c.status for c in checks)
     pass_rate = m.pdca.pass_rate   # 통과 ÷ (전체 − 미점검 − 해당 없음) — 심사 준비 "점검한 항목만 보면"과 같은 값
 
-    # Account summary
-    priv_count = sum(1 for a in store.directory_accounts if a.is_privileged)
+    # Account summary — 로컬 계정은 계정 탭과 같은 대사(accounts), 디렉터리 특권은 directory(N5)
+    gov = m.accounts
 
     return {
         "report_type": "monthly_operations",
@@ -399,9 +434,10 @@ def build_monthly_operations_report(service: QueryService, metrics: MetricSnapsh
             "by_source": dict(alert_src),
         },
         "vulnerabilities": {
-            "new_30d": len(vulns_30d),
-            "resolved_30d": len(resolved_30d),
-            "by_severity": dict(vuln_sev),
+            "open": dict(m.vulns.severity("all")),   # 열린 취약점(모든 소스) — 화면 · 취약점 리포트와 같은 수(I3)
+            "new_30d": len(period["new"]),
+            "resolved_30d": len(period["resolved"]),
+            "duplicates_excluded": period["duplicates_excluded"],
         },
         "collection": {
             "sources": len(store.source_syncs),
@@ -414,9 +450,12 @@ def build_monthly_operations_report(service: QueryService, metrics: MetricSnapsh
             "status_counts": dict(status_counts),
         },
         "identity": {
-            "total_accounts": len(store.directory_accounts),
-            "privileged_accounts": priv_count,
-            "directory_privileged_accounts": priv_count,
+            # 로컬 계정 수치는 계정 탭 요약과 같은 값(I15). 계정 열람 역할이 아니면 라우트가 local_* 를 뺀다
+            "local_accounts": gov["summary"]["accounts"],
+            "local_privileged": gov["summary"]["privileged"],
+            **{f"local_{k}": n for k, n in gov["counts"].items()},
+            "directory_accounts": len(store.directory_accounts),
+            "directory_privileged_accounts": sum(1 for d in m.directory if d["is_privileged"]),
         },
     }
 
@@ -474,7 +513,7 @@ def _write_asset_csv(buf: io.StringIO, report: dict) -> None:
                   "last_seen_at", "mapped_sources", "source_count"]
     header_map = {"host_id": "호스트ID", "hostname": "호스트명", "platform": "플랫폼",
                   "primary_ip": "IP주소", "status": "상태",
-                  "last_seen_at": "최종확인일시", "mapped_sources": "매핑소스", "source_count": "소스수"}
+                  "last_seen_at": "최종확인일시(UTC)", "mapped_sources": "매핑소스", "source_count": "소스수"}
     writer = safe_dict_writer(buf, fieldnames, extrasaction="ignore")
     writer.writerow(header_map)
     for h in report.get("hosts", []):
@@ -482,26 +521,44 @@ def _write_asset_csv(buf: io.StringIO, report: dict) -> None:
         writer.writerow(row)
 
 
+_ACCOUNT_FIELDS = ["section", "host_key", "account_id", "username", "display_name", "email", "department",
+                   "status", "is_privileged", "is_sudo", "mori_role", "last_login_at", "password_last_set",
+                   "privilege_count", "groups", "findings"]
+_ACCOUNT_HEADERS = {"section": "구분 / Section", "host_key": "호스트 / Host", "account_id": "계정ID",
+                    "username": "사용자명", "display_name": "표시명", "email": "이메일", "department": "부서",
+                    "status": "상태", "is_privileged": "특권여부", "is_sudo": "sudo", "mori_role": "MORI 역할 / MORI role",
+                    "last_login_at": "최종로그인(UTC)", "password_last_set": "비밀번호설정일(UTC)",
+                    "privilege_count": "권한수", "groups": "그룹", "findings": "이상 판정 / Findings"}
+
+
+def _account_rows(report: dict) -> tuple[list[dict], list[dict]]:
+    """(디렉터리 계정 행, 로컬 계정 행) — CSV · PDF 공용. 로컬 행의 이상 판정은 계정 탭과 같은 값(findings)."""
+    directory = [{**a, "section": SECTION_DIRECTORY, "groups": ",".join(a.get("groups", []))}
+                 for a in report.get("accounts", [])]
+    local = [{
+        "section": SECTION_LOCAL, "host_key": a.get("host_key"), "username": a.get("username"),
+        "status": "disabled" if a.get("disabled") else "active",
+        "is_privileged": bool(a.get("is_privileged")), "is_sudo": bool(a.get("is_sudo")),
+        "last_login_at": a.get("last_login"), "password_last_set": a.get("pwd_last_change"),
+        "groups": ",".join(str(g) for g in a.get("groups") or []), "findings": "|".join(a.get("findings") or []),
+    } for a in report.get("local_accounts", [])]
+    return directory, local
+
+
 def _write_account_csv(buf: io.StringIO, report: dict) -> None:
-    fieldnames = ["account_id", "username", "display_name", "email", "department",
-                  "status", "is_privileged", "last_login_at", "password_last_set",
-                  "privilege_count", "groups"]
-    header_map = {"account_id": "계정ID", "username": "사용자명", "display_name": "표시명",
-                  "email": "이메일", "department": "부서", "status": "상태",
-                  "is_privileged": "특권여부", "last_login_at": "최종로그인",
-                  "password_last_set": "비밀번호설정일", "privilege_count": "권한수", "groups": "그룹"}
-    writer = safe_dict_writer(buf, fieldnames, extrasaction="ignore")
-    writer.writerow(header_map)
-    for a in report.get("accounts", []):
-        row = {**a, "groups": ",".join(a.get("groups", []))}
-        writer.writerow(row)
+    """두 구획을 한 표로 — 첫 열(구분)이 디렉터리 계정 / 로컬 계정을 가른다(표 하나라 미리보기·스프레드시트가 그대로 읽는다)."""
+    writer = safe_dict_writer(buf, _ACCOUNT_FIELDS, extrasaction="ignore")
+    writer.writerow(_ACCOUNT_HEADERS)
+    directory, local = _account_rows(report)
+    writer.writerows(directory)
+    writer.writerows(local)
 
 
 def _write_log_collection_csv(buf: io.StringIO, report: dict) -> None:
-    fieldnames = ["source", "status", "last_sync_at", "last_success_at",
+    fieldnames = ["source", "status_label", "last_sync_at", "last_success_at",
                   "records_collected", "entities_saved", "host_count", "message"]
-    header_map = {"source": "소스", "status": "상태", "last_sync_at": "최종동기화",
-                  "last_success_at": "최종성공", "records_collected": "수집레코드수",
+    header_map = {"source": "소스", "status_label": "상태", "last_sync_at": "최종동기화(UTC)",
+                  "last_success_at": "최종성공(UTC)", "records_collected": "수집레코드수",
                   "entities_saved": "저장엔티티수", "host_count": "호스트수", "message": "메시지"}
     writer = safe_dict_writer(buf, fieldnames, extrasaction="ignore")
     writer.writerow(header_map)
@@ -509,10 +566,12 @@ def _write_log_collection_csv(buf: io.StringIO, report: dict) -> None:
 
 
 def _write_vulnerability_csv(buf: io.StringIO, report: dict) -> None:
-    fieldnames = ["host_id", "hostname", "critical", "high", "medium", "low", "info", "total", "cves"]
+    fieldnames = ["host_id", "hostname", "critical", "high", "medium", "low", "info", "total",
+                  "resolved_in_period", "cves"]
     header_map = {"host_id": "호스트ID", "hostname": "호스트명", "critical": "심각",
                   "high": "높음", "medium": "중간", "low": "낮음", "info": "정보",
-                  "total": "합계", "cves": "CVE목록"}
+                  "total": "합계(열린 취약점) / Open total", "resolved_in_period": RESOLVED_IN_PERIOD,
+                  "cves": "CVE목록"}
     writer = safe_dict_writer(buf, fieldnames, extrasaction="ignore")
     writer.writerow(header_map)
     for row in report.get("by_host", []):
@@ -529,10 +588,15 @@ _MONTHLY_METRIC_KR = {
     "unknown": "알수없음(오래된데이터포함)", "stale": "오래된데이터", "reporting": "보고중소스",
     "directory_privileged_accounts": "디렉터리특권계정수",
     "total_30d": "30일경보수", "by_severity": "심각도별", "by_source": "소스별",
-    "new_30d": "30일신규", "resolved_30d": "30일해결",
+    "open": "열린취약점 / Open",
+    "new_30d": "30일신규(최초 탐지 기준) / New in 30d (first seen)", "resolved_30d": RESOLVED_IN_PERIOD,
+    "duplicates_excluded": "재스캔중복제외 / Rescan duplicates excluded",
     "sources": "소스수", "healthy": "정상소스",
     "total_checks": "전체점검수", "pass_rate": "통과율", "status_counts": "상태별",
-    "total_accounts": "전체계정수", "privileged_accounts": "특권계정수",
+    "local_accounts": "로컬계정수 / Local accounts", "local_privileged": "로컬특권계정수 / Local privileged",
+    "local_leaver": "퇴사자계정 / Leaver accounts", "local_orphan_priv": "미등록특권 / Unregistered privileged",
+    "local_unapproved_sudo": "미승인sudo / Unapproved sudo", "local_dormant": "휴면계정 / Dormant accounts",
+    "directory_accounts": "디렉터리계정수 / Directory accounts",
 }
 
 
@@ -542,12 +606,12 @@ def _write_risk_register_csv(buf: io.StringIO, report: dict) -> None:
                   "review_due", "assessed_by", "assessed_at", "status"]
     header_map = ["CVE", "자산(호스트)", "자산중요도", "심각도", "영향도", "발생가능성",
                   "위험점수", "위험등급", "위험처리", "승인자", "잔여위험",
-                  "재평가예정일", "평가자", "평가일시", "상태"]
+                  "재평가예정일", "평가자", "평가일시(UTC)", "상태"]
     writer = safe_writer(buf)
     writer.writerow(header_map)
     for r in report.get("rows", []):
         writer.writerow([
-            _treatment_kr(r.get(f, "")) if f == "treatment" else r.get(f, "")
+            _treatment_kr(r.get(f, "")) if f == "treatment" else to_z(r.get(f, ""))
             for f in fieldnames
         ])
 
@@ -644,7 +708,8 @@ def report_to_pdf(report: dict[str, Any]) -> bytes:
     story: list[Any] = []
     story.append(Paragraph(title, title_style))
     story.append(Paragraph(
-        f"report_type: {rtype} &nbsp;&nbsp;|&nbsp;&nbsp; generated_at: {generated_at}",
+        f"report_type: {rtype} &nbsp;&nbsp;|&nbsp;&nbsp; generated_at: {generated_at}"
+        f" &nbsp;&nbsp;|&nbsp;&nbsp; {UTC_NOTE}",
         meta_style,
     ))
 
@@ -694,34 +759,36 @@ def _render_report_pdf_sections(report: dict, add_section) -> None:
     """리포트 타입별로 add_section(headline, headers, rows)을 호출한다."""
     rtype = report.get("report_type", "")
     if rtype == "asset_inspection":
-        headers = ["호스트ID", "호스트명", "플랫폼", "IP주소", "상태", "최종확인일시", "매핑소스", "소스수"]
+        headers = ["호스트ID", "호스트명", "플랫폼", "IP주소", "상태", "최종확인일시(UTC)", "매핑소스", "소스수"]
         rows = [[h.get("host_id"), h.get("hostname"), h.get("platform"), h.get("primary_ip"),
                  h.get("status"), h.get("last_seen_at"),
                  ",".join(h.get("mapped_sources", [])), h.get("source_count")]
                 for h in report.get("hosts", [])]
         add_section("자산 목록", headers, rows)
     elif rtype == "account_privilege":
-        headers = ["계정ID", "사용자명", "표시명", "이메일", "부서", "상태", "특권여부",
-                   "최종로그인", "비밀번호설정일", "권한수", "그룹"]
-        rows = [[a.get("account_id"), a.get("username"), a.get("display_name"), a.get("email"),
-                 a.get("department"), a.get("status"), a.get("is_privileged"),
-                 a.get("last_login_at"), a.get("password_last_set"),
-                 a.get("privilege_count"), ",".join(a.get("groups", []))]
-                for a in report.get("accounts", [])]
-        add_section("계정/권한 목록", headers, rows)
+        directory, local = _account_rows(report)
+        dir_fields = ["account_id", "username", "display_name", "email", "department", "status", "is_privileged",
+                      "mori_role", "last_login_at", "password_last_set", "privilege_count", "groups"]
+        local_fields = ["host_key", "username", "status", "is_privileged", "is_sudo", "last_login_at",
+                        "password_last_set", "groups", "findings"]
+        add_section(SECTION_DIRECTORY, [_ACCOUNT_HEADERS[f] for f in dir_fields],
+                    [[a.get(f) for f in dir_fields] for a in directory])
+        add_section(SECTION_LOCAL, [_ACCOUNT_HEADERS[f] for f in local_fields],
+                    [[a.get(f) for f in local_fields] for a in local])
     elif rtype == "log_collection_status":
-        headers = ["소스", "상태", "최종동기화", "최종성공", "수집레코드수", "저장엔티티수", "호스트수", "메시지"]
-        rows = [[s.get("source"), s.get("status"), s.get("last_sync_at"), s.get("last_success_at"),
+        headers = ["소스", "상태", "최종동기화(UTC)", "최종성공(UTC)", "수집레코드수", "저장엔티티수", "호스트수", "메시지"]
+        rows = [[s.get("source"), s.get("status_label", s.get("status")), s.get("last_sync_at"), s.get("last_success_at"),
                  s.get("records_collected"), s.get("entities_saved"), s.get("host_count"), s.get("message")]
                 for s in report.get("sources", [])]
         add_section("로그 수집 상태", headers, rows)
     elif rtype == "vulnerability_assessment":
-        headers = ["호스트ID", "호스트명", "심각", "높음", "중간", "낮음", "정보", "합계", "CVE목록"]
+        headers = ["호스트ID", "호스트명", "심각", "높음", "중간", "낮음", "정보", "합계(열린 취약점) / Open total",
+                   RESOLVED_IN_PERIOD, "CVE목록"]
         rows = [[r.get("host_id"), r.get("hostname"), r.get("critical"), r.get("high"),
-                 r.get("medium"), r.get("low"), r.get("info"), r.get("total"),
+                 r.get("medium"), r.get("low"), r.get("info"), r.get("total"), r.get("resolved_in_period", 0),
                  ",".join(r.get("cves", []))]
                 for r in report.get("by_host", [])]
-        add_section("취약점 호스트별 집계", headers, rows)
+        add_section("취약점 호스트별 집계 (열린 취약점) / Vulnerabilities by host (open)", headers, rows)
     elif rtype == "risk_register":
         headers = ["CVE", "자산", "중요도", "심각도", "영향도", "발생가능성", "점수",
                    "등급", "위험처리", "승인자", "재평가일", "상태"]

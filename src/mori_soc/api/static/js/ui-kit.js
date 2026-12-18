@@ -995,12 +995,17 @@
     });
     dockEl.hidden = false;
     document.body.classList.add('has-dock');
+    dockAway();
   }
+  // 독에 단추가 없는 패널(행 상세 · 경보 처리 …)이 열려 있으면 독을 숨긴다 — 패널 왼쪽에 붙은 독이 뒤 목록 표(좁은 화면은 패널 바닥 단추)를 가렸다(N10).
+  // 독에서 연 패널(질의 · 도움말 · 진단 …)은 눌린 단추가 있으므로 그대로 — 그 단추로 닫고 서로 바꾼다
+  function dockAway() { if (dockEl) dockEl.classList.toggle('is-away', !!openName && !dockEl.querySelector('[aria-pressed="true"]')); }
   function dockPressed() {
     if (!dockEl) return;
     dockEl.querySelectorAll('[data-dock-panel]').forEach(function (b) { b.setAttribute('aria-pressed', openName === b.getAttribute('data-dock-panel') ? 'true' : 'false'); });
     dockEl.querySelectorAll('[data-dock-help]').forEach(function (b) { b.setAttribute('aria-pressed', openName === 'help' ? 'true' : 'false'); });
     dockEl.querySelectorAll('[data-dock-slot]').forEach(function (b) { var s = SLOTS[b.getAttribute('data-dock-slot')]; if (s && s.panel) b.setAttribute('aria-pressed', openName === s.panel ? 'true' : 'false'); });
+    dockAway();
   }
   var dock = {
     render: dockRender, currentTab: currentTab,

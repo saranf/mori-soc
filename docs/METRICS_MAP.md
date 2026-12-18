@@ -141,7 +141,7 @@
 | D11 | 위험 매트릭스 9칸 건수 · 등급 칩 4개 · "평가 완료 a / t · 기본수용 n" | risk-summary?source=trivy → `matrix[3][3]`, `by_level`, `assessed`, `total`, `accepted`, `doa` | `RV:298-333` | trivy 열린 취약점을 (영향도, 발생가능성) 칸에 분류. `accepted` = `score ≤ doa and treatment != "mitigate"` 인 건수. | **`DJ:2454` 칸 점수 `imp×lk` 와 등급을 JS `_levelForScore:2425` 로, `DJ:2456` 칸의 "기본 수용" 표시를 `s ≤ _riskDoa` 로 판정**(J-09) | 등급 경계는 도달 가능한 점수(1,2,3,4,6,9)에서 서버 `SR:RISK_LEVELS:45` 와 SAME. 칸 표시 vs `accepted` 건수 DIFF D-12. 위험 대장 DIFF D-02 |
 | D12 | PC·서버 표 위험점수 · 쿼리결과수 · 관측수 | `/assets` → `fleet.hosts[].risk_score / query_result_count`, `zabbix.hosts[].risk_score / observation_count` | `PL:553-556,589-594` | 위험점수 = B08 과 같은 서버 값(hostname 키). | 읽기만 | B08 SAME; D10 과 DIFF D-01 |
 | D13 | "내 서버" 탭 배지 | — | — | — | **`DJ:1561`·`DJ:2779` fleet+zabbix 목록에서 `_isMyAsset` 로 셈**(J-19) | 서버 대응 필드 없음 |
-| D14 | 호스트 상세 조치 현황: 예외 만료 n · 조치기한 초과 n · 기타 n · total | `GET /dashboard/host-remediation/{hostname}` → `buckets.*.count`, `total` | `RC:host_remediation:203-260` | 그 **host_id 하나**의 열린 critical/high 취약점(모든 소스): 예외일 < 오늘(UTC 날짜) → 만료, 예외일 ≥ 오늘 → 제외(취약점 예외가 없으면 **호스트 담당자 레코드의 예외**도 사용), 계획일 < 오늘 → 초과, 그 밖 → 기타. 경보는 `resolved_at is None` 인 critical/high 전부(창 없음, 트리아지 무관, code_review 포함). | 읽기만 | A07·A09·A12 와 DIFF D-08, D-09 |
+| D14 | 호스트 상세 조치 현황: 예외 만료 n · 조치기한 초과 n · 조치 계획 없음 n · 조치 예정 n · 미해결 경보 n · total | `GET /dashboard/host-remediation/{hostname}` → `buckets.*.count`, `total` | `RC:host_remediation:203-260` | 그 **host_id 하나**의 열린 critical/high 취약점(모든 소스): 예외일 < 오늘(UTC 날짜) → 만료, 예외일 ≥ 오늘 → 제외(취약점 예외가 없으면 **호스트 담당자 레코드의 예외**도 사용), 계획일 < 오늘 → 초과, 계획 있고 기한 전 → 조치 예정(`planned`), 계획 없음 → `no_plan`. 경보는 `alerts` 버킷. 경보는 `resolved_at is None` 인 critical/high 전부(창 없음, 트리아지 무관, code_review 포함). | 읽기만 | A07·A09·A12 와 DIFF D-08, D-09 |
 
 ### 1-E. 조치 (관리 콘솔 remediation)
 
@@ -428,6 +428,7 @@ I12 위반 목록
 - part 2 에서 더한 도메인: `vulns`(VulnMetrics — 열린 취약점의 소스별 · 호스트명별 수, 건별 `state_of` / `action_of`, `remediation_counts`, `exceptions_expiring`) · `alerts`(AlertMetrics — `high_24h` · `high_12h` · `triage` · `untriaged_high_7d` · `untriaged_7d` · `reviewing_high_7d` · `by_host_24h`) · `code_review_pending` · `risk`(RiskMetrics — `items` · `host` · `summary(source)`) · `triage_view(days)`. 스냅샷 입력에 `host_plans` · `risk_register` · `risk_doa` · `scan_events` 가 늘었다.
 - 규칙 함수(한 곳): `day_of`(날짜 경계) · `effective_action`(호스트 단위 계획 · 예외 적용) · `remediation_state` · `triage_bucket` · `latest_code_review_findings` · `scan_event_rows` · `is_my_asset` · `to_z` / `z_times`(응답 시각 형식).
 - 리포트(`services/reports.py`)의 모든 빌더는 `metrics=` 로 같은 스냅샷을 받는다(`generate_report(report_type, service, metrics=None)`).
+- 리포트 QA(N4~N7)에서 더한 도메인: `vuln_period`(최근 `VULN_PERIOD_DAYS`=30일의 신규 · 해결 취약점, 재스캔 중복 행 제외 · `duplicates_excluded`) · `directory`(디렉터리 계정 행 + 특권 판정, `directory_rows`) · `accounts`(서버 · PC 로컬 계정 대사 — 계정 탭 라우트와 같은 `account_governance`). 스냅샷 입력에 `host_accounts` · `account_approvals` 가 늘었다. 리포트의 새 표시 문구는 "한국어 / English" 한 줄(`reports.UTC_NOTE` · `NOT_CONFIGURED` · `RESOLVED_IN_PERIOD` · `SECTION_*`), CSV 의 시각 열 머리는 `(UTC)`, PDF 는 머리말에 "모든 시각 UTC / All times UTC".
 - 운영 점검: `scripts/mori-consistency-check.sh` → `metric_invariants.main()`(`http_fetcher` — 로그인 POST 한 번, 나머지 GET · 표준 라이브러리만). 종료 코드 0 일치 / 1 위반 / 2 접속 실패. 사용법은 `docs/GETTING_STARTED.md` §5-1.
 
 ## 5. 확인하지 못한 것
@@ -445,7 +446,7 @@ I12 위반 목록
 
 ## 6. 해결 현황 — 숫자 단일화 (part 1 + part 2, 최종)
 
-단일 출처는 모두 `src/mori_soc/services/metrics.py`(이하 `M`). 화면 간 등식은 `services/metric_invariants.py` 의 검사 15개(I1~I14 · D-05)가 보고, `tests/test_metric_invariants.py` 가 실제 HTTP 응답으로 잠근다(skip 없음). 운영 중인 인스턴스에서는 `scripts/mori-consistency-check.sh` 가 같은 검사를 돌린다.
+단일 출처는 모두 `src/mori_soc/services/metrics.py`(이하 `M`). 화면 간 등식은 `services/metric_invariants.py` 의 검사 16개(I1~I15 · D-05)가 보고, `tests/test_metric_invariants.py` 가 실제 HTTP 응답으로 잠근다(skip 없음). 운영 중인 인스턴스에서는 `scripts/mori-consistency-check.sh` 가 같은 검사를 돌린다.
 
 상태 표기: **해결** = 한 곳에서 계산하고 화면은 그 필드만 표시 / **라벨 분리** = 모집단이 달라 값을 맞추지 않고 라벨 · 정의로 구분 / **표시 규칙** = 값이 아니라 색 · 정렬 · 묶음이라 JS 에 둠 / **문서화된 한계** = 알고 남긴 것.
 
@@ -455,8 +456,8 @@ I12 위반 목록
 |---|---|---|
 | D-01 | 해결(라벨 분리) | 호스트 위험점수 = `M.RiskMetrics.host`(그 호스트명의 **모든 소스** 열린 취약점 위험점수 최댓값). `/assets` 의 `fleet` · `zabbix` · `trivy.rows[]` 와 대시보드 `latest_status` · `risk_summary` 가 같은 값(I6). JS `byHost` 삭제. 히어로 · 매트릭스는 Trivy 범위(`risk-summary?source=trivy`)라 라벨이 "매우높음 위험 (Trivy)" / "Critical risk (Trivy)", 매트릭스 부제에 Trivy 만임을 적음. |
 | D-02 | 해결 | 위험 대장 리포트가 `M.RiskMetrics.items`(= 화면의 `vuln_risk`)를 읽는다. 만료 예외의 발생가능성 상향이 대장에도 반영된다. 응답 `scope: "trivy"`. |
-| D-03 | 해결 | "보고 중" = `M.reporting_sources`, "정상" = `M.healthy_sources`. readiness · `/health` · 콘솔 카드 · **리포트 `healthy_sources`**(오래된 소스는 정상이 아님)가 같은 함수. 온보딩 커넥터 `connected` 는 다른 개념이라 라벨("연결됨")이 다르다. |
-| D-04 | 해결(라벨 분리) | 열린 취약점 수 = `M.VulnMetrics.by_source`. `/assets.vulns_open{all,trivy,fleet,…}`: 대시보드 · 콘솔 카드 = `all`, Trivy 탭 · 조치 화면 = `trivy`(라벨 "Trivy 취약점" · "치명 (Trivy)"). 취약점 리포트의 심각도 분포 · 호스트별 수는 **열린 것만**(`scope: "open"`). I3. |
+| D-03 | 해결 | "보고 중" = `M.reporting_sources`, "정상" = `M.healthy_sources`. readiness · `/health` · 콘솔 카드 · **리포트 `healthy_sources`**(오래된 소스는 정상이 아님)가 같은 함수. 로그 수집 리포트의 행 = 진단 수집기 표의 행(`M.source_rows` — 미설정 소스도 "미설정 / Not configured" 행, `summary.not_configured_sources`). 온보딩 커넥터 `connected` 는 다른 개념이라 라벨("연결됨")이 다르다. |
+| D-04 | 해결(라벨 분리) | 열린 취약점 수 = `M.VulnMetrics.by_source`. `/assets.vulns_open{all,trivy,fleet,…}`: 대시보드 · 콘솔 카드 = `all`, Trivy 탭 · 조치 화면 = `trivy`(라벨 "Trivy 취약점" · "치명 (Trivy)"). 취약점 리포트의 합계(`total_vulnerabilities`) · 심각도 분포 · 호스트별 수와 월간 리포트 `vulnerabilities.open` 은 **열린 것만**(`scope: "open"`) — 화면 · 위험 요약과 같은 수. 닫힌 건은 "해결(기간 내)"(`resolved_in_period` / `resolved_30d`), 신규는 최초 탐지 기준(`new_in_period` / `new_30d`) = `M.MetricSnapshot.vuln_period`(최근 30일). 재스캔 중복 행(`resolved_reason = duplicate_superseded`, 037 · `scripts/cleanup_duplicate_vulnerabilities.py`)은 둘 다에서 빠지고 `duplicates_excluded` 로 건수만 나온다. I3. |
 | D-05 | 해결 | `pdca.readiness_pct` = 통과 ÷ 전체 점검, `weakness_pct`, `status_pct`. `pass_rate` 는 다른 라벨의 다른 지표. |
 | D-06 | 해결 | `M.MetricSnapshot.hosts`(호스트명 dedup · 호스트 1대 = 한 종류). 대시보드 · `/assets` · 자산 점검/월간 리포트(`total_hosts`) · 대사가 같은 집합. `unknown` ⊇ `stale`. I14. |
 | D-07 | 해결 | 미트리아지 타일 · PDCA 경보 미조치 = `triage_bucket == "pending"` 만(높음 이상 · 7일 · 운영 경보). 검토 중은 `evidence-gaps.reviewing_alerts` 로 따로. I4. |
@@ -470,10 +471,10 @@ I12 위반 목록
 | D-15 | 해결(라벨 분리) | "24h 경보" = `M.AlertMetrics.high_24h`(높음 이상 · **코드 리뷰 제외**). 호스트별 표의 수는 전 심각도라 열 이름이 "경보 24h (전체 심각도)". |
 | D-16 | 해결 | 호스트 위험 요약 행 = 호스트명 1줄, 경보 · 취약점 수는 같은 호스트명의 host_id 전부를 합산(`M.vulns.by_host` · `alerts.by_host_24h`). |
 | D-17 | 해결 | 커넥터 카드 "수집 n · 저장 s". |
-| D-18 | 해결 | 소스별 호스트 집합 `M.hosts_by_source`, 대사는 호스트명으로 정규화(`ReconciliationMetrics.canonical_of`), 서버 = `hosts.of_kind("server")`. |
+| D-18 | 해결 | 소스별 호스트 집합 `M.hosts_by_source`, 대사는 호스트명으로 정규화(`ReconciliationMetrics.canonical_of`), 서버 = `hosts.of_kind("server")`. 로그 수집 리포트의 `host_count` 도 같은 집합의 서로 다른 호스트명 수(alias 행 수가 아님). |
 | D-19 | 해결(라벨 분리) | 스캔 이력 "findings n" = 그 스캔의 전 심각도 수(`M.scan_event_rows.findings_count`), 작업 큐 = 최신 스캔의 높음 이상 미조치(`code_review_pending`). 정의 문장이 차이를 밝힌다. `/evidence?delta=…` 는 거른 뒤 limit. |
 | D-20 | 라벨 분리 | 세 응답에 `scope`: 체인 검증 `action_audit`, 통합 이력 `unified_window`, 행동 로그 `memory_window`. 화면 문구 "행동 로그 n건 해시체인 검증" vs "통합 이력 n건 (출처별 최근 창 기준)". DB 행 수를 주는 필드는 만들지 않았다(I10). |
-| D-21 | 해결(라벨 분리) | 계정 탭 "특권 (로컬 계정)" = `summary.local_privileged`, 대사 · 리포트 = `directory_privileged_accounts`. |
+| D-21 | 해결(라벨 분리) | 계정 탭 "특권 (로컬 계정)" = `summary.local_privileged`, 대사 · 리포트의 디렉터리 구획 = `directory_privileged_accounts`(`M.directory_rows`: 수집기 판정 ∨ MORI 역할 admin ∨ `-admins` 로 끝나는 그룹). 계정/권한 리포트 · 월간 리포트의 로컬 계정 수치(`local_accounts` · `local_privileged` · `local_<이상 종류>`)는 계정 탭과 같은 계산(`M.account_governance` = `MetricSnapshot.accounts`). I15. |
 
 DUPLICATE-SAME 가운데 없앤 것: `RC:_live_gaps`, `DJ:_gapTotal`, `PL:asset_name_keys` 등(part 1) · `UK:remState`(→ 서버 `remediation_state`) · `DJ:_TRIAGE_BUCKET`(→ `triage_bucket`) · `DJ:_levelForScore` 의 표(→ `level_by_score`) · `SRP` 의 위험 계산 복사본 · `RC` 호스트 상세의 날짜 판정.
 
@@ -514,7 +515,7 @@ JS 에 남긴 표시 규칙(값을 만들지 않는 것): 톤 임계(J-06 · J-1
 |---|---|---|
 | I1 | 잠금 | `check_i1`: total = `in_total` 타일 합. |
 | I2 | 잠금 | `check_i2`: pending_count = Σ pending_sources, total − pending_count = 미매핑 + 접속기록. |
-| I3 | 잠금 | `check_i3`: 대시보드 critical/high = `vulns_open.all`, Trivy 탭 = `vulns_open.trivy` = 행 합 = 목록 = `remediation_counts`, 상태별 수 = 건별 `remediation_state` 수, `gaps.vuln_pending` = total − exception, PDCA 기한 초과 Trivy 행 = overdue + exception_expired. |
+| I3 | 잠금 | `check_i3`: 대시보드 critical/high = `vulns_open.all` = 위험 요약 항목 수 = 취약점 리포트(`severity_distribution` · 호스트 행 합) = 월간 리포트 `vulnerabilities.open`, 리포트 합계 = 위험 요약 total, 두 리포트의 기간 내 해결 · 신규가 같음, Trivy 탭 = `vulns_open.trivy` = 행 합 = 목록 = `remediation_counts`, 상태별 수 = 건별 `remediation_state` 수, `gaps.vuln_pending` = total − exception, PDCA 기한 초과 Trivy 행 = overdue + exception_expired. |
 | I4 | 잠금 | `check_i4`: 타일 ≤ 전체 미확인 = `/alerts.counts.pending`, counts = 행의 `triage_bucket` 수, `reviewing_alerts`, 24h 경보 목록에 코드 리뷰 · 보통 이하 없음. |
 | I5 | 잠금 | `check_i5`. |
 | I6 | 잠금 | `check_i6`: 여섯 표의 (risk_score, risk_level) = risk-summary(모든 소스) 항목의 호스트별 최댓값, 요약 행의 취약점 수 = 그 호스트명의 열린 항목 수, 매트릭스 = 칸 합, 기본 수용 = 칸 합, 등급 = `level_by_score`. admin · security 로 점검(다른 역할은 403 — 테스트 `test_risk_fields_do_not_reach_other_roles` 가 새 필드로 새지 않음을 본다). |
@@ -523,9 +524,10 @@ JS 에 남긴 표시 규칙(값을 만들지 않는 것): 톤 임계(J-06 · J-1
 | I9 | 잠금 · 한계 있음 | `check_i9`: 미조치 코드 리뷰 행은 그 레포 최신 스캔 이벤트의 `finding_ids` 안에 있다(최신 스캔 0건 → 0). **문서화된 한계**: 스캔 이벤트가 없는(옛) 레포와, 이벤트보다 새 행이 있는 레포는 행의 `scan_time` 으로 판정한다. 스캔 이벤트는 최근 1000건만 본다. |
 | I10 | 라벨 분리(비교 안 함) | `check_i10`: 세 응답의 `scope` 가 서로 다르고, 체인이 깨지지 않았고(`ok`), 기록 보류분이 없음(`unpersisted == 0`). **문서화된 한계**: 체인 건수와 DB 행 수의 등식은 API 로 볼 수 없다(행 수 필드 없음). |
 | I11 | 잠금 | `check_i11`. |
-| I12 | 잠금 · 한계 있음 | `check_i12`: 지표 응답 12개의 `*_at` · `*_until` · `*_time` · `*_date` · `generated_at` · `last_run` 이 UTC `…Z`(날짜만인 값은 날짜 그대로). 서버는 응답을 낼 때만 바꾼다(`M.z_times`) — 저장된 기록은 해시 대상이라 그대로. JS 는 시각 문자열을 자르지 않는다(`MoriUI.day`). **문서화된 한계**: `/evidence`(저장 기록 원문) · `/admin/logs`(출처별 원문 시각) · 접속 발자취(`loki_client` 의 시간대 없는 문자열) · `change_report` 와 통합 로그의 문자열 기간 비교는 범위 밖. |
+| I12 | 잠금 · 한계 있음 | `check_i12`: 지표 응답 17개(리포트 5종 포함)의 `*_at` · `*_until` · `*_time` · `*_date` · `generated_at` · `last_run` 이 UTC `…Z`(날짜만인 값은 날짜 그대로). 서버는 응답을 낼 때만 바꾼다(`M.z_times`) — 저장된 기록은 해시 대상이라 그대로. JS 는 시각 문자열을 자르지 않는다(`MoriUI.day`). **문서화된 한계**: `/evidence`(저장 기록 원문) · `/admin/logs`(출처별 원문 시각) · 접속 발자취(`loki_client` 의 시간대 없는 문자열) · `change_report` 와 통합 로그의 문자열 기간 비교는 범위 밖. |
 | I13 | 잠금 | `evidence-freshness.integrity.hash_mismatches` 가 비어 있음. |
 | I14 | 잠금 | `check_i14`. |
+| I15 | 잠금 | `check_i15`: 계정 탭 요약(`accounts` · `privileged` · `counts`) = 계정/권한 리포트의 로컬 계정 구획(요약 · 행 수 · 행별 이상 판정) = 월간 리포트 `identity.local_*`. 디렉터리 특권 계정 수 = 리포트 행 수 = 월간 리포트. 계정 열람 역할로 점검(다른 역할의 월간 리포트에는 `local_*` 가 없다). |
 | D-05 | 잠금 | `check_rates`. |
 
 ### 6-4. §2-3 의심 항목

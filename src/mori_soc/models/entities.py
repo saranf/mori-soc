@@ -68,6 +68,8 @@ class Vulnerability:
     resolved_at: datetime | None = None
     raw_ref: str | None = None
     raw_payload: dict[str, Any] = field(default_factory=dict)
+    # 닫힌 이유(schema/037). "duplicate_superseded" = 재스캔 중복 행 — 해결 통계에서 뺀다. None = 기록 없음(보통의 해결)
+    resolved_reason: str | None = None
 
 
 @dataclass(slots=True)

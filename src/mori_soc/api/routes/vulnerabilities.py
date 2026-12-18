@@ -295,4 +295,63 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         # cells: 칸별 점수·등급·건수·기본 수용 건수, level_by_score: 점수 → 등급(화면이 다시 계산하지 않게).
         return ctx.metric_snapshot().risk.summary(source.strip().lower())
 
+    @app.post("/vulnerabilities/mark-duplicates", tags=["Vulnerabilities"])
+    def vuln_mark_duplicates(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """재스캔 중복으로 닫힌 Trivy 취약점 행을 표시한다(scripts/cleanup_duplicate_vulnerabilities.py). admin 전용.
+
+        {apply: false}(기본) = 대상 건수·호스트별 건수·ID 만 돌려준다(dry-run, 아무것도 바꾸지 않음).
+        {apply: true} = 대상 행에 resolved_reason = "duplicate_superseded" 를 적는다. 행은 지우지 않고 resolved_at 도
+        그대로다 — "해결" 통계(취약점 리포트·월간 리포트)에서만 빠진다. 감사 로그 VULN_DUPLICATE_MARK 기록.
+        판정 규칙은 services/vuln_duplicates.py. apply 는 JSON boolean 만 받는다.
+        """
+        import os
+
+        from mori_soc.services.vuln_duplicates import (
+            DUPLICATE_SUPERSEDED,
+            SOURCE,
+            identity_row,
+            superseded_duplicates,
+        )
+
+        ctx.require_role(request, {"admin"}, detail="중복 취약점 정리는 admin 전용입니다.")
+        apply = (payload or {}).get("apply", False)
+        if not isinstance(apply, bool):
+            raise HTTPException(status_code=400, detail="apply 는 JSON boolean(true/false)이어야 합니다.")
+        # 고정 주입된 서비스(인메모리 · 테스트)면 그 스토어를, 아니면 조회와 같은 DB 를 본다
+        db = "" if ctx.service is not None else os.getenv("MORI_DATABASE_URL", "").strip()
+        repo, by_id = None, {}
+        if db:
+            from mori_soc.repositories import PostgresRepository
+            repo = PostgresRepository(db)
+            rows = repo.vulnerability_identity_rows(SOURCE)
+        else:   # 인메모리 백엔드 — 스토어의 행을 그대로 본다
+            store_ = get_query_service().store
+            names = {h.host_id: h.hostname for h in store_.hosts}
+            by_id = {v.vuln_id: v for v in store_.vulnerabilities if v.source == SOURCE}
+            rows = [identity_row(v, names.get(v.host_id, v.host_id)) for v in by_id.values()]
+        targets = superseded_duplicates(rows)
+        ids = [r["vuln_id"] for r in targets]
+        marked = 0
+        if apply and ids:
+            if repo is not None:
+                marked = repo.mark_vulnerabilities_resolved_reason(ids, DUPLICATE_SUPERSEDED)
+            else:
+                for vid in ids:
+                    by_id[vid].resolved_reason = DUPLICATE_SUPERSEDED
+                marked = len(ids)
+            if ctx.log_action:
+                ctx.log_action(ctx.session_username(request) or "admin", "VULN_DUPLICATE_MARK",
+                               f"{marked}건 → resolved_reason={DUPLICATE_SUPERSEDED} (Trivy 재스캔 중복, 삭제 없음)")
+        by_host: dict[str, int] = {}
+        for r in targets:
+            by_host[str(r["hostname"])] = by_host.get(str(r["hostname"]), 0) + 1
+        resolved = [r for r in rows if r["resolved_at"] is not None]
+        return {
+            "apply": apply, "count": len(targets), "marked": marked, "reason": DUPLICATE_SUPERSEDED, "source": SOURCE,
+            "resolved_rows": len(resolved),                                         # 닫힌 Trivy 행 전체
+            "already_marked": sum(1 for r in resolved if r["resolved_reason"] == DUPLICATE_SUPERSEDED),
+            "open_rows": len(rows) - len(resolved),
+            "by_host": dict(sorted(by_host.items(), key=lambda kv: (-kv[1], kv[0]))), "ids": ids[:500],
+        }
+
 __all__ = ["register_vulnerabilities"]

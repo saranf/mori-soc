@@ -225,8 +225,8 @@ class PostgresRepository(BaseRepository):
                     """
                     INSERT INTO vulnerabilities (
                         vuln_id, host_id, source, cve, severity, package_name, installed_version, fixed_version,
-                        detected_at, resolved_at, raw_ref, raw_payload
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        detected_at, resolved_at, raw_ref, raw_payload, resolved_reason
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (vuln_id) DO UPDATE SET
                         host_id = EXCLUDED.host_id,
                         source = EXCLUDED.source,
@@ -238,7 +238,10 @@ class PostgresRepository(BaseRepository):
                         detected_at = LEAST(vulnerabilities.detected_at, EXCLUDED.detected_at),  -- 최초 탐지 시각 유지
                         resolved_at = EXCLUDED.resolved_at,
                         raw_ref = EXCLUDED.raw_ref,
-                        raw_payload = EXCLUDED.raw_payload
+                        raw_payload = EXCLUDED.raw_payload,
+                        -- 다시 열리면 이유를 지우고, 닫힌 채면 이미 적힌 표시(중복 정리)를 수집기의 빈 값으로 덮지 않는다
+                        resolved_reason = CASE WHEN EXCLUDED.resolved_at IS NULL THEN NULL
+                            ELSE COALESCE(EXCLUDED.resolved_reason, vulnerabilities.resolved_reason) END
                     """,
                     (
                         entity.vuln_id,
@@ -253,6 +256,7 @@ class PostgresRepository(BaseRepository):
                         entity.resolved_at,
                         entity.raw_ref,
                         _jsonb(entity.raw_payload),
+                        entity.resolved_reason if entity.resolved_at else None,
                     ),
                 )
                 return
@@ -473,6 +477,29 @@ class PostgresRepository(BaseRepository):
                 closed += cur.rowcount or 0
         return closed
 
+    def vulnerability_identity_rows(self, source: str = "trivy") -> list[dict[str, Any]]:
+        """재스캔 중복 판정용 행(services.vuln_duplicates.identity_row 와 같은 모양) — 식별 키는 raw_payload 에서 SQL 로 뽑는다."""
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT v.vuln_id, lower(COALESCE(h.hostname, v.host_id)), v.raw_payload->>'artifact_name',
+                       v.raw_payload->>'target', v.package_name, v.installed_version, v.cve, v.raw_payload->>'PkgPath',
+                       v.detected_at, v.resolved_at, v.resolved_reason, COALESCE(h.hostname, v.host_id)
+                FROM vulnerabilities v LEFT JOIN hosts h ON h.host_id = v.host_id
+                WHERE v.source = %s
+                """, (source,))
+            return [{"vuln_id": r[0], "key": tuple(x or "" for x in r[1:8]), "detected_at": r[8], "resolved_at": r[9],
+                     "resolved_reason": r[10], "hostname": r[11]} for r in cur.fetchall()]
+
+    def mark_vulnerabilities_resolved_reason(self, vuln_ids: list[str], reason: str) -> int:
+        """닫힌 행에 닫힌 이유를 적는다(삭제·재개 없음). 열린 행·이미 이유가 있는 행은 건드리지 않는다."""
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE vulnerabilities SET resolved_reason = %s "
+                "WHERE vuln_id = ANY(%s) AND resolved_at IS NOT NULL AND resolved_reason IS NULL",
+                (reason, list(vuln_ids)))
+            return cur.rowcount or 0
+
     def resolve_missing_directory(self, seen: dict[str, set[str]]) -> int:
         tx_conn = getattr(self._tx, "conn", None)
         with (nullcontext(tx_conn) if tx_conn is not None else self._connect()) as conn, conn.cursor() as cur:
@@ -576,7 +603,8 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT vuln_id, host_id, detected_at, source, cve, severity, package_name, installed_version,
-                       fixed_version, resolved_at, raw_ref, NULL  -- raw_payload: 읽기 경로 미사용(마감은 SQL)
+                       fixed_version, resolved_at, raw_ref, NULL,  -- raw_payload: 읽기 경로 미사용(마감은 SQL)
+                       resolved_reason
                 FROM vulnerabilities ORDER BY detected_at DESC, vuln_id
                 """
             )
@@ -594,6 +622,7 @@ class PostgresRepository(BaseRepository):
                     resolved_at=row[9],
                     raw_ref=row[10],
                     raw_payload=_as_dict(row[11]),
+                    resolved_reason=row[12],
                 )
                 for row in cur.fetchall()
             ]
