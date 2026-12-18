@@ -624,10 +624,15 @@ _CANONICAL_PREFIXES = ("server-", "pc-", "neutral-")
 HOST_KINDS = ("pc", "server", "other")
 
 
+AVAILABILITY_SOURCES = frozenset({"zabbix", "fleet"})   # 호스트 online/offline 을 실제로 보고하는 수집기
+
+
 def effective_host_status(store: Any, rows: list[dict[str, Any]] | None = None,
                           now: datetime | None = None) -> dict[str, str]:
-    """host_id → 화면에 쓰는 상태. 수집기가 준 status 그대로이되, 온라인인데 그 호스트를 보고하는
-    소스(동기화 이력이 있는 것)가 **모두** 오래됐으면 "stale" — 지금도 온라인인지 모른다(I14)."""
+    """host_id → 화면에 쓰는 상태. 수집기가 준 status 그대로이되, 온라인인데 그 호스트의 **가용성 소스**
+    (AVAILABILITY_SOURCES 중 동기화 이력이 있는 것)가 모두 오래됐으면 "stale" — 지금도 온라인인지 모른다(I14).
+    취약점·계정 소스(Trivy 등)가 최근이라고 가용성이 최신인 것은 아니다. 가용성 소스가 없는 호스트만
+    연결된 소스 전체로 판단한다."""
     rows = rows if rows is not None else source_rows(store, now)
     tracked = {r["source"] for r in rows if r["last_sync_at"] is not None}
     stale = {r["source"] for r in rows if r["is_stale"]}
@@ -639,7 +644,8 @@ def effective_host_status(store: Any, rows: list[dict[str, Any]] | None = None,
     out: dict[str, str] = {}
     for h in store.hosts:
         mine = sources.get(h.host_id)
-        out[h.host_id] = "stale" if (h.status == "online" and mine and mine <= stale) else h.status
+        basis = (mine & AVAILABILITY_SOURCES) or mine if mine else None
+        out[h.host_id] = "stale" if (h.status == "online" and basis and basis <= stale) else h.status
     return out
 
 

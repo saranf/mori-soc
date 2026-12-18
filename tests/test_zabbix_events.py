@@ -291,6 +291,19 @@ class ZabbixWebScenarioHostStatusTests(unittest.TestCase):
         self.assertEqual(self._status(("0", self.FRESH), ("0", self.OLD)), "unknown")
         self.assertEqual(self._status(("0", self.FRESH), ("0", self.FRESH)), "online")
 
+    def test_future_clock_is_unknown_not_online_or_offline(self) -> None:
+        future = str(int(self.NOW.timestamp()) + 86400)          # 24시간 미래 — 시계 어긋남
+        self.assertEqual(self._status(("0", future)), "unknown")
+        self.assertEqual(self._status(("2", future)), "unknown")
+        near = str(int(self.NOW.timestamp()) + 120)              # 허용 오차(300초) 안
+        self.assertEqual(self._status(("0", near)), "online")
+
+    def test_numeric_zero_failed_step_is_success(self) -> None:
+        collector = ZabbixEventCollector()
+        for value, want in ((0, "online"), ("0", "online"), (2, "offline"), ("", "unknown"), (None, "unknown")):
+            payload = {"web_scenarios": [{"failed_step": value, "lastclock": int(self.FRESH)}]}
+            self.assertEqual(collector._web_scenario_status(payload, now=self.NOW), want, repr(value))
+
     def test_freshness_limit_is_configurable(self) -> None:
         collector = ZabbixEventCollector(web_scenario_stale_seconds=30)
         payload = {"web_scenarios": [{"failed_step": "0", "lastclock": self.FRESH}]}

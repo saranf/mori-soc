@@ -530,7 +530,7 @@ JS 에 남긴 표시 규칙(값을 만들지 않는 것): 톤 임계(J-06 · J-1
 | I11 | 잠금 | `check_i11`. |
 | I12 | 잠금 · 한계 있음 | `check_i12`: 지표 응답 17개(리포트 5종 포함)의 `*_at` · `*_until` · `*_time` · `*_date` · `generated_at` · `last_run` 이 UTC `…Z`(날짜만인 값은 날짜 그대로). 서버는 응답을 낼 때만 바꾼다(`M.z_times`) — 저장된 기록은 해시 대상이라 그대로. JS 는 시각 문자열을 자르지 않는다(`MoriUI.day`). **문서화된 한계**: `/evidence`(저장 기록 원문) · `/admin/logs`(출처별 원문 시각) · 접속 발자취(`loki_client` 의 시간대 없는 문자열) · `change_report` 와 통합 로그의 문자열 기간 비교는 범위 밖. |
 | I13 | 잠금 | `evidence-freshness.integrity.hash_mismatches` 가 비어 있음. |
-| I14 | 잠금 | `check_i14`. |
+| I14 | 잠금 | `check_i14`. 온라인 호스트의 stale 판정은 가용성 소스(`M.AVAILABILITY_SOURCES` = zabbix · fleet)의 신선도만 본다 — Trivy 등 다른 소스가 최신이어도 가용성 소스가 모두 오래됐으면 stale. 가용성 소스가 없는 호스트는 연결된 소스 전체. |
 | I15 | 잠금 | `check_i15`: 계정 탭 요약(`accounts` · `privileged` · `counts`) = 계정/권한 리포트의 로컬 계정 구획(요약 · 행 수 · 행별 이상 판정) = 월간 리포트 `identity.local_*`. 디렉터리 특권 계정 수 = 리포트 행 수 = 월간 리포트. 계정 열람 역할로 점검(다른 역할의 월간 리포트에는 `local_*` 가 없다). |
 | D-05 | 잠금 | `check_rates`. |
 

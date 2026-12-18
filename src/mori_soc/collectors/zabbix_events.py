@@ -10,6 +10,7 @@ from urllib import error, request
 from .base import BaseCollector, CollectorRecord, NormalizedEnvelope
 
 _log = logging.getLogger("mori_soc.collectors.zabbix")
+_CLOCK_SKEW_TOLERANCE_SECONDS = 300   # Zabbix 서버와 MORI 사이에 허용하는 시계 오차
 
 
 class ZabbixEventCollector(BaseCollector):
@@ -523,6 +524,7 @@ class ZabbixEventCollector(BaseCollector):
 
         시나리오 하나의 판정 (한 번도 실행 안 된 lastclock 0/빈 값은 건너뜀):
           stale   — lastclock 이 now 보다 기준(_web_scenario_stale_seconds) 넘게 오래됨. 성공·실패 무관.
+          unknown — lastclock 이 now 보다 _CLOCK_SKEW_TOLERANCE_SECONDS 넘게 미래(시계 어긋남). 성공·실패 무관, 경고 로그.
           fail    — 최신이고 failed_step > 0
           ok      — 최신이고 failed_step == 0
           unknown — 최신인데 failed_step 이 비었거나 숫자가 아님(또는 lastclock 을 못 읽음)
@@ -547,11 +549,18 @@ class ZabbixEventCollector(BaseCollector):
             except ValueError:
                 kinds.add("unknown")
                 continue
+            if age < -_CLOCK_SKEW_TOLERANCE_SECONDS:
+                # 수집 시각보다 미래 — 시계가 어긋났거나 값이 잘못됐다. 성공·실패 어느 쪽으로도 믿지 않는다.
+                _log.warning("zabbix web scenario lastclock is %.0fs in the future (host=%s) — status unknown",
+                             -age, payload.get("host") or payload.get("hostid"))
+                kinds.add("unknown")
+                continue
             if not age <= self._web_scenario_stale_seconds:  # nan 도 stale 쪽으로
                 kinds.add("stale")
                 continue
             try:
-                step = float(str(scenario.get("failed_step") or ""))
+                raw_step = scenario.get("failed_step")   # 숫자 0 과 문자열 "0" 은 같은 성공이다(빈 값·없음만 unknown)
+                step = float(str("" if raw_step is None else raw_step))
             except ValueError:
                 kinds.add("unknown")
                 continue
