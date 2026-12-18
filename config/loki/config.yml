@@ -26,3 +26,5 @@ schema_config:
 
 limits_config:
   allow_structured_metadata: false
+  # 접속기록 보존 점검은 목표 보존기간(예: 1년)+60일을 한 번에 조회한다 — 기본 721h 제한이면 항상 실패.
+  max_query_length: 0

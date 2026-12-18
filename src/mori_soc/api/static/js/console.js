@@ -1967,13 +1967,17 @@
         const res = await fetch('/admin/audit-log/verify');
         if (!res.ok) { el.innerHTML = ''; return; }
         const d = await res.json();
-        const src = tt('admin.log.chain_src.' + (d.source === 'db' ? 'db' : 'memory'), d.source === 'db' ? 'DB 저장분 전체' : '최근 메모리 창');
+        // full=false 인 DB 검증은 최근 창만 본 것 — '전체'라고 쓰지 않는다(체인 시작점 미확인)
+        const src = d.source !== 'db' ? tt('admin.log.chain_src.memory', '최근 메모리 창')
+          : d.full === false ? tt('admin.log.chain_src.db_window', 'DB 최근 저장분 — 체인 시작점은 확인하지 않음') : tt('admin.log.chain_src.db', 'DB 저장분 전체');
+        // DB 기록 실패로 보류된 항목은 체인 밖이다 — '정상' 옆에 숨기지 않는다
+        const pend = d.unpersisted > 0 ? U.alert('warning', tt('admin.log.chain_unpersisted', 'DB 기록에 실패해 보류 중인 감사 항목 {n}건 — 아직 체인에 들어가지 않았습니다. 다음 기록이 성공하면 이어서 저장됩니다.', { n: d.unpersisted })) : '';
         // 체인 대상은 행동 감사로그뿐(scope=action_audit) — 아래 통합 이력 총계와 섞어 읽지 않게 한 줄 덧붙인다(B4)
         const note = d.scope === 'action_audit'
           ? `<p class="muted">${escapeHtml(tt('admin.log.chain_scope_note', '아래 통합 이력은 여러 출처를 합친 조회 화면이며, 해시체인 대상은 행동 감사로그입니다.'))}</p>` : '';
         el.innerHTML = (d.ok
           ? U.alert('success', tt('admin.log.chain_ok', '행동 감사로그 무결성 정상 — {count}건 해시체인 검증 ({source})', { count: d.count ?? 0, source: src }))
-          : U.alert('danger', tt('admin.log.chain_broken', '행동 감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }))) + note;
+          : U.alert('danger', tt('admin.log.chain_broken', '행동 감사로그 변조 의심 — seq {seq} 에서 해시체인이 끊겼습니다 ({source})', { seq: d.broken_at ?? '?', source: src }))) + pend + note;
       } catch (e) {
         el.innerHTML = '';
       }

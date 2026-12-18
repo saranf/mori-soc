@@ -42,7 +42,8 @@ def register_alerts(ctx: RouteContext) -> None:
         return _get_session_username(request) or "unknown"
 
     @app.get("/alerts", tags=["Alerts"])
-    def alerts_list(days: int = 7) -> dict[str, Any]:
+    def alerts_list(request: Request, days: int = 7) -> dict[str, Any]:
+        ctx.require_tab(request, "triage", detail="경보 목록은 분류 탭 권한이 있는 사용자만 볼 수 있습니다.")
         store = get_query_service().store
         hostnames = {host.host_id: host.hostname for host in store.hosts}
         # 분류 화면은 30초마다 다시 부른다 — 전체 이력이 아니라 최근 N일(기본 7, 최대 90)과

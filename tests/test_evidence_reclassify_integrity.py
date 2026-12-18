@@ -55,16 +55,7 @@ class RouteTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-        class _Repo(InMemoryStateRepository):   # 인메모리 저장소는 승인 이력을 보관하지 않는다 — 테스트용 최소 구현
-            approvals: list = []
-
-            def save_evidence_approval(self, approval_id, record):
-                self.approvals = [record, *self.approvals]
-
-            def load_evidence_approvals(self, control_id=None):
-                return [a for a in self.approvals if control_id in (None, a["control_id"])]
-
-        self.repo = _Repo()
+        self.repo = InMemoryStateRepository()
         self.c = self._client()
         # 1.1.1 = 증적 소스 없음·draft → 자동 스냅샷은 재분류 대상. 2.9.1 = 정상 증적.
         for cid in ("1.1.1", "2.9.1"):
@@ -179,6 +170,24 @@ class PostgresRoundTripTests(unittest.TestCase):
         self.assertEqual(got["classification"], "reference")
         self.assertEqual(got["classification_history"], rec["classification_history"])
         self.assertTrue(is_reference_record(got))
+
+    def test_non_column_fields_and_hash_survive_reload(self) -> None:
+        # repo·commit·findings_count 등은 컬럼이 없다 — extra(036)로 보존돼야 재시작 뒤 content_hash 가 같다.
+        from mori_soc.repositories.state_postgres import PostgresStateRepository
+        from mori_soc.services.evidence import stamp_evidence
+        repo = PostgresStateRepository(DATABASE_URL)
+        repo.apply_schema()
+        rid = f"cr-{uuid.uuid4()}"
+        self.addCleanup(repo.delete_control_evidence, rid)
+        rec = stamp_evidence({"id": rid, "control_id": "2.8.5", "title": "scan", "body": "b", "collected_by": "ci",
+                              "collected_at": "2026-01-01", "reference": "", "source": "code_review",
+                              "repo": "org/app", "commit": "abc123", "findings_count": 3, "verified": True,
+                              "source_event_id": "run-1", "summary": "s"})
+        repo.save_control_evidence(rid, rec)
+        got = PostgresStateRepository(DATABASE_URL).load_control_evidence()[rid]
+        self.assertEqual((got["repo"], got["commit"], got["findings_count"]), ("org/app", "abc123", 3))
+        self.assertEqual(got["content_hash"], rec["content_hash"])
+        self.assertEqual(content_hash(got), rec["content_hash"])   # 부팅 재스탬프와도 일치
 
 
 if __name__ == "__main__":

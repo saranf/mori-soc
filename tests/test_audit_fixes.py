@@ -128,8 +128,10 @@ class IngestFixes(unittest.TestCase):
     def test_trivy_rescan_dedups_and_closes_fixed_vulns(self) -> None:
         repo = InMemoryRepository()
         svc = CollectorIngestionService(EnvelopeEntityMapper(), repo)
-        svc.ingest_collector(TrivyCollector(reports=[_trivy_report("2026-01-01T00:00:00Z", ["CVE-1", "CVE-2"])]))
-        svc.ingest_collector(TrivyCollector(reports=[_trivy_report("2026-01-02T00:00:00Z", ["CVE-1"])]))
+        svc.ingest_collector(TrivyCollector(reports=[_trivy_report("2026-01-01T00:00:00Z", ["CVE-1", "CVE-2"])],
+                                            hostname="web01"))
+        svc.ingest_collector(TrivyCollector(reports=[_trivy_report("2026-01-02T00:00:00Z", ["CVE-1"])],
+                                            hostname="web01"))
         vulns = {v.cve: v for v in repo.snapshot().vulnerabilities}
         self.assertEqual(len(repo.snapshot().vulnerabilities), 2)   # 재스캔이 중복 행을 만들지 않음
         self.assertIsNone(vulns["CVE-1"].resolved_at)
@@ -144,7 +146,7 @@ class IngestFixes(unittest.TestCase):
 
             def fake(method, params, *, auth=None):
                 calls.append(method)
-                return {"user.login": "sess", "host.get": [], "problem.get": open_problems,
+                return {"user.login": "sess", "host.get": [{"hostid": "9", "host": "h9"}], "problem.get": open_problems,
                         "trigger.get": [], "user.logout": True}[method]
 
             with patch.object(col, "_api_call", side_effect=fake):

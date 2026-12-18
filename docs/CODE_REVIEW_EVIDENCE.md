@@ -100,11 +100,13 @@ GRC 가 못 하는 차별점). 스캔 증적 envelope 에 재현성 입력을 �
 ### 증적 승인·버전·불변성(#4)
 
 MORI 가 만든 기술 증적을 **감사 가능한 기록으로 고정**한다(문서관리 시스템이 아니라 증적 고정).
-상태기계 `draft → reviewed → approved → superseded / revoked`(권한: review=admin·security, approve=admin).
+상태기계 `draft → reviewed → approved → superseded / revoked → draft(재검토)`(권한: review=admin·security, approve=admin).
 
-- `POST /controls/evidence/{control_id}/transition {target, reason?, pdf_sha256?}` — 전이. 승인 시
-  그 시점 스냅샷(통제 증적 **집합의 aggregate content_hash** · PDF SHA-256 · 검토자 · 승인자 · 이전
-  버전)을 **불변 기록**(`ui_evidence_approvals`)으로 고정한다.
+- `POST /controls/evidence/{control_id}/transition {target, reason?}` — 전이. 승인 시
+  그 시점 스냅샷(통제 증적 **집합의 aggregate content_hash** · 증적 레코드 원문 canonical JSON · 검토자 ·
+  승인자 · 이전 버전)을 **불변 기록**(`ui_evidence_approvals`)으로 고정한다. PDF 해시는 고정하지 않는다
+  (`pdf_sha256` 은 빈 값). `GET …/approvals` 의 `snapshot_verified` 가 원문으로 해시를 재계산한 결과다
+  (스냅샷이 없는 예전 행은 null). 승인된 집합의 레코드는 삭제 불가(409) — 먼저 철회.
 - 새 스캔/증적으로 내용이 바뀌면(aggregate content_hash 변경) **과거 승인본을 덮어쓰지 않고** 새
   버전 검토 사이클(draft)이 시작된다. 새 버전이 승인되면 이전 승인본은 `superseded`(보존, 삭제 아님).
   → "2026-07 v1 승인 / 2026-08 v2 검토중 → 승인, v1 superseded". `GET …/approvals` 로 버전 이력 조회.

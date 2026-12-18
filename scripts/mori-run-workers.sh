@@ -36,23 +36,13 @@ case "$ACTION" in
     echo "📊 Worker status:"
     docker compose ps mori-worker 2>/dev/null || echo "   Worker is not running"
     echo ""
-    echo "🔍 Latest sync status from API:"
+    echo "🔍 API readiness (/health/ready — 공개 엔드포인트):"
     MORI_PORT="${MORI_API_PORT:-18000}"
-    curl -s "http://localhost:${MORI_PORT}/dashboard/summary" 2>/dev/null | \
-      python3 -c "
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    syncs = data.get('source_syncs', [])
-    if not syncs:
-        print('   No sync data available')
-    else:
-        for s in syncs:
-            icon = '✅' if s.get('status') == 'success' else '❌'
-            print(f\"   {icon} {s['source']:10s}  {s.get('status','?'):8s}  last: {s.get('last_sync_at','N/A')}\")
-except Exception:
-    print('   Could not fetch sync status')
-" 2>/dev/null || echo "   Could not connect to API"
+    curl -fsS "http://localhost:${MORI_PORT}/health/ready" 2>/dev/null && echo "" || echo "   ❌ API not ready (docker compose logs mori-api)"
+    echo ""
+    # 소스별 수집 현황은 로그인 세션이 필요한 화면(/ui) 정보 — 여기선 워커 로그의 최근 사이클로 대신한다.
+    echo "📋 Recent worker cycles:"
+    docker compose logs --tail=20 mori-worker 2>/dev/null || echo "   (no worker logs)"
     ;;
 
   restart)
@@ -68,22 +58,13 @@ except Exception:
 
   cycle)
     echo "⚡ Running one-shot collection cycle..."
-    docker compose exec -T mori-api python -c "
-from mori_soc.worker import build_pollers_from_env, run_ingestion_cycle
-from mori_soc.repositories import create_repository_from_env
-from mori_soc.services.normalization import EnvelopeEntityMapper
-
-repo = create_repository_from_env()
-pollers = build_pollers_from_env()
-mapper = EnvelopeEntityMapper()
-print(f'Found {len(pollers)} enabled pollers')
-for p in pollers:
-    print(f'  Running: {p.__class__.__name__}')
-results = run_ingestion_cycle(repo, pollers, mapper=mapper)
-for r in results:
-    print(f'  ✅ {r.source}: collected={r.records_collected} saved={r.entities_saved}')
-print('Done!')
-" 2>/dev/null || echo "   ❌ Cycle execution failed. Is mori-api running?"
+    # 워커가 떠 있으면 리더 락을 쥐고 있어 별도 1회 실행은 standby 로 끝난다 — 재시작하면 첫 사이클이 즉시 돈다.
+    if docker compose ps --status running --services 2>/dev/null | grep -qx mori-worker; then
+      docker compose restart mori-worker
+      echo "   ✅ Worker restarted — first cycle runs immediately (docker compose logs -f mori-worker)"
+    else
+      docker compose run --rm -e MORI_WORKER_RUN_ONCE=true mori-worker
+    fi
     ;;
 
   stop)

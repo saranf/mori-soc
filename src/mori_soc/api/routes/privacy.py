@@ -501,6 +501,17 @@ def register_privacy(ctx: RouteContext) -> None:
         return pdf_response(pdf, "mori-personal-data-flow")
 
     # ── 3.x 통제 증적 승격 ─────────────────────────────────────────────────────
+    def _in_approved_set(cid: str) -> bool:
+        """통제의 현재 증적 집합이 승인(approved) 상태인가 — 그 레코드는 덮어쓰면 승인 근거가 사라진다."""
+        from mori_soc.services.evidence_approval import (
+            current_approval_status,
+            evidence_set,
+            evidence_set_hash,
+        )
+        recs = evidence_set(ctx.control_evidence.values(), cid)
+        approvals = ctx.state_repo.load_evidence_approvals(cid) if ctx.state_repo is not None else []
+        return current_approval_status(approvals, evidence_set_hash(recs))[0] == "approved"
+
     @app.post("/privacy/data-flow/promote-evidence", tags=["Privacy"])
     def promote_evidence(request: Request) -> dict[str, Any]:
         _require_privacy_role(request)
@@ -518,7 +529,7 @@ def register_privacy(ctx: RouteContext) -> None:
                 f" · 저장위치: {', '.join(stores[:8]) or '미기재'}"
                 f" · 제3자제공 {len(third)}건 · 국외이전 {len(overseas)}건"
                 f" · 수집→저장→이용→파기 흐름도 첨부(/privacy/data-flow.svg)")
-        from mori_soc.services.evidence import stamp_evidence
+        from mori_soc.services.evidence import is_reference_record, stamp_evidence
         promoted = 0
         for cid in PRIVACY_FLOW_CONTROL_IDS:
             ev_id = "pdf-ev-" + hashlib.sha1(f"privacy-flow|{cid}".encode("utf-8")).hexdigest()[:16]
@@ -528,6 +539,12 @@ def register_privacy(ctx: RouteContext) -> None:
                    "source_event_id": ev_id,
                    "created_at": now, "created_by": _user(request) or "privacy_flow"}
             stamp_evidence(rec)   # content_hash·version·generated_at (#21)
+            prev = ctx.control_evidence.get(ev_id)
+            if (prev is not None and prev.get("content_hash") != rec["content_hash"]
+                    and not is_reference_record(prev) and _in_approved_set(cid)):
+                # 승인된 증적 집합의 레코드는 덮어쓰지 않는다 — 새 레코드로 추가(통제는 재검토 대상이 된다).
+                ev_id = f"{ev_id}-{rec['content_hash'][:8]}"
+                rec["id"] = ev_id   # source_event_id 는 content_hash 입력이라 그대로 둔다
             try:
                 ctx.control_evidence[ev_id] = rec
                 if ctx.persist_control_evidence:

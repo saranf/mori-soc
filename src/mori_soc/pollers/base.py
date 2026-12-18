@@ -140,7 +140,8 @@ class BasePollerService(ABC):
                     last_sync_at=cycle_started_at,
                     last_success_at=cycle_started_at,
                     last_error_at=previous_sync.last_error_at if previous_sync else None,
-                    message=f"ok: {report.records_collected} records",
+                    message=f"ok: {report.records_collected} records"
+                    + (f" — {note}" if (note := getattr(collector, "sync_note", None)) else ""),
                     records_collected=report.records_collected,
                     envelopes_normalized=report.envelopes_normalized,
                     entities_saved=report.entities_saved,

@@ -27,7 +27,8 @@ def register_incidents(ctx: RouteContext) -> None:
     _persist_incident = ctx.persist_incident
 
     @app.get("/incidents", tags=["Incidents"])
-    def incidents_list(date_from: str = "", date_to: str = "", search: str = "", format: str = "json") -> Any:
+    def incidents_list(request: Request, date_from: str = "", date_to: str = "", search: str = "", format: str = "json") -> Any:
+        ctx.require_tab(request, "incidents", detail="사고 목록은 사고 탭 권한이 있는 사용자만 볼 수 있습니다.")
         all_items = list(incidents.values())
         # Date filtering on created_at
         if date_from:

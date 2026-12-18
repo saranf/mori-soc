@@ -60,8 +60,12 @@ if ! docker compose ps "$SERVICE" --format json 2>/dev/null | grep -q '"State":"
 fi
 
 echo "📦 Running pg_dump (custom format)..."
+# 임시 파일에 쓰고 성공해야 옮긴다 — 실패한 덤프가 정상 백업처럼 남지 않게.
+TMP_PATH="$OUT_PATH.tmp"
+trap 'rm -f "$TMP_PATH"' EXIT
 docker compose exec -T "$SERVICE" \
-  pg_dump -U "$DB_USER" -d "$DB_NAME" -F c --no-owner --no-acl > "$OUT_PATH"
+  pg_dump -U "$DB_USER" -d "$DB_NAME" -F c --no-owner --no-acl > "$TMP_PATH"
+mv "$TMP_PATH" "$OUT_PATH"
 
 SIZE="$(du -h "$OUT_PATH" | awk '{print $1}')"
 echo ""

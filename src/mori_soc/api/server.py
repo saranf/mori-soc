@@ -217,23 +217,29 @@ def _audit_entry_hash(prev_hash: str, entry: dict[str, Any]) -> str:
     return hashlib.sha256(f"{prev_hash}|{payload}".encode()).hexdigest()
 
 
-def verify_audit_chain(entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """보존된 감사 체인의 무결성 검증. 각 항목 해시 재계산 + 연속 항목 링크 확인.
+def verify_audit_chain(entries: list[dict[str, Any]], full: bool = False) -> dict[str, Any]:
+    """보존된 감사 체인의 무결성 검증. 각 항목 해시 재계산 + 연속 항목 링크·seq 연속성 확인.
 
     반환: {ok, count, root_hash, broken_at(첫 불일치 seq 또는 None)}.
-    (오래된 항목은 truncate 되므로 첫 항목의 genesis 링크는 검증 대상이 아니다 — 창 내부 정합성.)
+    ``full`` (전체 체인을 불러온 경우)이면 첫 항목이 seq 1·GENESIS 여야 한다 — 가장 오래된 행 삭제 감지.
+    창(최근 N건)만 볼 때는 첫 항목의 genesis 링크를 검증하지 않는다.
+    shortcut: 최신 행(꼬리) 삭제는 체인만으로 감지 불가 — 외부 앵커(번들에 서명된 head)가 업그레이드 경로.
     """
     broken_at = None
     prev_link: str | None = None
-    for e in entries:
+    prev_seq: int | None = None
+    head_cut = full and entries and (entries[0].get("prev_hash") != "GENESIS" or entries[0].get("seq") != 1)
+    if head_cut:
+        broken_at = entries[0].get("seq")   # 맨 앞(가장 오래된) 항목이 잘려 나감
+    for e in [] if head_cut else entries:
         recomputed = _audit_entry_hash(str(e.get("prev_hash", "")), e)
         if recomputed != e.get("hash"):
             broken_at = e.get("seq")
             break
-        if prev_link is not None and e.get("prev_hash") != prev_link:
-            broken_at = e.get("seq")   # 앞 항목과의 링크 끊김(항목 삭제·재배열)
+        if prev_link is not None and (e.get("prev_hash") != prev_link or e.get("seq") != prev_seq + 1):
+            broken_at = e.get("seq")   # 앞 항목과의 링크·순번 끊김(항목 삭제·재배열)
             break
-        prev_link = e.get("hash")
+        prev_link, prev_seq = e.get("hash"), int(e.get("seq") or 0)
     root = entries[-1].get("hash") if entries else "GENESIS"
     return {"ok": broken_at is None, "count": len(entries),
             "root_hash": root, "broken_at": broken_at}
@@ -525,6 +531,9 @@ def create_app(
     signup_requests: list[dict[str, Any]] = []
     # User action audit log: [{seq, ts, username, action, detail, prev_hash, hash}]
     action_audit_log: list[dict[str, Any]] = []
+    # 영속 실패한 감사 항목(아직 체인에 못 들어감) — 다음 성공 때 새 head/seq 로 재기록. verify 가 건수를 보고.
+    _audit_pending: list[dict[str, Any]] = []
+    app.state.audit_pending = _audit_pending
 
     _audit_lock = threading.Lock()
 
@@ -534,33 +543,41 @@ def create_app(
         변조 감지: 각 항목은 이전 항목 해시에 연결된 hash chain 을 갖는다. 재시작 후에도
         DB 에서 이어지며, /admin/audit-log/verify 로 검증한다. DB 는 append-only.
         """
-        def _build(head: dict[str, Any] | None) -> dict[str, Any]:
-            # head = 영속 저장소의 최신 항목(다른 프로세스가 쓴 것 포함). 없으면 인메모리 → GENESIS.
-            if head:
-                prev, seq = head["hash"], int(head["seq"]) + 1
-            elif action_audit_log:
-                prev, seq = action_audit_log[-1]["hash"], action_audit_log[-1]["seq"] + 1
-            else:
-                prev, seq = "GENESIS", 1
-            entry = {
-                "seq": seq,
-                "ts": _isoformat(datetime.now(tz=timezone.utc)),
-                "username": username,
-                "action": action,
-                "detail": detail,
-                "prev_hash": prev,
-            }
-            entry["hash"] = _audit_entry_hash(prev, entry)
-            return entry
+        def _builder(item: dict[str, Any]) -> Any:
+            def _build(head: dict[str, Any] | None) -> dict[str, Any]:
+                # head = 영속 저장소의 최신 항목(다른 프로세스가 쓴 것 포함). 없으면 인메모리 → GENESIS.
+                if head:
+                    prev, seq = head["hash"], int(head["seq"]) + 1
+                elif action_audit_log:
+                    prev, seq = action_audit_log[-1]["hash"], action_audit_log[-1]["seq"] + 1
+                else:
+                    prev, seq = "GENESIS", 1
+                entry = {"seq": seq, **item, "prev_hash": prev}
+                entry["hash"] = _audit_entry_hash(prev, entry)
+                return entry
+            return _build
 
+        item = {"ts": _isoformat(datetime.now(tz=timezone.utc)),
+                "username": username, "action": action, "detail": detail}
         # head 읽기~append 직렬화 — 스레드는 _audit_lock, 프로세스 간은 저장소(advisory lock)가 맡는다.
+        # 영속 실패 시 인메모리 체인을 전진시키지 않는다(DB 와 갈라진 seq 방지) — 보류했다가 다음에 재기록.
+        # shortcut: 보류 목록은 프로세스 메모리뿐 — 복구 전에 프로세스가 죽으면 그 항목은 사라진다(로컬 spool 이 업그레이드 경로).
         with _audit_lock:
-            try:
-                entry = state_repo.chained_append("audit", _build)
-            except Exception:  # pragma: no cover - 영속 실패해도 인메모리엔 남김
-                entry = _build(None)
-                logger.warning("[audit] persist failed for seq=%s (kept in memory)", entry["seq"])
-            action_audit_log.append(entry)
+            todo = [*_audit_pending, item]
+            _audit_pending.clear()
+            for i, it in enumerate(todo):
+                entry = None
+                for _attempt in range(2):   # 1회 재시도
+                    try:
+                        entry = state_repo.chained_append("audit", _builder(it))
+                        break
+                    except Exception:  # noqa: BLE001 - 아래에서 보류로 처리
+                        logger.warning("[audit] persist failed (attempt %d) for %s", _attempt + 1, it["action"])
+                if entry is None:
+                    _audit_pending.extend(todo[i:])
+                    logger.error("[audit] %d event(s) pending persist — chain not advanced", len(_audit_pending))
+                    return
+                action_audit_log.append(entry)
             if len(action_audit_log) > 2000:
                 del action_audit_log[:-2000]
 
@@ -637,6 +654,8 @@ def create_app(
     incidents.update(state_repo.load_incidents())
     asset_owners.update(state_repo.load_asset_owners())
     asset_audit_log.extend(state_repo.load_asset_audit_log()[-2000:])
+    # 행동 감사로그 최근 2000건(seq 오름차순 = 목록 순서) — 재시작 후에도 감사 화면이 비지 않게.
+    action_audit_log[:] = state_repo.load_audit_events(limit=2000) or action_audit_log
     vuln_actions.update(state_repo.load_vuln_actions())
     risk_register.update(state_repo.load_risk_register())
     user_profiles.update(state_repo.load_user_profiles())
@@ -646,6 +665,12 @@ def create_app(
     account_approvals.update(state_repo.load_account_approvals())
     catalog_edits.update(state_repo.load_catalog_edits())
     control_evidence.update(state_repo.load_control_evidence())
+    # content_hash 는 컬럼에 없다 — 내용에서 다시 계산해야 재시작 뒤에도 승인 집합 해시가 같다(아니면 전부 draft 로 보인다).
+    # shortcut: DB 에 없는 내용 필드(source_event_id·repo·commit·findings_count·verified·summary)를 가진 레코드
+    # (코드 리뷰·개인정보 흐름표)는 재시작 뒤 해시가 달라져 draft 로 돌아간다 — content_hash 컬럼 저장이 업그레이드 경로.
+    from mori_soc.services.evidence import stamp_evidence as _stamp_evidence
+    for _ev in control_evidence.values():
+        _stamp_evidence(_ev)
     personal_data_flow.update(state_repo.load_personal_data_flow())
     # 대시보드 기본값·개인 설정 복원(B12 — 예전엔 메모리만이라 재시작 시 초기화)
     from mori_soc.api.routes.dashboard_prefs import ADMIN_PREFS_KEY, USER_PREFS_PREFIX
@@ -666,6 +691,21 @@ def create_app(
         if _skey.startswith("ldaprole:") and _sval:  # 빈 값(삭제됨)은 건너뜀
             _luser = _skey[len("ldaprole:"):]
             local_users[_luser] = {"password": "", "role": _sval}
+    # 역할별·사용자별 탭 권한 복원(routes/rbac.py 가 JSON 으로 저장). admin 은 항상 전체 — 덮지 않는다.
+    try:
+        for _role, _tabs in (json.loads(settings.get("role_permissions") or "{}") or {}).items():
+            if _role != "admin" and _role in role_permissions and isinstance(_tabs, list) and _tabs:
+                role_permissions[_role] = [str(t) for t in _tabs]
+    except (ValueError, AttributeError):
+        logger.warning("[rbac] role_permissions 설정이 JSON 객체가 아님 — 기본값 사용")
+    for _skey, _sval in settings.items():
+        if _skey.startswith("usertabs:") and _sval:
+            try:
+                _tabs = json.loads(_sval)
+            except ValueError:
+                continue
+            if isinstance(_tabs, list) and _tabs:
+                user_tab_permissions[_skey[len("usertabs:"):]] = [str(t) for t in _tabs]
     # 가입 승인으로 만든 로컬 계정 복원({password: scrypt 해시, role}). 내장 계정(admin · 데모)은 덮지 않는다.
     for _skey, _sval in settings.items():
         if _skey.startswith("localacct:") and _sval:
