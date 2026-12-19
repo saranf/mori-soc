@@ -46,9 +46,10 @@ class OnboardingRoutesTest(unittest.TestCase):
         self.assertEqual(d["default_scanner"], "semgrep")
         self.assertIn("workflow_content", d)
 
-    def test_go_live_five_steps(self) -> None:
+    def test_go_live_six_steps(self) -> None:
         d = self._client().get("/onboarding/go-live").json()
-        self.assertEqual(d["total"], 5)
+        self.assertEqual(d["total"], 6)   # 증적 서명 키 항목 포함
+        self.assertIn("evidence_signing", [s["id"] for s in d["steps"]])
 
     def test_control_todo_ok(self) -> None:
         r = self._client().get("/onboarding/control-todo?limit=3")

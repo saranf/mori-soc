@@ -441,17 +441,19 @@ def register_privacy(ctx: RouteContext) -> None:
         import io
         import zipfile
 
+        from mori_soc.api.http_helpers import audit_chain_meta, bundle_signing
         from mori_soc.services.csv_export import render_csv
         from mori_soc.services.data_flow import (
             build_column_item_map,
             render_data_flow_pdf,
         )
         from mori_soc.services.evidence_bundle import (
-            signing_config_from_env,
+            bundle_headers,
             write_bundle_with_manifest,
         )
         from mori_soc.util import request_lang, to_utf8_bom
         _require_privacy_role(request)
+        secret, key_id = bundle_signing()   # 운영 모드 + 서명 키 없음 → 503(미서명 패키지를 내주지 않는다)
         rows = _sorted_rows()
         now = datetime.now(tz=timezone.utc).isoformat()
         manifest = build_isms3x_manifest(rows, _declared_policy(), generated_at=now)
@@ -482,12 +484,13 @@ def register_privacy(ctx: RouteContext) -> None:
         except Exception:
             # PDF 가 빠진 패키지를 조용히 내보내지 않는다 — 원인을 로그에 남긴다(패키지 자체는 CSV 만으로 유효)
             logger.warning("[privacy] data-flow.pdf could not be rendered for the 3.x package", exc_info=True)
-        secret, key_id = signing_config_from_env()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            write_bundle_with_manifest(zf, files, generated_at=now, secret=secret, key_id=key_id,
-                                       extra={"bundle": "isms-3x-evidence-package"})
-        headers = {"Content-Disposition": 'attachment; filename="mori-isms-3x-evidence-package.zip"'}
+            signed_manifest = write_bundle_with_manifest(
+                zf, files, generated_at=now, secret=secret, key_id=key_id,
+                extra={"bundle": "isms-3x-evidence-package", **audit_chain_meta(request)})
+        headers = {"Content-Disposition": 'attachment; filename="mori-isms-3x-evidence-package.zip"',
+                   **bundle_headers(signed_manifest)}
         return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
 
     # ── DB 컬럼 ↔ 개인정보 항목 매칭 CSV(어느 컬럼에 어떤 정보) ─────────────────────────

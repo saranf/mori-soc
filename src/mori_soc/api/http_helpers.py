@@ -6,7 +6,7 @@ csv_text_response), ZIP 은 services/evidence_bundle 에 대응 헬퍼가 있다
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mori_soc.util import file_stamp
 
@@ -33,3 +33,32 @@ def pdf_response(pdf_bytes: bytes, filename_prefix: str, *, timestamp: str | Non
     ts = timestamp or file_stamp()
     return Response(content=pdf_bytes, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename_prefix}-{ts}.pdf"'})
+
+
+def bundle_signing() -> tuple[str, str]:
+    """증적 번들 서명 재료(secret, key_id). **운영 모드에서 서명 키가 없으면 503** — 미서명 번들을 내주지 않는다.
+
+    서명이 없는 번들은 받은 뒤 고쳐도 알 수 없다(해시 매니페스트가 zip 안에 같이 있어 함께 고쳐 쓸 수 있다).
+    데모 모드는 미서명으로 내주되 매니페스트에 ``signed: false`` 를 적는다.
+    """
+    from fastapi import HTTPException
+
+    from mori_soc._env import production_mode
+    from mori_soc.services.evidence_bundle import signing_config_from_env
+    secret, key_id = signing_config_from_env()
+    if not secret and production_mode():
+        raise HTTPException(status_code=503, detail=(
+            "증적 서명 키가 설정되지 않아 번들을 내보낼 수 없습니다. .env 에 MORI_EVIDENCE_SIGNING_PRIVATE_KEY(Ed25519, 권장) "
+            "또는 MORI_EVIDENCE_SIGNING_KEY 를 넣고 다시 시작하세요 — docs/EVIDENCE_SIGNING.md"))
+    return secret, key_id
+
+
+def audit_chain_meta(request: Any) -> dict[str, Any]:
+    """번들 매니페스트에 싣는 감사 원장의 현재 끝(head) — ``{"audit_chain_head": {"seq", "hash"}}``.
+
+    서명된 번들 안에 그 시점의 원장 끝이 들어 있으면, 그 뒤에 원장의 최신 행을 잘라 내도 번들과 맞춰 보아 드러난다
+    (체인만으로는 꼬리 삭제를 알 수 없다 — server.verify_audit_chain 의 주석). 원장이 비었으면 빈 dict.
+    """
+    head_fn = getattr(getattr(getattr(request, "app", None), "state", None), "audit_head", None)
+    head = head_fn() if callable(head_fn) else None
+    return {"audit_chain_head": {"seq": head["seq"], "hash": head["hash"]}} if head else {}

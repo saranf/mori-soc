@@ -21,6 +21,8 @@ dependencies = [
     "ldap3==2.9.1",
     "httpx==0.28.1",
     "reportlab==4.2.5",
+    # 증적 번들 Ed25519 서명 · 검증(services/evidence_bundle) — 받는 사람이 공개 키만으로 검증한다.
+    "cryptography>=45,<52",
 ]
 
 [project.optional-dependencies]

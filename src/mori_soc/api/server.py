@@ -87,7 +87,8 @@ def _warn_insecure_defaults() -> list[str]:
         if os.environ.get("MORI_LDAP_BIND_PW", "") in _INSECURE_DEFAULT_VALUES:
             flagged.append("MORI_LDAP_BIND_PW")
     admin_pw = os.environ.get("MORI_ADMIN_PASSWORD", "1234")
-    if admin_pw in ("1234", "admin", "password"):
+    # .env.example 의 placeholder(change_this_admin_password)를 그대로 둔 것도 약한 값이다 — 누구나 아는 문자열
+    if admin_pw in ("1234", "admin", "password") or any(admin_pw.startswith(p) for p in _INSECURE_PLACEHOLDER_PREFIXES):
         flagged.append("MORI_ADMIN_PASSWORD")
     # 인증이 꺼진 채로 뜨면 모든 API/대시보드가 무인증 공개다 — 조용히 넘기지 않고 크게 경고.
     _auth_env = os.environ.get("MORI_AUTH_ENABLED", "").strip()
@@ -181,10 +182,13 @@ def _enforce_secure_boot(auth_enabled: bool, insecure_defaults: list[str] | None
         problems.append("세션 인증 비활성화(MORI_AUTH_ENABLED)")
     for name in insecure_defaults or []:
         problems.append(f"안전하지 않은 기본값/시크릿({name})")
-    # 엄격 프로파일(MORI_PROFILE=production)에서만 HTTPS 미구성도 부팅 게이트에 포함.
-    # 리버스 프록시 종단은 MORI_BEHIND_TLS_PROXY=true 로 정상 인정된다(잘못된 차단 방지).
-    if _strict_profile() and not _https_ok():
-        problems.append("HTTPS 미구성(MORI_PUBLIC_URL https/MORI_BEHIND_TLS_PROXY)")
+    # 운영 모드는 HTTPS 가 있어야 뜬다 — 로그인 비밀번호 · 세션 쿠키 · 증적이 평문으로 나가지 않게(QA 2026-12-19).
+    # 예외는 이 컴퓨터 안에서만 여는 경우(MORI_BIND_ADDR=127.0.0.1, compose 기본값): 처음 설치해 둘러보는 단계다.
+    # 엄격 프로파일(MORI_PROFILE=production)은 그 예외도 없다. 리버스 프록시 종단은 MORI_BEHIND_TLS_PROXY=true 로 인정.
+    from mori_soc._env import local_only
+    if not _https_ok() and (_strict_profile() or not local_only()):
+        problems.append("HTTPS 미구성(MORI_PUBLIC_URL=https://… 또는 MORI_BEHIND_TLS_PROXY=true. "
+                        "이 컴퓨터에서만 쓸 때는 MORI_BIND_ADDR=127.0.0.1)")
     if not problems:
         return
     if override:
@@ -194,8 +198,9 @@ def _enforce_secure_boot(auth_enabled: bool, insecure_defaults: list[str] | None
     raise RuntimeError(
         "[security] 운영 모드(MORI_DEMO_MODE=false)에서 안전하지 않은 구성으로 부팅을 중단합니다: "
         + "; ".join(problems)
-        + ". MORI_AUTH_ENABLED=true·강한 MORI_ADMIN_PASSWORD·실제 시크릿을 설정하세요. "
-        "데모라면 MORI_DEMO_MODE=true, 의도적 예외라면 MORI_ALLOW_INSECURE_AUTH=true 를 설정하세요."
+        + ". MORI_AUTH_ENABLED=true·강한 MORI_ADMIN_PASSWORD·실제 시크릿·HTTPS 를 설정하세요. "
+        "둘러보기용 데모는 ./scripts/mori-start-demo.sh(MORI_DEMO_MODE=true), "
+        "의도적 예외라면 MORI_ALLOW_INSECURE_AUTH=true 를 설정하세요."
     )
 
 
@@ -208,7 +213,7 @@ def _compute_security_posture(auth_enabled: bool, insecure_defaults: list[str]) 
     if not auth_enabled or insecure_defaults:
         return "insecure"
     if _production_mode() and not _https_ok():
-        return "insecure"
+        return "insecure"   # 루프백 전용(local_only)은 부팅은 되지만 태세는 여전히 insecure — 외부에 열기 전에 HTTPS 를 붙이라는 신호
     return "hardened"
 
 
@@ -591,6 +596,8 @@ def create_app(
                 del action_audit_log[:-2000]
 
     app.state.log_action = _log_action   # 미들웨어(내려받기 기록)·테스트가 같은 원장 기록 함수를 쓴다
+    # 원장의 현재 끝 — 증적 번들 매니페스트에 싣는다(http_helpers.audit_chain_meta)
+    app.state.audit_head = lambda: (action_audit_log[-1] if action_audit_log else None)
 
     # Role permissions: role -> list of allowed tab ids (defaults from auth.py)
     _DEFAULT_ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS

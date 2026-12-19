@@ -111,7 +111,7 @@ class AppSecurityTests(unittest.TestCase):
         self.assertEqual(anon.get("/metrics").status_code, 200)
 
         app, TC = self._app(MORI_DEMO_MODE="false", MORI_ADMIN_PASSWORD="a-strong-admin-pw-for-tests",
-                            MORI_METRICS_TOKEN="m-token")
+                            MORI_METRICS_TOKEN="m-token", MORI_BIND_ADDR="127.0.0.1")
         anon = TC(app)
         for path in ("/openapi.json", "/docs", "/redoc", "/metrics"):
             self.assertIn(anon.get(path).status_code, (401, 302), path)

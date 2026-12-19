@@ -70,6 +70,12 @@ def build_export_audit_middleware(
                 user = "anonymous"
             detail = export_detail(request.method, path, request.url.query, filename,
                                    request.headers.get(PREVIEW_HEADER, "") == "1")
+            # 증적 번들(zip)은 해시 · 서명 여부도 적는다 — 나중에 들고 온 zip 이 그때 그 번들인지 원장으로 맞춰 본다
+            bundle_hash = response.headers.get("x-mori-bundle-hash", "")
+            if bundle_hash:
+                signed = response.headers.get("x-mori-bundle-signed", "") == "true"
+                key = response.headers.get("x-mori-bundle-key-id", "")
+                detail += f" sha256={bundle_hash} " + (f"signed=yes key={key}" if signed else "signed=no")
             try:
                 # 원장 기록은 DB 를 쓰는 동기 함수 — 이벤트 루프를 막지 않게 스레드풀에서.
                 await run_in_threadpool(log_action, user, "EXPORT", detail)

@@ -482,10 +482,12 @@ def register_compliance(ctx: RouteContext) -> None:
         )
         res["control_id"] = str(payload.get("control_id", "") or "")
         res["period"] = str(payload.get("period", "") or "")
+        from mori_soc.api.http_helpers import audit_chain_meta, bundle_signing
         from mori_soc.services.evidence_bundle import (
-            signing_config_from_env,
+            bundle_headers,
             write_bundle_with_manifest,
         )
+        secret, key_id = bundle_signing()   # 운영 모드 + 서명 키 없음 → 503(미서명 번들을 내주지 않는다)
         sample = res.pop("sample", [])
         cols: list[str] = []
         for item in sample:
@@ -496,15 +498,15 @@ def register_compliance(ctx: RouteContext) -> None:
             "manifest.json": _json.dumps(res, ensure_ascii=False, indent=2).encode("utf-8"),
             "sample.csv": to_utf8_bom(render_csv(sample, {c: c for c in cols})),   # zip 안 CSV 도 엑셀에서 열린다
         }
-        secret, key_id = signing_config_from_env()
         now2 = datetime.now(tz=timezone.utc).isoformat()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            write_bundle_with_manifest(zf, files, generated_at=now2, secret=secret, key_id=key_id,
-                                       extra={"bundle": "audit-sample", "control_id": res["control_id"]})
+            manifest = write_bundle_with_manifest(
+                zf, files, generated_at=now2, secret=secret, key_id=key_id,
+                extra={"bundle": "audit-sample", "control_id": res["control_id"], **audit_chain_meta(request)})
         fname = "mori-audit-sample" + (f"-{res['control_id']}" if res["control_id"] else "") + ".zip"
         return _Response(content=buf.getvalue(), media_type="application/zip",
-                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+                         headers={"Content-Disposition": f'attachment; filename="{fname}"', **bundle_headers(manifest)})
 
     @app.post("/controls/evidence/{control_id}/transition", tags=["Compliance"])
     def evidence_transition(control_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -1008,14 +1010,17 @@ def register_compliance(ctx: RouteContext) -> None:
         import io as io_mod
         import zipfile
 
+        from mori_soc.api.http_helpers import audit_chain_meta, bundle_signing
         from mori_soc.services.control_catalog import (
             evidence_document_csv,
             evidence_document_pdf,
         )
         from mori_soc.services.evidence_bundle import (
             BundleWriter,
-            signing_config_from_env,
+            bundle_headers,
+            bundle_ledger_note,
         )
+        secret, key_id = bundle_signing()   # 운영 모드 + 서명 키 없음 → 503(통제 문서를 만들기 전에 거절)
         user = ctx.get_session_username(request) if ctx.get_session_username else ""
         from mori_soc.util import request_lang
         bundle_lang = request_lang(request)
@@ -1031,7 +1036,6 @@ def register_compliance(ctx: RouteContext) -> None:
         want_all = str(scope).strip() == "all"
         index_rows = [["control_id", "title_ko", "framework", "assets", "records"]]
         n = 0
-        secret, key_id = signing_config_from_env()
         now_ts = _now_iso()
         buf = io_mod.BytesIO()
         # 스트리밍(M2): 통제별 PDF/CSV 를 생성 즉시 ZIP 에 쓰고 바이트는 버린다(files dict 미보관 → 메모리 절약).
@@ -1061,10 +1065,12 @@ def register_compliance(ctx: RouteContext) -> None:
             sio = io_mod.StringIO()
             safe_writer(sio).writerows(index_rows)
             writer.add("INDEX.csv", to_utf8_bom(sio.getvalue()))
-            writer.finalize(generated_at=now_ts,
-                            extra={"bundle": "evidence-bundle", "scope": str(scope), "controls": n})
+            manifest = writer.finalize(
+                generated_at=now_ts,
+                extra={"bundle": "evidence-bundle", "scope": str(scope), "controls": n, **audit_chain_meta(request)})
         if ctx.log_action:
-            ctx.log_action(user or "system", "EVIDENCE_BUNDLE_ZIP", f"{scope}: {n}건")
+            # 번들 해시 · 서명 여부 · 키를 원장에 — 나중에 들고 온 zip 이 그때 내보낸 그 번들인지 맞춰 볼 수 있다
+            ctx.log_action(user or "system", "EVIDENCE_BUNDLE_ZIP", f"{scope}: {n}건 {bundle_ledger_note(manifest)}")
         # 온보딩 체크리스트 마지막 스텝(감사 패키지 내보내기) 완료 신호 — 최초 1회만 기록.
         if str(ctx.settings.get("onboarding_bundle_exported", "")).strip().lower() not in ("1", "true", "yes"):
             ctx.settings["onboarding_bundle_exported"] = "true"
@@ -1075,7 +1081,8 @@ def register_compliance(ctx: RouteContext) -> None:
                     pass  # 온보딩 진행 표기는 부가 기능 — 저장 실패로 번들 다운로드를 막지 않는다
         ts = file_stamp()[:8]   # 표시 시간대의 날짜(YYYYMMDD) — UTC 날짜면 한국 새벽에 받은 번들이 전날로 찍힌다
         return StreamingResponse(iter([buf.getvalue()]), media_type="application/zip",
-                                 headers={"Content-Disposition": f'attachment; filename="mori-evidence-bundle-{ts}.zip"'})
+                                 headers={"Content-Disposition": f'attachment; filename="mori-evidence-bundle-{ts}.zip"',
+                                          **bundle_headers(manifest)})
 
     # ── M2-8: 카탈로그 정본 편집 (admin 전용) ─────────────────────────────────────
     _CATALOG_FIELDS = ("framework", "version", "domain", "section", "title_ko", "title_en",

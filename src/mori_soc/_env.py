@@ -37,6 +37,15 @@ def https_ok() -> bool:
     return env_flag("MORI_COOKIE_SECURE") or env_flag("MORI_BEHIND_TLS_PROXY")
 
 
+def local_only() -> bool:
+    """이 컴퓨터 안에서만 열리는가 — ``MORI_BIND_ADDR`` 이 루프백(127.0.0.1 · localhost · ::1)일 때만 참.
+
+    docker-compose 가 포트를 묶는 주소를 그대로 컨테이너에 넘긴다(기본 127.0.0.1). 값이 없으면(compose 밖에서 직접
+    띄운 경우) 어디에 열렸는지 알 수 없으므로 거짓 — 운영 모드의 HTTPS 게이트가 닫힌 쪽으로 판단한다.
+    """
+    return os.getenv("MORI_BIND_ADDR", "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+
 def env_flag(name: str, default: bool = False) -> bool:
     """환경변수를 bool 로 해석. 미설정 시 default. (1/true/yes/on → True)"""
     value = os.getenv(name)
