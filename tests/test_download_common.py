@@ -69,6 +69,15 @@ class CsvEncodingTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 200, url)
                 self.assertTrue(r.content.startswith(BOM), url)
                 self.assertRegex(r.headers["content-disposition"], r'-\d{8}-\d{6}\.csv"$', url)   # 표시 시간대 시각
+            # 머리글은 사람이 읽는 이름 · 시각 열에는 표시 시간대 — 내부 필드명(host_key …)이 그대로 나가지 않는다
+            acc = c.get("/accounts/overview.csv").content.decode("utf-8-sig").splitlines()[0]
+            self.assertTrue(acc.startswith("호스트,호스트 유형,계정,UID,특권,sudo,디렉터리 등록,마지막 로그인 ("), acc)
+            self.assertTrue(c.get("/accounts/overview.csv?lang=en")
+                            .content.decode("utf-8-sig").startswith("Host,Host type,Account"))
+            inc = c.get("/incidents?format=csv").content.decode("utf-8-sig").splitlines()[0]
+            for col in ("인시던트 ID", "상태", "담당 분석가", "관련 호스트", "자산 담당자", "생성 ("):
+                self.assertIn(col, inc)
+            self.assertNotIn("(UTC)", c.get("/compliance/pdca/pending.csv").content.decode("utf-8-sig").splitlines()[0])
             q = c.post("/query?format=csv", json={"intent": "offline_hosts"})
             self.assertTrue(q.content.startswith(BOM))
             # zip 안의 CSV 도 BOM — 패키지를 풀어 엑셀로 열어도 한글이 깨지지 않는다

@@ -19,6 +19,7 @@ from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import build_assets_payload
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.csv_export import csv_streaming_response
+from mori_soc.util import display_tz_label, fmt_local
 
 # 인제스트/증적 영속화 실패는 절대 조용히 삼키지 않는다(증적·개인정보 유실 은폐 방지).
 _log = logging.getLogger("mori_soc.ingest")
@@ -747,13 +748,13 @@ def register_sources(ctx: RouteContext) -> None:
                 "title": a.rule_name or "",
                 "message": a.message or "",
                 "verified": "검증됨" if prov.get("verified") else "미검증",
-                "detected_at": a.observed_at.isoformat() if a.observed_at else "",
+                "detected_at": fmt_local(a.observed_at) if a.observed_at else "",
             })
         _sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
         rows.sort(key=lambda r: (_sev_rank.get(str(r["severity"]), 9), str(r["file"]), str(r["line"])))
         header_map = {"repo": "레포", "commit": "커밋", "file": "파일", "line": "라인",
                       "severity": "심각도", "rule": "룰", "title": "제목", "message": "메시지",
-                      "verified": "검증", "detected_at": "탐지시각(UTC)"}
+                      "verified": "검증", "detected_at": f"탐지시각 ({display_tz_label()})"}
         return csv_streaming_response(rows, header_map, "mori-code-review-findings")
 
     # ── 과거 스캔 소급 승격 — 자동승격 도입 전 스캔을 통제 증적으로 backfill ──────────

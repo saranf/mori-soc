@@ -68,19 +68,6 @@ def register_incidents(ctx: RouteContext) -> None:
                 or kw in i.get("analyst", "").lower()
                 or kw in i.get("status", "").lower()
             ]
-        if format == "csv":
-            fieldnames = ["인시던트ID", "제목", "상태", "생성일시", "수정일시", "상태변경일시", "경보수", "노트수"]
-            rows_csv = [{
-                "인시던트ID": inc.get("incident_id", ""),
-                "제목": inc.get("title", ""),
-                "상태": inc.get("status", ""),
-                "생성일시": inc.get("created_at", ""),
-                "수정일시": inc.get("updated_at", ""),
-                "상태변경일시": inc.get("status_updated_at", ""),
-                "경보수": len(inc.get("alert_ids", [])),
-                "노트수": len(inc.get("notes", [])),
-            } for inc in all_items]
-            return csv_streaming_response(rows_csv, {k: k for k in fieldnames}, "mori-incidents")
         # Enrich incidents with related host/owner info
         try:
             store = get_query_service().store
@@ -109,6 +96,32 @@ def register_incidents(ctx: RouteContext) -> None:
                     owners_list.append(label)
             item["related_owners"] = owners_list
             enriched.append(item)
+        if format == "csv":
+            # 화면과 같은 열(관련 호스트 · 자산 담당자 · 담당 분석가)을 싣는다 — 예전 CSV 엔 ID · 제목 · 시각뿐이었다(QA 2026-12-19).
+            # 상태는 화면 문구, 시각은 표시 시간대.
+            from mori_soc.services.labels import status_label
+            from mori_soc.util import display_tz_label, fmt_local, request_lang
+            lang = request_lang(request)
+            en, tz = lang == "en", display_tz_label()
+            header_map = {
+                "incident_id": "Incident ID" if en else "인시던트 ID", "title": "Title" if en else "제목",
+                "status": "Status" if en else "상태", "analyst": "Analyst" if en else "담당 분석가",
+                "hosts": "Related hosts" if en else "관련 호스트", "owners": "Asset owners" if en else "자산 담당자",
+                "created_at": f"Created ({tz})" if en else f"생성 ({tz})",
+                "updated_at": f"Updated ({tz})" if en else f"수정 ({tz})",
+                "status_updated_at": f"Status changed ({tz})" if en else f"상태 변경 ({tz})",
+                "alerts": "Alerts" if en else "경보 수", "notes": "Notes" if en else "노트 수",
+            }
+            rows_csv = [{
+                "incident_id": inc.get("incident_id", ""), "title": inc.get("title", ""),
+                "status": status_label("incident", inc.get("status", ""), lang),
+                "analyst": inc.get("analyst", ""),
+                "hosts": ", ".join(inc.get("related_hosts", [])), "owners": ", ".join(inc.get("related_owners", [])),
+                "created_at": fmt_local(inc.get("created_at", "")), "updated_at": fmt_local(inc.get("updated_at", "")),
+                "status_updated_at": fmt_local(inc.get("status_updated_at", "")),
+                "alerts": len(inc.get("alert_ids", [])), "notes": len(inc.get("notes", [])),
+            } for inc in enriched]
+            return csv_streaming_response(rows_csv, header_map, "mori-incidents")
         return {"incidents": enriched}
 
     @app.post("/incidents", tags=["Incidents"])

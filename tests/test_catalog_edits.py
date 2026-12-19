@@ -116,17 +116,33 @@ class EvidenceDocumentTests(unittest.TestCase):
 
     def test_csv_has_inventory_and_records_sections(self) -> None:
         csv_text = evidence_document_csv(self._doc())
-        self.assertIn("[자산 인벤토리]", csv_text)
+        self.assertIn("[자산 목록 (수집 시점)]", csv_text)
         self.assertIn("db-primary", csv_text)
         self.assertIn("10.10.2.10", csv_text)
         self.assertIn("[문서화된 증적]", csv_text)
         self.assertIn("실증적 자동 스냅샷", csv_text)
+        # QA 2026-12-19: 맨 위의 사람은 증적을 모은 사람이 아니라 문서를 내려받은 사람이다 · 시각은 표시 시간대
+        self.assertIn("내려받은 사람: admin", csv_text)
+        self.assertNotIn("수집자", csv_text)
+        self.assertIn("2026-07-09 15:00", csv_text)
+        self.assertIn("온라인", csv_text)
 
-    def test_csv_empty_inventory_note(self) -> None:
+    def test_csv_english(self) -> None:
+        csv_text = evidence_document_csv(self._doc(), "en")
+        self.assertIn("Exported by: admin", csv_text)
+        self.assertIn("Hostname,IP,Status,Source", csv_text)
+        self.assertIn("Automatic", csv_text)
+
+    def test_csv_empty_inventory_says_why(self) -> None:
         doc = self._doc(); doc["inventory"] = []; doc["records"] = []
+        doc["sources"] = ["trivy"]; doc["inventory_reason"] = "no_inventory_source"
+        doc["scan_hosts"] = [{"hostname": "web-1", "open": 7, "critical": 1, "high": 3}]
         csv_text = evidence_document_csv(doc)
-        self.assertIn("수집된 자산 없음", csv_text)
+        self.assertIn("증적 소스(trivy)는 자산 목록을 내지 않아요", csv_text)
+        self.assertIn("web-1,7,1,3", csv_text)
         self.assertIn("문서화된 증적 없음", csv_text)
+        doc["sources"] = ["zabbix"]; doc["inventory_reason"] = "no_hosts"
+        self.assertIn("수집된 자산이 없어요", evidence_document_csv(doc))
 
     def test_pdf_bytes_produced(self) -> None:
         pdf = evidence_document_pdf(self._doc())

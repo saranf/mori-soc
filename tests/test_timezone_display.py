@@ -21,10 +21,14 @@ class TimezoneDisplayTests(unittest.TestCase):
                     hits.append(f"{f.name}:{i}")
         self.assertEqual(hits, [], "ISO 시각을 잘라 쓰지 말고 MoriUI.fmtTime 을 쓰세요")
 
-    def test_csv_time_headers_declare_utc(self) -> None:
+    def test_csv_time_headers_name_the_display_timezone(self) -> None:
+        # 내려받는 파일의 시각은 표시 시간대(MORI_DISPLAY_TZ)로 바꾸고, 머리글에 그 시간대 이름을 적는다.
+        # 예전엔 UTC 값을 그대로 두고 머리글에만 "(UTC)"라고 적어, 화면과 9시간 어긋난 값을 읽게 했다(QA 2026-12-19).
         src = Path(__file__).resolve().parent.parent / "src" / "mori_soc" / "api" / "routes"
-        self.assertIn('"점검일시(UTC)"', (src / "compliance.py").read_text(encoding="utf-8"))
-        self.assertIn('"탐지시각(UTC)"', (src / "sources.py").read_text(encoding="utf-8"))
+        for name, header in (("compliance.py", "점검일시 ({display_tz_label()})"), ("sources.py", "탐지시각 ({display_tz_label()})")):
+            text = (src / name).read_text(encoding="utf-8")
+            self.assertIn(header, text)
+            self.assertNotIn("(UTC)\"", text)
 
 
 if __name__ == "__main__":

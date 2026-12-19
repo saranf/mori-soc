@@ -203,6 +203,14 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "ko": "카탈로그에 증적 소스가 적힌 통제 수(초안 포함). 증적 기록이 실제로 있는지와는 다릅니다 — 그건 증적 신선도 표에서 봅니다.",
         "en": "Controls with an evidence source written in the catalog (drafts included). Not the same as having evidence records: see the evidence freshness table for that.",
     },
+    "soa_not_assessed": {
+        "ko": "적용선언서에서 적용 대상이지만 아무도 이행 상태를 정하지 않은 ISO 27001 통제 수. 0 이 될 때까지 적용선언서는 초안입니다. 개선 계획이나 기한을 적어 둔 통제는 '계획됨'으로 따로 셉니다.",
+        "en": "ISO 27001 controls that are applicable but whose implementation status nobody has set. Until this reaches 0 the Statement of Applicability is a draft. Controls with a written improvement plan or due date count as 'planned' instead.",
+    },
+    "soa_evidence_recorded": {
+        "ko": "증적 기록이 하나라도 있는 ISO 27001 통제 수(참고 기록 제외). '증적 소스 지정'은 카탈로그에 소스가 적힌 수라 서로 다른 숫자입니다. 증적 기록이 있어도 이행 상태는 저절로 바뀌지 않습니다.",
+        "en": "ISO 27001 controls with at least one evidence record (reference records excluded). 'Evidence source designated' counts catalog entries, so the two differ. Having evidence records never changes the implementation status by itself.",
+    },
     "audit_chain_count": {
         "ko": "해시체인을 검증한 행동 감사로그 행 수(DB 의 최근 10만 행, DB 가 비어 있으면 메모리 창). 통합 이력의 '총 n건'과는 다른 모집단입니다.",
         "en": "Action audit-log rows whose hash chain was verified (latest 100,000 rows in the DB, or the in-memory window when the DB is empty). A different population from the unified log's total.",

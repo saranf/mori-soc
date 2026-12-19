@@ -3300,8 +3300,13 @@
           { label: tt('dash.soa.applicable', '적용'), value: Number(s.applicable) || 0 },
           { label: tt('dash.soa.excluded', '제외'), value: Number(s.excluded) || 0 },
           { label: tt('dash.soa.implemented', '이행'), value: Number(s.implemented) || 0 },
+          { label: tt('dash.soa.not_assessed', '미평가'), value: Number(s.not_assessed) || 0, title: _metricTip('soa_not_assessed'),
+            sub: U.t('dash.soa.planned_sub', '계획됨 {n}', { n: Number(s.planned) || 0 }) },
           { label: tt('dash.soa.evidence', '증적 소스 지정'), value: Number(s.evidence_wired) || 0, title: _metricTip('evidence_source_mapped'),
             sub: U.t('dash.soa.reviewed_sub', '그중 검토 완료 {r}', { r: reviewed }) },
+          // 증적 기록은 이행 상태와 다른 축 — '소스 지정'(카탈로그)과 '기록 있음'(실제 증적)을 나눠 보인다
+          { label: tt('dash.soa.recorded', '증적 기록 있음'), value: Number(s.evidence_recorded) || 0, title: _metricTip('soa_evidence_recorded'),
+            sub: U.t('dash.soa.fresh_sub', '그중 최신 {n}', { n: Number(s.evidence_fresh) || 0 }) },
         ].map(U.kpi).join('');
       });
     }
@@ -5785,9 +5790,12 @@
       const note = dataRows.length > limit
         ? t('dash.dyn.report_overflow', '… 총 {n}행 중 상위 {limit}행만 표시됩니다. 전체는 CSV 다운로드로 확인하세요.', { n: dataRows.length, limit })
         : t('dash.dyn.report_total_rows', '총 {n}행', { n: dataRows.length });
+      // 열이 많은 표(자산 점검 16열 등): 열 수를 적고, 옆으로 넘기라고 알린다. 첫 열은 고정 · 머리글은 줄바꿈(dashboard.css)
+      const cols = t('dash.dyn.report_cols', '열 {n}개', { n: headers.length });
+      const wide = headers.length > 8 ? ' · ' + t('dash.dyn.report_scroll_hint', '표를 옆으로 넘기면 나머지 열이 보여요') : '';
       const head = '<thead><tr>' + headers.map(h => `<th scope="col">${escapeHtml(h)}</th>`).join('') + '</tr></thead>';
       const body = shown.map(r => '<tr>' + headers.map((_, idx) => `<td title="${escapeHtml(r[idx] || '')}">${escapeHtml(r[idx] || '')}</td>`).join('') + '</tr>').join('');
-      bodyEl.innerHTML = `<div class="ui-table-wrap csv-preview-wrap" tabindex="0"><table class="ui-table">${head}<tbody>${body}</tbody></table></div><p class="hint">${escapeHtml(note)}</p>`;
+      bodyEl.innerHTML = `<div class="ui-table-wrap csv-preview-wrap" tabindex="0"><table class="ui-table">${head}<tbody>${body}</tbody></table></div><p class="hint">${escapeHtml(note + ' · ' + cols + wide)}</p>`;
     }
 
     /* 범용 CSV 미리보기+다운로드 (report_preview_modal 재사용).

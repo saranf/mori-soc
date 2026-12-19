@@ -1139,7 +1139,9 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
         raise RuntimeError("reportlab not installed; PDF output unavailable") from exc
     import io
 
+    from mori_soc.services.pdf import fit_text, wrap_text
     from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
+    from mori_soc.util import fmt_local
 
     BLACK, WHITE, NEUTRAL = colors.HexColor("#1F2328"), colors.white, colors.HexColor("#D8DEE4")
     BLUE, GREEN, YELLOW, RED = (colors.HexColor("#0969DA"), colors.HexColor("#1A7F37"),
@@ -1152,7 +1154,7 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
                         spaceAfter=2, textColor=BLACK)
     meta = ParagraphStyle("pdf_meta", parent=styles["Normal"], fontName=font, fontSize=8.5, leading=12, textColor=BLACK)
     h2 = ParagraphStyle("pdf_h2", parent=styles["Heading2"], fontName=font, fontSize=11, leading=14,
-                        spaceBefore=10, spaceAfter=4, textColor=BLACK)
+                        spaceBefore=10, spaceAfter=4, textColor=BLACK, keepWithNext=1)   # 제목만 쪽 끝에 남지 않게
     body = ParagraphStyle("pdf_body", parent=styles["Normal"], fontName=font, fontSize=9, leading=13, textColor=BLACK)
     cell = ParagraphStyle("pdf_cell", parent=styles["Normal"], fontName=font, fontSize=8, leading=10.5, textColor=BLACK)
     hcell = ParagraphStyle("pdf_hcell", parent=cell, textColor=WHITE)  # 헤더는 흰 글자(검 배경 위)
@@ -1177,9 +1179,17 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
 
     # ── 총괄 스윔레인 흐름도 — 출발점=정보주체(고객). 팔레트 테두리 박스 + 화살표 ────────
     # (reportlab 은 y축이 아래→위. 한 행=개인정보 파일. 6개까지 그리고 초과분은 상세표로.)
-    def _clip(s: str, n: int) -> str:
-        s = str(s or "")
-        return (s[:n] + "…") if len(s) > n + 1 else s
+    def _fit(s: Any, width: float, size: float) -> str:
+        # 글자 수가 아니라 실제 폭으로 자른다 — 폭이 남는데 잘리거나(영문 식별자) 한글이 상자 밖으로 넘치던 것(QA 2026-12-19)
+        return fit_text(str(s or ""), width, font, size)
+
+    def _box_text(x: float, y: float, w: float, h: float, s: Any, d: Any, size: float = 7) -> None:
+        """상자 가운데에 최대 두 줄 — 한 줄에 안 들어가면 줄바꿈하고, 그래도 넘치면 둘째 줄 끝에 …"""
+        lines = wrap_text(str(s or "—"), w - 8, font, size, max_lines=2)
+        top_y = y + h / 2 - 3 + (len(lines) - 1) * (size + 1.5) / 2
+        for i, ln in enumerate(lines):
+            d.add(String(x + w / 2, top_y - i * (size + 1.5), ln, fontName=font, fontSize=size,
+                         fillColor=BLACK, textAnchor="middle"))
 
     def _flow_drawing(width: float) -> "Drawing":
         groups = _swimlane_groups(rows)[:6]
@@ -1213,16 +1223,15 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
             for si, st in enumerate(STG):
                 col = STAGE_COLOR[st]
                 d.add(Rect(x, y, col_w, row_h, rx=5, ry=5, strokeColor=col, strokeWidth=1.1, fillColor=WHITE))
-                txt = _clip(content[st][0] if content[st] else "—", 15)
-                d.add(String(x + col_w / 2, y + row_h / 2 - 3, txt, fontName=font, fontSize=7, fillColor=BLACK, textAnchor="middle"))
+                _box_text(x, y, col_w, row_h, content[st][0] if content[st] else "—", d)
                 if si < len(STG) - 1:
                     ax = x + col_w
                     d.add(Line(ax, y + row_h / 2, ax + gx - 3, y + row_h / 2, strokeColor=BLACK, strokeWidth=1))
                 x += col_w + gx
             if g["linked"]:
                 d.add(Rect(x, y, link_w, row_h, rx=5, ry=5, strokeColor=RED, strokeWidth=1.1, fillColor=WHITE))
-                d.add(String(x + link_w / 2, y + row_h / 2 - 3, _clip(g["linked"][0], 9), fontName=font, fontSize=7, fillColor=BLACK, textAnchor="middle"))
-            d.add(String(cx, y + row_h + 1, _clip(g["name"], 22), fontName=font, fontSize=6, fillColor=BLACK))
+                _box_text(x, y, link_w, row_h, g["linked"][0], d)
+            d.add(String(cx, y + row_h + 1, _fit(g["name"], col_w * 2, 6), fontName=font, fontSize=6, fillColor=BLACK))
         return d
 
     # ── 총괄 흐름도(표준 플로우차트) — 타원·사각형·마름모·평행사변형 + Yes/No 분기 ──────────
@@ -1261,9 +1270,8 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
         def title_lines(x, yy, w, h, color, title, lines, tsize=7.5):
             d.add(String(x + w / 2, yy + h - 11, title, fontName=font, fontSize=tsize, fillColor=color, textAnchor="middle"))
             ly = yy + h - 20
-            maxc = int((w - 10) / 3.5)
             for ln in (lines or [])[:4]:
-                d.add(String(x + 5, ly, _clip(ln, maxc), fontName=font, fontSize=6, fillColor=BLACK)); ly -= 7.5
+                d.add(String(x + 5, ly, _fit(ln, w - 10, 6), fontName=font, fontSize=6, fillColor=BLACK)); ly -= 7.5
 
         def rectn(x, yy, w, h, color, title, lines=None):
             d.add(Rect(x, yy, w, h, rx=4, ry=4, strokeColor=color, strokeWidth=1.4, fillColor=WHITE))
@@ -1377,14 +1385,14 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
     # ══ 본문(감사관용): 처리 흐름을 '어떻게 처리되는가'로 설명. 개발 상세는 부록 A ══
     story: list[Any] = [Paragraph(t("개인정보 처리흐름표 (ISMS-P 3.1 수집 · 3.2 이용/제공 · 3.4 파기)",
                                     "Personal Data Flow (ISMS-P 3.1 Collect · 3.2 Use/Provide · 3.4 Dispose)"), h1)]
-    sub = (f"{len(rows)} " + t("항목", "items")) + (f" · {t('생성','generated')} {esc(generated_at)}" if generated_at else "") + t(" · MORI 코드 리뷰 파이프라인", " · MORI code-review pipeline")
+    sub = (f"{len(rows)} " + t("항목", "items")) + (f" · {t('생성','generated')} {esc(fmt_local(generated_at))}" if generated_at else "") + t(" · MORI 코드 리뷰 파이프라인", " · MORI code-review pipeline")
     story.append(Paragraph(sub, meta))
     story.append(Paragraph(t(
         "이 문서는 개인정보가 <b>수집 → 저장 → 이용 → 파기</b> 각 단계에서 어떻게 처리되는지를 설명하는 "
-        "ISMS-P 개인정보 처리단계 증적입니다. 개발 상세(DB 테이블·컬럼·코드 위치)는 <b>부록 A</b>에 별도로 수록했습니다. "
+        "ISMS-P 개인정보 처리단계 증적입니다. 개발 상세(DB 테이블·컬럼·코드 위치)는 <b>이 문서 끝의 부록 A</b>에 실었습니다. "
         "MORI 는 고객 코드를 저장하지 않고 스캔 결과만 받으며, 저장위치·이용목적·보관/파기는 담당자가 확정합니다.",
         "This document explains how personal data is processed at each stage — <b>Collect → Store → Use → Dispose</b> "
-        "(ISMS-P processing-stage evidence). Development details (DB table·column·code location) are in <b>Appendix A</b>. "
+        "(ISMS-P processing-stage evidence). Development details (DB table·column·code location) are in <b>Appendix A at the end of this document</b>. "
         "MORI does not store customer code — only scan results; storage/purpose/retention are confirmed by the data officer."), body))
     story.append(Paragraph(t("총괄 개인정보 흐름도", "Overall data-flow"), h2))
     story += [_overview_drawing(content_w), Spacer(1, 6)]
@@ -1397,7 +1405,7 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
         steps_txt = (
             f"· <b>Collect (3.1)</b> — {len(items)} PII item(s) collected at {_join(collect_srcs)}. Items: {_join(items)}.<br/>"
             f"· <b>Store (3.2)</b> — stored across {len(stores)} location(s)"
-            + (f" (encryption: {esc(enc)})" if enc else "") + ". See <b>Appendix A</b> for DB table·column·code location.<br/>"
+            + (f" (encryption: {esc(enc)})" if enc else "") + ". See <b>Appendix A at the end of this document</b> for DB table·column·code location.<br/>"
             f"· <b>Use/Provide (3.2)</b> — purposes: {_join(purposes)}. 3rd-party {n_third} · overseas {n_over}.<br/>"
             f"· <b>Dispose (3.4)</b> — {n_ret}/{len(rows)} item(s) have retention·disposal defined"
             + (f" ({len(gaps)} gap(s) — see concerns below)" if gaps else "") + ".")
@@ -1405,7 +1413,7 @@ def render_data_flow_pdf(rows: list[dict[str, Any]], *, generated_at: str = "",
         steps_txt = (
             f"· <b>수집(3.1)</b> — {len(items)}종의 개인정보를 {_join(collect_srcs)} 지점에서 수집합니다. 수집 항목: {_join(items)}.<br/>"
             f"· <b>저장(3.2)</b> — 수집한 개인정보는 {len(stores)}개 저장 위치에 보관됩니다"
-            + (f" (저장 암호화: {esc(enc)})" if enc else "") + ". 구체적 DB 테이블·컬럼·코드 위치는 <b>부록 A</b> 참고.<br/>"
+            + (f" (저장 암호화: {esc(enc)})" if enc else "") + ". 구체적 DB 테이블·컬럼·코드 위치는 <b>이 문서 끝의 부록 A</b> 참고.<br/>"
             f"· <b>이용/제공(3.2)</b> — 주요 처리 목적: {_join(purposes)}. 제3자 제공 {n_third}건 · 국외 이전 {n_over}건.<br/>"
             f"· <b>파기(3.4)</b> — 전체 {len(rows)}개 항목 중 {n_ret}개에 보유기간·파기 방식이 정의되어 있습니다"
             + (f" (개선 지점 {len(gaps)}건 — 아래 우려사항 참고)" if gaps else "") + ".")

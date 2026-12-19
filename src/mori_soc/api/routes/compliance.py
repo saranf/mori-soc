@@ -133,7 +133,8 @@ def register_compliance(ctx: RouteContext) -> None:
 
     def _evidence_document(control_id: str, user: str, host_lists: dict | None = None,
                            metrics: dict | None = None,
-                           catalog: dict | None = None) -> dict[str, Any] | None:
+                           catalog: dict | None = None,
+                           scan_hosts: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """다운로드용 '증적 문서' 구조 — 통제 팩이 아니라 증적(자산 인벤토리 + 문서화 증적)만.
 
         fleet/zabbix 는 실제 호스트 인벤토리 표로, 그 외 소스는 짧은 요약으로. 수기·자동 증적
@@ -153,6 +154,10 @@ def register_compliance(ctx: RouteContext) -> None:
                 for r in host_lists.get(src, []):
                     inventory.append({"hostname": r.get("hostname", ""), "ip": r.get("ip", ""),
                                       "status": r.get("status", ""), "source": src})
+        inv_sources = [x for x in srcs if x in ("fleet", "zabbix")]
+        inventory_reason = "" if inventory else ("no_hosts" if inv_sources else "no_inventory_source")
+        if scan_hosts is None:
+            scan_hosts = _trivy_scan_hosts() if "trivy" in srcs else []
         if metrics is None:
             metrics = _source_metrics(limit=200)
         live: list[dict[str, str]] = []
@@ -175,8 +180,30 @@ def register_compliance(ctx: RouteContext) -> None:
                         "intent_ko": control.get("intent_ko", "")},
             "status": ctx.control_status.get(control_id, {}).get("status") or "미정",
             "generated_at": datetime.now(tz=timezone.utc).isoformat(),
-            "collector": user or "", "inventory": inventory, "live": live, "records": records,
+            "collector": user or "", "sources": list(srcs), "inventory": inventory,
+            "inventory_reason": inventory_reason, "scan_hosts": scan_hosts if "trivy" in srcs else [],
+            "live": live, "records": records,
         }
+
+    def _trivy_scan_hosts() -> list[dict[str, Any]]:
+        """Trivy 로 스캔돼 열린 취약점이 있는 호스트(호스트명 · 열린 건수 · Critical · High) — 지표 스냅샷의 건 단위."""
+        try:
+            store = get_query_service().store
+            opened = ctx.metric_snapshot().vulns.open
+        except Exception:
+            return []
+        names = {h.host_id: h.hostname for h in getattr(store, "hosts", [])}
+        acc: dict[str, dict[str, Any]] = {}
+        for v in opened:
+            if getattr(v, "source", "") != "trivy":
+                continue
+            name = str(names.get(v.host_id, v.host_id))
+            row = acc.setdefault(name.lower(), {"hostname": name, "open": 0, "critical": 0, "high": 0})
+            row["open"] += 1
+            sev = str(getattr(v, "severity", "")).rsplit(".", 1)[-1].lower()
+            if sev in ("critical", "high"):
+                row[sev] += 1
+        return sorted(acc.values(), key=lambda r: (-r["open"], r["hostname"]))
 
     def _control_status_default(control_id: str) -> dict[str, Any]:
         return {
@@ -957,7 +984,8 @@ def register_compliance(ctx: RouteContext) -> None:
         if doc is None:
             raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
         safe = control_id.replace("/", "_")
-        return csv_text_response(evidence_document_csv(doc), f"mori-evidence-{safe}")
+        from mori_soc.util import request_lang
+        return csv_text_response(evidence_document_csv(doc, request_lang(request)), f"mori-evidence-{safe}")
 
     def _fw_label(fw: str) -> str:
         return {"isms-p": "ISMS-P", "iso27001": "ISO27001"}.get(fw, fw or "기타")
@@ -993,6 +1021,7 @@ def register_compliance(ctx: RouteContext) -> None:
         bundle_lang = request_lang(request)
         catalog = _merged_catalog()
         host_lists = _evidence_host_lists()
+        bundle_scan_hosts = _trivy_scan_hosts()
         metrics = _source_metrics(limit=200)
         ev_by_control: dict[str, int] = {}
         for r in (ctx.control_evidence or {}).values():
@@ -1017,7 +1046,7 @@ def register_compliance(ctx: RouteContext) -> None:
                 if not want_all and not (has_ev or has_rec):
                     continue
                 doc = _evidence_document(cid, user or "", host_lists=host_lists,
-                                         metrics=metrics, catalog=catalog)
+                                         metrics=metrics, catalog=catalog, scan_hosts=bundle_scan_hosts)
                 if doc is None:
                     continue
                 folder = f"{_safe_name(_fw_label(c.get('framework')), 20)}/{_safe_name(cid, 24)}_{_safe_name(c.get('title_ko') or c.get('title_en'), 40)}"
@@ -1025,7 +1054,7 @@ def register_compliance(ctx: RouteContext) -> None:
                     writer.add(f"{folder}/evidence.pdf", evidence_document_pdf(doc, lang=bundle_lang))
                 except RuntimeError:
                     pass  # reportlab 미설치 시 PDF 생략(CSV는 유지)
-                writer.add(f"{folder}/evidence.csv", to_utf8_bom(evidence_document_csv(doc)))
+                writer.add(f"{folder}/evidence.csv", to_utf8_bom(evidence_document_csv(doc, bundle_lang)))
                 index_rows.append([cid, c.get("title_ko", ""), _fw_label(c.get("framework")),
                                    len(doc["inventory"]), len(doc["records"])])
                 n += 1
@@ -1569,11 +1598,12 @@ def register_compliance(ctx: RouteContext) -> None:
     # ── SoA (ISO 27001 적용선언서, clause 6.1.3) — 카탈로그 + control_status 조립 ──────
     def _soa_rows() -> list[dict[str, Any]]:
         from mori_soc.services.soa import build_soa_rows
-        return build_soa_rows(_merged_catalog(), ctx.control_status)
+        # 증적 기록은 지표 스냅샷의 통제별 묶음(참고 기록 제외) — 통제 표 · PDCA 와 같은 숫자를 쓴다
+        return build_soa_rows(_merged_catalog(), ctx.control_status, ctx.metric_snapshot().evidence.by_control)
 
     @app.get("/compliance/soa", tags=["Compliance"])
     def compliance_soa(request: Request) -> dict[str, Any]:
-        """ISO 27001 적용선언서(SoA) — 통제별 적용여부·근거·이행상태. admin·security."""
+        """ISO 27001 적용선언서(SoA) — 통제별 적용여부·근거·이행상태·증적 기록. admin·security."""
         _require_ev(request)
         from mori_soc.services.soa import soa_summary
         rows = _soa_rows()
@@ -1583,15 +1613,17 @@ def register_compliance(ctx: RouteContext) -> None:
     def compliance_soa_csv(request: Request) -> Any:
         _require_ev(request)
         from mori_soc.services.soa import soa_to_csv
-        return csv_text_response(soa_to_csv(_soa_rows()), "mori-soa")
+        from mori_soc.util import request_lang
+        return csv_text_response(soa_to_csv(_soa_rows(), request_lang(request)), "mori-soa")
 
     @app.get("/compliance/soa.pdf", tags=["Compliance"])
     def compliance_soa_pdf(request: Request) -> Any:
         _require_ev(request)
         from mori_soc.services.soa import soa_summary, soa_to_pdf
+        from mori_soc.util import request_lang
         rows = _soa_rows()
         try:
-            pdf = soa_to_pdf(rows, soa_summary(rows))
+            pdf = soa_to_pdf(rows, soa_summary(rows), request_lang(request))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"SoA PDF unavailable: {exc}") from exc
         return pdf_response(pdf, "mori-soa")
@@ -1621,6 +1653,7 @@ def register_compliance(ctx: RouteContext) -> None:
     @app.get("/compliance/pdca/pending.csv", tags=["Compliance"])
     def compliance_pdca_pending_csv() -> Any:
         """미조치 / 기한 초과 항목(PDCA Do 단계)을 CSV로 다운로드."""
+        from mori_soc.util import display_tz_label, fmt_local
         try:
             payload = build_pdca_payload(get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
@@ -1632,7 +1665,7 @@ def register_compliance(ctx: RouteContext) -> None:
             "entity_id": "대상",
             "status": "상태",
             "owner": "담당자",
-            "checked_at": "점검일시(UTC)",
+            "checked_at": f"점검일시 ({display_tz_label()})",
             "remediation_due_at": "조치기한",
             "overdue": "기한초과",
             "note": "비고",
@@ -1641,7 +1674,8 @@ def register_compliance(ctx: RouteContext) -> None:
         rows_csv = []
         for item in payload.get("pending_remediations", []):
             row = {k: item.get(k, "") for k in fieldnames}
-            row["overdue"] = "Y" if item.get("overdue") else "N"
+            row["overdue"] = "예" if item.get("overdue") else "아니오"
+            row["checked_at"] = fmt_local(item.get("checked_at") or "")   # 표시 시간대(JSON 은 UTC 그대로)
             rows_csv.append(row)
         return csv_streaming_response(rows_csv, header_map, "mori-pdca-pending")
 

@@ -488,20 +488,34 @@ def register_accounts_gov(ctx: RouteContext) -> None:
     def accounts_csv(request: Request) -> Any:
         _require_gov(request)
         ov = _overview()
-        cols = ["host_key", "host_type", "username", "uid", "privileged", "sudo",
-                "in_directory", "last_login", "login_age_days", "pwd_last_change", "findings"]
-        rows_csv = [{
-            "host_key": a["host_key"], "host_type": a["host_type"], "username": a["username"],
-            "uid": a.get("uid") or "",
-            "privileged": "Y" if a["is_privileged"] else "",
-            "sudo": "Y" if a["is_sudo"] else "",
-            "in_directory": "Y" if a["in_directory"] else "",
-            "last_login": a.get("last_login") or "",
-            "login_age_days": a.get("login_age_days") if a.get("login_age_days") is not None else "",
-            "pwd_last_change": a.get("pwd_last_change") or "",
-            "findings": "|".join(a["findings"]),
-        } for a in ov["accounts"]]
-        return csv_streaming_response(rows_csv, {k: k for k in cols}, "mori-accounts")
+        # 머리글은 사람이 읽는 이름, 값은 화면 문구(예 · 발견 사항 이름), 시각은 표시 시간대 — 예전엔 host_key · Y 같은
+        # 내부 표기가 그대로 나갔다(QA 2026-12-19).
+        from mori_soc.services.labels import status_label
+        from mori_soc.util import display_tz_label, fmt_local, request_lang
+        lang = request_lang(request)
+        en, tz = lang == "en", display_tz_label()
 
+        def yes(value: Any) -> str:
+            return status_label("bool", True, lang) if value else ""
+        header_map = {
+            "host_key": "Host" if en else "호스트", "host_type": "Host type" if en else "호스트 유형",
+            "username": "Account" if en else "계정", "uid": "UID",
+            "privileged": "Privileged" if en else "특권", "sudo": "sudo",
+            "in_directory": "In directory" if en else "디렉터리 등록",
+            "last_login": f"Last login ({tz})" if en else f"마지막 로그인 ({tz})",
+            "login_age_days": "Days since login" if en else "로그인 경과일",
+            "pwd_last_change": "Password changed" if en else "비밀번호 변경일",
+            "findings": "Findings" if en else "발견 사항",
+        }
+        rows_csv = [{
+            "host_key": a["host_key"], "host_type": status_label("host_kind", a["host_type"], lang),
+            "username": a["username"], "uid": a.get("uid") or "",
+            "privileged": yes(a["is_privileged"]), "sudo": yes(a["is_sudo"]), "in_directory": yes(a["in_directory"]),
+            "last_login": fmt_local(a.get("last_login") or ""),
+            "login_age_days": a.get("login_age_days") if a.get("login_age_days") is not None else "",
+            "pwd_last_change": fmt_local(a.get("pwd_last_change") or ""),
+            "findings": ", ".join(status_label("account", f, lang) for f in a["findings"]),
+        } for a in ov["accounts"]]
+        return csv_streaming_response(rows_csv, header_map, "mori-accounts")
 
 __all__ = ["register_accounts_gov"]
