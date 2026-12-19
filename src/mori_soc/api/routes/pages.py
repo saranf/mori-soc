@@ -44,6 +44,14 @@ def register_pages(ctx: RouteContext) -> None:
         role = ctx.session_role(request)
         return bool(role) and role in parse_account_view_roles(ctx.settings)
 
+    def _nlq_examples() -> list | None:
+        """질의 예시를 이 환경의 실제 호스트 · 소스로 — 저장소를 못 읽으면 None(템플릿이 기본 예시를 쓴다)."""
+        try:
+            from mori_soc.services.intent_parser import guide_example_items
+            return guide_example_items(ctx.get_query_service().store)
+        except Exception:
+            return None
+
     @app.get("/", include_in_schema=False)
     def index() -> Any:
         return RedirectResponse(url="/ui", status_code=307)
@@ -62,6 +70,7 @@ def register_pages(ctx: RouteContext) -> None:
             theme=theme_from_request(request),
             show_admin=(ctx.session_role(request) == "admin"),   # 왼쪽 메뉴 '관리 콘솔' 묶음 — 처음부터
             show_accounts=_can_view_accounts(request),
+            nlq_examples=_nlq_examples(),
         )
         return HTMLResponse(content=html, headers=_NO_STORE)
 
@@ -70,7 +79,7 @@ def register_pages(ctx: RouteContext) -> None:
         return HTMLResponse(
             content=render_query_console_html(
                 ctx.admin_dashboard_preferences["docs_url"], theme=theme_from_request(request),
-                show_accounts=_can_view_accounts(request)),
+                show_accounts=_can_view_accounts(request), nlq_examples=_nlq_examples()),
             headers=_NO_STORE,
         )
 

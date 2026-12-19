@@ -21,8 +21,11 @@ from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.account_recon import FINDING_KINDS, normalize_account
 from mori_soc.services.csv_export import csv_streaming_response
 from mori_soc.services.metrics import (
+    HOST_LINK_PREFIX,
     account_governance,
+    asset_hostname,
     dormant_days,
+    host_links,
     pending_account_approvals,
     unlinked_account_hosts,
     z_times,
@@ -120,6 +123,7 @@ def register_accounts_gov(ctx: RouteContext) -> None:
 
     # ── Overview (governance) ─────────────────────────────────────────────────
     def _overview() -> dict[str, Any]:
+        ctx.refresh_host_accounts()   # 워커(Fleet 수집기)가 DB 에 쓴 계정을 반영 — 예전엔 API 를 다시 띄워야 보였다
         now = datetime.now(tz=timezone.utc)
         # 대사 계산은 지표 서비스 한 곳(account_governance) — 계정/권한 리포트·월간 리포트가 같은 함수를 쓴다(N5).
         try:
@@ -130,12 +134,17 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         # 계정 호스트가 자산(Zabbix/Fleet)과 이름으로 연결되는지 — 화면에 "자산 미연결" 표시(B16)
         try:
             from mori_soc.api.payloads import asset_name_keys
-            known = asset_name_keys(ctx.get_query_service().store)
+            known = asset_name_keys(ctx.get_query_service().store, ctx.settings)
         except Exception:
             known = None
+        links = host_links(ctx.settings)
         for row in result.get("accounts", []):
-            row["asset_linked"] = None if known is None else str(row.get("host_key", "")).strip().lower() in known
+            key = str(row.get("host_key", "")).strip().lower()
+            row["asset_linked"] = None if known is None else key in known
+            # 관리자가 이 수집 호스트를 자산에 연결했으면 그 자산 이름(이름이 같아 저절로 이어진 것은 빈 값)
+            row["linked_asset"] = links.get(key, "") if (known is not None and key in known) else ""
         result["asset_link"] = unlinked_account_hosts(host_accounts, known)
+        result["host_links"] = [{"host_key": k, "asset": v} for k, v in sorted(links.items())]
         result["ip_list"] = _ip_list()
         result["dormant_days"] = _dormant_days()
         # 화면이 목록을 세지 않게 서버가 싣는다(J-18). local_privileged = privileged 의 분명한 이름 —
@@ -179,11 +188,25 @@ def register_accounts_gov(ctx: RouteContext) -> None:
             return
         try:
             from mori_soc.api.payloads import asset_name_keys
-            known = asset_name_keys(ctx.get_query_service().store)
+            known = asset_name_keys(ctx.get_query_service().store, ctx.settings)
         except Exception:
             return
         if key not in known:
             raise HTTPException(status_code=404, detail=f"host '{host_key}' not found")
+
+    def _keys_for_asset(host_key: str) -> set[str]:
+        """이 이름이 가리키는 자산에 속한 계정 수집 호스트 키(소문자) — 이름 그대로 + 관리자가 그 자산에 연결한 키."""
+        keys = {host_key.strip().lower()}
+        try:
+            asset = asset_hostname(ctx.get_query_service().store, host_key)
+        except Exception:
+            asset = None
+        if asset:
+            keys |= {k for k, target in host_links(ctx.settings).items() if target.lower() == asset.lower()}
+        return keys
+
+    def _can_link(request: Request) -> bool:
+        return (not ctx.auth_enabled) or ctx.session_role(request) in ("admin", "security")
 
     @app.get("/accounts/host/{host_key}", tags=["Accounts"])
     def accounts_for_host(host_key: str, request: Request) -> dict[str, Any]:
@@ -191,10 +214,61 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         _require_gov(request)
         _require_known_host(host_key)
         ov = _overview()
-        rows = [a for a in ov["accounts"] if a["host_key"] == host_key]
+        keys = _keys_for_asset(host_key)
+        rows = [a for a in ov["accounts"] if a["host_key"] == host_key or str(a["host_key"]).strip().lower() in keys]
+        linked = sorted(keys - {host_key.strip().lower()})
         # 계정이 0건일 때 화면이 진짜 이유를 말하게: 수집 자체가 없는지 / 수집 호스트명이 자산명과 달라 안 이어졌는지(N8)
+        # linked_hosts = 관리자가 이 자산에 연결한 수집 호스트(그 계정이 위 목록에 들어 있다), can_link = 연결·해제 권한
         return {"host_key": host_key, "accounts": rows, "count": len(rows),
-                "flagged": sum(1 for a in rows if a["findings"]), **ov["asset_link"]}
+                "flagged": sum(1 for a in rows if a["findings"]), **ov["asset_link"],
+                "linked_hosts": linked, "can_link": _can_link(request)}
+
+    # ── 계정 수집 호스트 ↔ 자산 연결 (이름이 달라 저절로 이어지지 않을 때 관리자가 직접 잇는다) ─────────────
+    @app.get("/accounts/host-links", tags=["Accounts"])
+    def list_host_links(request: Request) -> dict[str, Any]:
+        """연결 목록 + 아직 어느 자산과도 이어지지 않은 수집 호스트. 계정 열람 역할."""
+        _require_gov(request)
+        ov = _overview()
+        return {"links": ov["host_links"], "unlinked": ov["asset_link"]}
+
+    @app.put("/accounts/host-links/{host_key}", tags=["Accounts"])
+    def set_host_link(host_key: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        """계정 수집 호스트를 자산에 연결 {asset: 자산 호스트명·host_id·별칭}. admin·security.
+
+        수집 호스트는 계정 수집 기록에 있는 키여야 하고(404), 자산은 수집된 자산이어야 한다(404).
+        이미 자산 이름과 같은 키는 연결할 필요가 없다(400).
+        """
+        actor = _require_gov_write(request)
+        key = host_key.strip().lower()
+        if not any(str(k).strip().lower() == key for k in host_accounts):
+            raise HTTPException(status_code=404, detail=f"account host '{host_key}' not found")
+        store = ctx.get_query_service().store
+        if asset_hostname(store, host_key):
+            raise HTTPException(status_code=400, detail="이 호스트는 이미 자산 이름과 일치합니다 — 연결할 필요가 없습니다.")
+        asset = asset_hostname(store, payload.get("asset"))
+        if not asset:
+            raise HTTPException(status_code=404, detail=f"asset '{payload.get('asset')}' not found")
+        ctx.settings[HOST_LINK_PREFIX + key] = asset
+        if ctx.persist_setting:
+            ctx.persist_setting(HOST_LINK_PREFIX + key, actor)
+        if ctx.log_action:
+            ctx.log_action(actor or "anonymous", "ACCOUNT_HOST_LINK", f"{key} → {asset}")
+        return {"ok": True, "host_key": key, "asset": asset}
+
+    @app.delete("/accounts/host-links/{host_key}", tags=["Accounts"])
+    def clear_host_link(host_key: str, request: Request) -> dict[str, Any]:
+        """연결 해제. admin·security."""
+        actor = _require_gov_write(request)
+        key = host_key.strip().lower()
+        previous = host_links(ctx.settings).get(key)
+        if previous is None:
+            raise HTTPException(status_code=404, detail=f"no link for '{host_key}'")
+        ctx.settings[HOST_LINK_PREFIX + key] = ""   # 빈 값 = 연결 없음(설정은 지우지 않고 덮어쓴다)
+        if ctx.persist_setting:
+            ctx.persist_setting(HOST_LINK_PREFIX + key, actor)
+        if ctx.log_action:
+            ctx.log_action(actor or "anonymous", "ACCOUNT_HOST_UNLINK", f"{key} (was → {previous})")
+        return {"ok": True, "host_key": key}
 
     # ── Approvals allow-list ──────────────────────────────────────────────────
     @app.get("/accounts/approvals", tags=["Accounts"])
@@ -266,7 +340,9 @@ def register_accounts_gov(ctx: RouteContext) -> None:
                 raise
         _require_known_host(host_key)
         ov = _overview()
-        rows = [a for a in ov["accounts"] if a["host_key"] == host_key and a.get("is_privileged")]
+        keys = _keys_for_asset(host_key)   # 이 자산에 연결된 수집 호스트의 계정도 함께
+        rows = [a for a in ov["accounts"]
+                if (a["host_key"] == host_key or str(a["host_key"]).strip().lower() in keys) and a.get("is_privileged")]
 
         def _status_for(username: str, kind: str) -> str:
             for ap in account_approvals.values():

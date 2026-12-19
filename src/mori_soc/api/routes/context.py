@@ -134,6 +134,31 @@ class RouteContext:
     # gated at the route. None-safe.
     zabbix_writeback_suppress: Optional[Callable[..., dict]] = None
 
+    # host_accounts 를 저장소에서 마지막으로 다시 읽은 시각(time.monotonic) — refresh_host_accounts
+    _host_accounts_read_at: float = 0.0
+
+    def refresh_host_accounts(self, max_age: float = 60.0) -> None:
+        """로컬 계정 인벤토리를 저장소에서 다시 읽는다(``max_age`` 초에 한 번).
+
+        워커의 Fleet 수집기는 계정을 DB(host_accounts)에 직접 쓴다. API 는 부팅 때 한 번만 읽어서, 다시 시작하기
+        전까지 Fleet 이 수집한 계정이 화면 · 리포트에 나오지 않았다. 못 읽거나 저장소가 비어 있으면 들고 있는 값을
+        그대로 둔다. 같은 dict 를 제자리에서 고친다(다른 모듈이 이 객체의 참조를 들고 있다).
+        """
+        import time
+        if self.state_repo is None:
+            return
+        now = time.monotonic()
+        if self._host_accounts_read_at and now - self._host_accounts_read_at < max_age:
+            return
+        self._host_accounts_read_at = now
+        try:
+            fresh = self.state_repo.load_host_accounts()
+        except Exception:
+            return
+        if fresh and fresh != self.host_accounts:
+            self.host_accounts.clear()
+            self.host_accounts.update(fresh)
+
     # ── 공용 세션/역할 접근(C1: 8개 라우터의 쿠키→세션→role 추출 복붙 제거) ─────────────
     def session(self, request: Any) -> "Optional[dict[str, Any]]":
         """요청 쿠키(mori_session)로 세션 레코드를 찾는다(없으면 None).
@@ -289,6 +314,7 @@ class RouteContext:
 
         from mori_soc.api.routes.settings import read_risk_doa
         from mori_soc.repositories.postgres import _alert_window_days
+        self.refresh_host_accounts()   # 워커가 DB 에 쓴 계정을 반영(1분에 한 번)
         svc = service or self.get_query_service()   # type: ignore[misc]
         return build_metric_snapshot(
             svc.store, vuln_actions=self.vuln_actions, alert_triage=self.triage_store,

@@ -3085,7 +3085,7 @@ def scenario_compliance_baseline(browser) -> None:
         expect(pdca and tree, "GET /compliance/pdca · /controls/tree failed")
         page.wait_for_function(
             "(n) => (document.getElementById('control_tree_coverage')?.textContent || '').includes(n)",
-            arg=f"{tree['coverage']['lite']['covered']}/{tree['coverage']['lite']['total']}")
+            arg=f"{tree['coverage']['connected']['covered']}/{tree['coverage']['connected']['total']}")
         page.wait_for_timeout(300)
         got = page.evaluate(_CMP_PROBE)
         # ① 준비율 링 = round(pass / total_checks × 100) — 서버 pass_rate 가 아님 (D1)
@@ -3097,10 +3097,10 @@ def scenario_compliance_baseline(browser) -> None:
                f"KPI values {got['kpis']} != pending {pdca['pending_count']} · overdue {pdca['overdue_count']}")
         # ③ 미조치 표 전체 행 수 = pending_count
         expect(got["rows"] == pdca["pending_count"], f"pending rows {got['rows']} != {pdca['pending_count']}")
-        # ④ 커버리지 — 서버 lite · full · review 그대로
+        # ④ 커버리지 — 서버 connected(지금 보고 중인 소스 기준) · review 그대로. 타일은 커버리지 하나 + 검토 진행률
         cov = tree["coverage"]
-        for frag in (f"{cov['lite']['pct']}%", f"{cov['lite']['covered']}/{cov['lite']['total']}", f"{cov['full']['pct']}%",
-                     f"{cov['full']['covered']}/{cov['full']['total']}", f"{cov['review']['reviewed']}/{cov['review']['total']}"):
+        for frag in (f"{cov['connected']['pct']}%", f"{cov['connected']['covered']}/{cov['connected']['total']}",
+                     f"{cov['review']['reviewed']}/{cov['review']['total']}"):
             expect(frag in got["cov"], f"coverage text missing {frag!r}: {got['cov'][:200]!r}")
         # ⑤ 초안 꼬리표 수 = status != reviewed 통제 수 (접혀 있어도 DOM 에 있음)
         n_draft = sum(1 for fw in tree["tree"] for d in fw["domains"] for sec in d["sections"] for c in sec["controls"]

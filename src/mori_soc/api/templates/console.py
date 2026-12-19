@@ -32,10 +32,13 @@ _ADMIN_ACCOUNT_ITEMS = (
 
 def render_query_console_html(
     docs_url: str = DOCS_PORTAL_URL, theme: str = DEFAULT_THEME, show_admin: bool = True, show_accounts: bool = False,
+    nlq_examples: list | None = None,
 ) -> str:
     payload_json = json.dumps(DEFAULT_UI_PAYLOAD, indent=2, ensure_ascii=False)
     default_payload_json = json.dumps(DEFAULT_UI_PAYLOAD, ensure_ascii=False)
-    guide_examples_json = json.dumps(list(QUERY_GUIDE_EXAMPLES), ensure_ascii=False)
+    from mori_soc.services.intent_parser import guide_example_items
+    guide_examples_json = json.dumps(nlq_examples if nlq_examples is not None else guide_example_items(None),
+                                     ensure_ascii=False).replace("</", "<\\/")
     default_preferences_json = json.dumps(DEFAULT_USER_DASHBOARD_PREFERENCES, ensure_ascii=False)
     card_labels_json = json.dumps(USER_DASHBOARD_CARD_LABELS, ensure_ascii=False)
     section_labels_json = json.dumps(USER_DASHBOARD_SECTION_LABELS, ensure_ascii=False)

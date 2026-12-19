@@ -156,7 +156,8 @@ def _head_counts(controls: Any) -> dict[str, int]:
     return out
 
 
-def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_tree(catalog: dict[str, Any] | None = None,
+               connected_sources: set[str] | None = None) -> dict[str, Any]:
     """UI용 트리 + 커버리지 요약을 만든다."""
     cat = catalog or load_catalog()
     controls = cat.get("controls", [])
@@ -207,20 +208,21 @@ def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     # 통제만 집계하고(_coverage), 전체 중 몇 %가 실제 검토됐는지를 별도로 노출한다.
     total = len(controls)
     reviewed = sum(1 for c in controls if str(c.get("status", "draft")) == "reviewed")
-    return {
-        "meta": cat.get("meta", {}),
-        "coverage": {
-            "lite": _coverage(controls, _LITE_SOURCES),
-            "full": _coverage(controls, _FULL_SOURCES),
-            "review": {
-                "reviewed": reviewed,
-                "draft": total - reviewed,
-                "total": total,
-                "pct": round(reviewed / total * 100, 1) if total else 0.0,
-            },
+    coverage: dict[str, Any] = {
+        "lite": _coverage(controls, _LITE_SOURCES),
+        "full": _coverage(controls, _FULL_SOURCES),
+        "review": {
+            "reviewed": reviewed,
+            "draft": total - reviewed,
+            "total": total,
+            "pct": round(reviewed / total * 100, 1) if total else 0.0,
         },
-        "tree": tree,
     }
+    if connected_sources is not None:
+        # 화면의 "커버리지" — 이 환경에서 **지금 보고 중인** 소스(+ MORI 자체 기록)로 센 값. lite · full 은 고정된 소스 묶음으로
+        # 센 값이라, full 은 연결하지 않은 소스까지 쳐서 검토율과 같아지곤 했다(QA: 24.2% · 29.9% · 29.9% 가 따로 뜸).
+        coverage["connected"] = _coverage(controls, set(connected_sources))
+    return {"meta": cat.get("meta", {}), "coverage": coverage, "tree": tree}
 
 
 # 증적 소스 → UI 라벨/딥링크 탭

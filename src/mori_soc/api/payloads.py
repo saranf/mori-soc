@@ -72,8 +72,21 @@ def build_query_request(payload: Mapping[str, Any]) -> QueryRequest:
     return QueryRequest(intent=intent.strip(), scope=scope, filters=dict(filters_payload))
 
 
-def interpret_query_text(text: str) -> dict[str, Any]:
-    return NaturalLanguageQueryParser().interpret(text).to_dict()
+def interpret_query_text(text: str, store: Any = None) -> dict[str, Any]:
+    """자연어 → 질의 해석. ``store`` 를 주면 (1) 예시를 이 환경의 실제 호스트 · 소스로 채우고
+    (2) 문맥에서 뽑은 호스트명이 수집된 호스트가 아니면 경고를 싣는다(오탈자 · 오인식을 조용히 넘기지 않는다)."""
+    from mori_soc.services.intent_parser import guide_example_items
+    result = NaturalLanguageQueryParser().interpret(text).to_dict()
+    items = guide_example_items(store)
+    result["guide_example_items"] = items                      # [{id, params, text}] — 화면이 id 로 번역한다
+    result["guide_examples"] = [item["text"] for item in items]
+    hostname = (result.get("scope") or {}).get("hostname")
+    if store is not None and hostname and getattr(store, "hosts", None):
+        from mori_soc.services.metrics import asset_name_keys
+        if str(hostname).strip().lower() not in asset_name_keys(store):
+            result["warnings"] = [*result.get("warnings", []),
+                                  f"'{hostname}' 은(는) 수집된 호스트 이름이 아닙니다. 이름에 공백 · 특수문자가 있으면 따옴표로 감싸 주세요."]
+    return result
 
 
 def build_dashboard_payload(

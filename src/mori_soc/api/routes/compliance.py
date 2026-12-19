@@ -320,14 +320,26 @@ def register_compliance(ctx: RouteContext) -> None:
         _maybe_run_scheduled_snapshot()
         from mori_soc.services.control_catalog import build_tree
         try:
-            # M2-8: base + admin/NLP 오버레이 병합본으로 트리 구성.
-            data = build_tree(_merged_catalog())
+            # M2-8: base + admin/NLP 오버레이 병합본으로 트리 구성. 커버리지는 지금 보고 중인 소스 기준(connected).
+            data = build_tree(_merged_catalog(), connected_sources=_connected_evidence_sources())
             # M2-7: 통제별 런타임 이행 상태(control_status)를 트리에 병기 → 화면에서 상태 뱃지/편집.
             data["status_map"] = {cid: dict(rec) for cid, rec in ctx.control_status.items()}
             data["can_edit"] = (not ctx.auth_enabled) or (_evidence_role(request) == "admin")
             return data
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"control catalog unavailable: {exc}") from exc
+
+    def _connected_evidence_sources() -> set[str]:
+        """이 환경에서 증적을 실제로 댈 수 있는 소스 — MORI 자체 기록 + 보고 중인 수집 소스(+ Loki 가 설정돼 있으면)."""
+        import os
+        connected = {"mori"}
+        try:
+            connected |= {str(r["source"]) for r in ctx.metric_snapshot().sources.reporting}
+        except Exception:
+            pass
+        if os.getenv("MORI_LOKI_URL", "").strip():
+            connected.add("loki")
+        return connected
 
     def _control_evidence_state(control_id: str, recs: list[dict[str, Any]] | None = None) -> tuple[bool, str]:
         """통제 증적 '집합'의 존재 여부 + aggregate content_hash. 증적이 하나라도 바뀌면 해시가 달라진다.

@@ -34,11 +34,30 @@ class SourceCoverageTests(unittest.TestCase):
             self.assertEqual(self.rows[src]["status"], "inactive", src)
             self.assertFalse(self.rows[src]["is_stale"], src)
 
-    def test_event_source_has_no_sla(self) -> None:
-        # B14 — code_review 는 148일 전 스캔이어도 "오래됨" 아님, SLA 없음
-        self.assertFalse(self.rows["code_review"]["is_stale"])
-        self.assertIsNone(self.rows["code_review"]["stale_threshold_seconds"])
+    def test_event_source_goes_stale_after_90_days(self) -> None:
+        # B14 는 "기준 없음"이었다 → 148일 전 스캔이 "성공"으로만 보였다(QA 2026-12-19). 90일 넘으면 오래됨.
+        self.assertTrue(self.rows["code_review"]["is_stale"])
+        self.assertTrue(self.rows["code_review"]["needs_attention"])
+        self.assertEqual(self.rows["code_review"]["stale_threshold_seconds"], 90 * 86400)
         self.assertFalse(self.rows["zabbix"]["is_stale"])
+
+    def test_event_source_within_90_days_is_not_stale(self) -> None:
+        # 스캔할 때만 보내는 소스라 주기가 없다 — 두 달 전 스캔은 아직 오래된 것이 아니다
+        store = _store()
+        store.source_syncs[:] = [s if s.source != "code_review" else SourceSync(
+            source="code_review", status="success", last_sync_at=NOW - timedelta(days=60),
+            last_success_at=NOW - timedelta(days=60)) for s in store.source_syncs]
+        rows = {r["source"]: r for r in _source_coverage(store)}
+        self.assertFalse(rows["code_review"]["is_stale"])
+
+    def test_threshold_follows_the_poller_env_variable(self) -> None:
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"MORI_ZABBIX_STALE_SECONDS": "900", "MORI_CODE_REVIEW_STALE_SECONDS": "bogus"},
+                        clear=False):
+            rows = {r["source"]: r for r in _source_coverage(_store())}
+        self.assertEqual(rows["zabbix"]["stale_threshold_seconds"], 900)                 # 폴러와 같은 변수
+        self.assertEqual(rows["code_review"]["stale_threshold_seconds"], 90 * 86400)     # 잘못된 값은 기준표
 
 
 class SummaryTests(unittest.TestCase):

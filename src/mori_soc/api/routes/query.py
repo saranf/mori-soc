@@ -73,7 +73,11 @@ def register_query(ctx: RouteContext) -> None:
         if not isinstance(text, str) or not text.strip():
             raise HTTPException(status_code=400, detail="payload must include non-empty string text")
         try:
-            return interpret_query_text(text)
+            store = get_query_service().store
+        except Exception:   # 저장소를 못 읽어도 해석은 한다(예시 · 호스트 확인만 빠진다)
+            store = None
+        try:
+            return interpret_query_text(text, store)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

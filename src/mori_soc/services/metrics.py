@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -107,8 +108,12 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Evidence records created in that month (reference records excluded).",
     },
     "coverage": {
-        "ko": "커버리지 = 검토 완료 통제 가운데 표시된 소스 집합으로 증적 소스가 지정된 통제 ÷ 전체 통제. 초안 통제는 소스가 적혀 있어도 세지 않습니다. 증적 기록이 실제로 있는지는 증적 신선도 표에서 봅니다.",
-        "en": "Coverage = reviewed controls with an evidence source from the listed set ÷ all controls. Draft controls are not counted even if a source is written. Whether evidence records actually exist is shown in the evidence freshness table.",
+        "ko": "커버리지 = 검토 완료 통제 가운데, 지금 이 환경에서 보고 중인 수집 소스(와 MORI 자체 기록)로 증적 소스가 지정된 통제 ÷ 전체 통제. 초안 통제는 소스가 적혀 있어도 세지 않습니다. '모두 연결하면'은 지원하는 소스를 전부 연결했을 때의 값입니다. 증적 기록이 실제로 있는지는 증적 신선도 표에서 봅니다.",
+        "en": "Coverage = reviewed controls whose evidence source is one that is reporting in this environment right now (or MORI's own records) ÷ all controls. Draft controls are not counted even if a source is written. 'With every source' is the value once all supported sources are connected. Whether evidence records actually exist is shown in the evidence freshness table.",
+    },
+    "catalog_review": {
+        "ko": "카탈로그 검토 진행률 = 검토 완료(reviewed) 통제 ÷ 전체 통제. 통제 문서를 검토한 정도이지 증적이 있다는 뜻이 아닙니다 — 커버리지와 다른 숫자입니다.",
+        "en": "Catalogue review progress = reviewed controls ÷ all controls. It says how much of the catalogue has been reviewed, not that evidence exists: a different number from coverage.",
     },
     "vulns_open_all": {
         "ko": "모든 소스(Trivy · Fleet 등)의 열린 취약점 수. 1건 = 호스트 · CVE · 패키지 — 같은 패키지가 여러 경로나 버전으로 깔려 있어도 1건이고, 설치 위치는 상세에서 봅니다. 재스캔에서 사라져 닫힌 건은 세지 않고, 조치 예외가 있어도 열려 있으면 셉니다. Trivy 탭 숫자는 이 가운데 Trivy 것만입니다.",
@@ -170,6 +175,10 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "ko": "수집된 서버·PC 가운데 담당자가 지정되지 않은 수(이미지 스캔 대상 제외). 심사 준비 진행도와 관리 콘솔 '담당자 없음'이 같은 값입니다.",
         "en": "Collected servers/PCs with no owner assigned (image scan targets excluded). The readiness rail and the console 'No owner' card show the same value.",
     },
+    "assets_registered": {
+        "ko": "담당자 · 중요도 · 범위 태그를 등록한 자산 수(자산 · 담당자 화면의 행 수). 수집된 자산 수와 다른 모집단입니다 — 수집됐지만 아직 등록하지 않은 자산은 '담당자 없음'에 셉니다.",
+        "en": "Assets that have an owner record (owner, importance, scope tags): the rows on the assets & owners screen. A different population from collected assets: assets that are collected but not registered yet are counted under 'No owner'.",
+    },
     "accounts_local_privileged": {
         "ko": "수집된 로컬 계정(호스트 × 계정) 가운데 특권 계정 수. 리포트·자산 대사의 '디렉터리 특권 계정'(LDAP/AD 계정)과는 다른 모집단입니다.",
         "en": "Privileged accounts among collected local accounts (host × account). A different population from 'directory privileged accounts' (LDAP/AD) in reports and reconciliation.",
@@ -223,9 +232,25 @@ SOURCE_STALE_THRESHOLDS: dict[str, int | None] = {
     "trivy": 604800,     # 7일
     "ldap": 28800,       # 8시간
     "host_log": 600,     # 10분 (기본)
-    "code_review": None,  # 푸시형·이벤트 기반(스캔할 때만 보낸다) — SLA 없음(B14)
+    # 푸시형 · 이벤트 기반(스캔할 때만 보낸다)이라 수집 주기는 없다. 그래도 90일 넘게 스캔이 없으면 '오래됨' —
+    # 다섯 달 전 스캔이 "연결됨 · 성공"으로만 보이던 것(QA 2026-12-19). 증적 '오래됨' 기준(90일)과 같은 값. B14(기준 없음)를 바꿨다.
+    "code_review": 7776000,
 }
 DEFAULT_STALE_THRESHOLD = 600  # 기준표에 없는 소스는 10분
+
+
+def stale_threshold(source: str) -> int | None:
+    """소스의 '오래됨' 기준(초). ``MORI_<SOURCE>_STALE_SECONDS`` 가 있으면 그 값 — 폴러(pollers/base)와 같은 변수라
+    운영자가 주기를 바꾸면 화면의 판정도 같이 바뀐다(예전엔 화면만 기준표 값이었다). 0 이하 · 숫자가 아니면 기준표."""
+    raw = os.getenv(f"MORI_{source.upper()}_STALE_SECONDS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return SOURCE_STALE_THRESHOLDS.get(source, DEFAULT_STALE_THRESHOLD)
 _DEFAULT_SOURCES = ("fleet", "wazuh", "zabbix", "trivy", "host_log")
 _CHECK_STATUSES = ("pass", "fail", "warning", "not_applicable", "not_checked")
 
@@ -578,10 +603,10 @@ def source_rows(store: Any, now: datetime | None = None) -> list[dict[str, Any]]
     for source in ordered:
         hostnames = {names[h] for h in by_source.get(source, ())}
         sync = sync_map.get(source)
-        threshold = SOURCE_STALE_THRESHOLDS.get(source, DEFAULT_STALE_THRESHOLD)
+        threshold = stale_threshold(source)
         lag = int((now - sync.last_success_at).total_seconds()) if sync and sync.last_success_at else None
         if sync is None or threshold is None:
-            is_stale = False   # 미설정(B13) · SLA 없는 이벤트형 소스(B14)
+            is_stale = False   # 미설정(B13) · 기준이 없는 소스
         elif lag is not None:
             is_stale = lag > threshold
         else:
@@ -725,13 +750,46 @@ class HostMetrics:
 
 
 # ── 자산 대사 ────────────────────────────────────────────────────────────────────────────────────
-def asset_name_keys(store: Any) -> set[str]:
-    """자산을 가리키는 이름들(호스트명·host_id·소스 별칭, 소문자) — 계정 수집 호스트↔자산 대사용(B16)."""
+HOST_LINK_PREFIX = "hostlink:"   # settings 키 — ``hostlink:<계정 수집 호스트 키(소문자)>`` = 자산 호스트명
+
+
+def host_links(settings: Mapping[str, Any] | None) -> dict[str, str]:
+    """관리자가 지정한 "계정 수집 호스트 = 자산" 연결 — {수집 호스트 키(소문자): 자산 호스트명}.
+
+    계정 수집 스크립트는 그 서버의 ``hostname`` 을 보낸다(예: ``ubuntu``). 자산 이름(Zabbix 표시 이름 등)과 다르면
+    이름만으로는 이어지지 않는다 — 수집 쪽을 고칠 수 없을 때 운영자가 직접 잇는다(빈 값 = 연결 해제).
+    """
+    return {k[len(HOST_LINK_PREFIX):].strip().lower(): str(v).strip()
+            for k, v in (settings or {}).items()
+            if str(k).startswith(HOST_LINK_PREFIX) and str(v or "").strip() and k[len(HOST_LINK_PREFIX):].strip()}
+
+
+def asset_name_keys(store: Any, settings: Mapping[str, Any] | None = None) -> set[str]:
+    """자산을 가리키는 이름들(호스트명·host_id·소스 별칭, 소문자) — 계정 수집 호스트↔자산 대사용(B16).
+
+    ``settings`` 를 주면 관리자가 자산에 연결한 수집 호스트 키(host_links)도 넣는다 — 연결한 자산이 실제로 있을 때만.
+    """
     keys = {str(h.hostname).strip().lower() for h in store.hosts if h.hostname}
     keys |= {str(h.host_id).strip().lower() for h in store.hosts}
     all_ids = {h.host_id for h in store.hosts}
     keys |= {str(a.alias_value).strip().lower() for a in store.host_aliases if a.host_id in all_ids and a.alias_value}
+    keys |= {key for key, target in host_links(settings).items() if target.lower() in keys}
     return keys
+
+
+def asset_hostname(store: Any, name: Any) -> str | None:
+    """자산을 가리키는 이름(호스트명 · host_id · 소스 별칭, 대소문자 무시) → 그 자산의 호스트명. 없으면 None."""
+    key = str(name or "").strip().lower()
+    if not key:
+        return None
+    by_id = {h.host_id: h.hostname for h in store.hosts}
+    for h in store.hosts:
+        if str(h.hostname or "").strip().lower() == key or str(h.host_id).strip().lower() == key:
+            return h.hostname
+    for a in store.host_aliases:
+        if a.host_id in by_id and str(a.alias_value or "").strip().lower() == key:
+            return by_id[a.host_id]
+    return None
 
 
 def access_record_coverage_sets(server_ids: set[str], log_source_ids: set[str]) -> tuple[set[str], set[str]]:
@@ -931,7 +989,7 @@ class MetricSnapshot:
         by_source = {src: {canon[h] for h in ids} for src, ids in hosts_by_source(store).items()}
         all_ids = set(canon.values())
         covered = set().union(*by_source.values()) if by_source else set()
-        known = asset_name_keys(store)
+        known = asset_name_keys(store, self.settings)   # 관리자가 자산에 연결한 수집 호스트는 미매핑이 아니다
         # 접속기록 소스 커버리지 — 서버(자산 화면의 서버와 같은 분류) 중 접속기록 로그 소스가 안 붙은 서버(안전조치 제8조 / ISMS-P 2.9.4)
         servers = {h.host_id for h in hm.of_kind("server")}
         logged = by_source.get("wazuh", set()) | by_source.get("loki", set()) | by_source.get("host_log", set())
@@ -1281,7 +1339,8 @@ def build_metric_snapshot(
 
 
 __all__ = [
-    "DEFINITIONS", "GAP_TILES", "MetricSnapshot", "VULN_PERIOD_DAYS", "account_governance", "build_metric_snapshot",
+    "DEFINITIONS", "GAP_TILES", "HOST_LINK_PREFIX", "MetricSnapshot", "VULN_PERIOD_DAYS", "account_governance",
+    "asset_hostname", "asset_name_keys", "build_metric_snapshot", "host_links", "stale_threshold",
     "canonical_hosts", "directory_rows", "dormant_days",
     "counts_as_evidence", "effective_host_status", "healthy_sources", "hosts_by_source",
     "day_of", "effective_action", "hosts_without_owner", "is_my_asset", "is_scan_artifact", "iso_z",

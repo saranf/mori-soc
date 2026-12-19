@@ -48,12 +48,16 @@ def render_user_dashboard_html(
     theme: str = DEFAULT_THEME,
     show_admin: bool = False,
     show_accounts: bool = False,
+    nlq_examples: list | None = None,
 ) -> str:
     default_preferences_json = json.dumps(DEFAULT_USER_DASHBOARD_PREFERENCES, ensure_ascii=False)
     card_labels_json = json.dumps(USER_DASHBOARD_CARD_LABELS, ensure_ascii=False)
     section_labels_json = json.dumps(USER_DASHBOARD_SECTION_LABELS, ensure_ascii=False)
     guide_labels_json = json.dumps(USER_DASHBOARD_GUIDE_LABELS, ensure_ascii=False)
-    nlq_guide_examples_json = json.dumps(list(QUERY_GUIDE_EXAMPLES), ensure_ascii=False)
+    # 질의 예시 — [{id, params, text}] (이 환경의 실제 호스트 · 소스로 채운 것). 못 받으면 이름이 필요 없는 기본 예시
+    from mori_soc.services.intent_parser import guide_example_items
+    nlq_guide_examples_json = json.dumps(nlq_examples if nlq_examples is not None else guide_example_items(None),
+                                         ensure_ascii=False).replace("</", "<\\/")
     html = """<!doctype html>
 <html lang=\"ko\" data-theme=\"__THEME__\">
 <head>

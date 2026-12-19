@@ -159,6 +159,7 @@
       // 페이지 상단으로 스크롤 (모바일에서 탭 전환 시 편의)
       window.scrollTo({ top: 0, behavior: 'smooth' });
       logUserAction('TAB_SWITCH', tabName);
+      if (tabName === 'dashboard') _refreshHomeIfStale();   // 다른 탭은 돌아올 때마다 새로 받는다 — 홈만 첫 로딩 값이 남던 것
       if (tabName === 'triage') loadTriage();
       if (tabName === 'incidents') loadIncidents();
       if (tabName === 'assets') loadAssets();
@@ -680,9 +681,15 @@
 
     // --- NLQ 예시 ▾ (팝오버 — 고르면 입력칸에 채우고 닫힘. 옛 #nlq_guide_modal 대신) ---
     let _nlqExMenu = null;
+    // 예시 한 줄 — 서버가 준 {id, params, text}(이 환경의 실제 호스트 · 소스로 채운 것). id 로 번역 문장을 찾고 같은 자리표시자를 채운다
+    function _nlqExText(ex) {
+      if (!ex) return '';
+      if (typeof ex === 'string') return ex;
+      return MoriUI.t('dash.dyn.nlq_ex.' + ex.id, ex.text || '', ex.params || {});
+    }
     function _nlqExRender() {
       nlqGuideListEl.innerHTML = `<div class="ui-menu-title">${escapeHtml(tt('dash.modal.guide_copy', '아래 예시를 클릭하면 입력창에 바로 채워집니다.'))}</div>`
-        + nlqGuideExamples.map((ex, idx) => `<button type="button" class="ui-menu-item nlq-guide-chip" role="menuitem" data-idx="${idx}">${escapeHtml(tt('dash.dyn.nlq_ex.' + idx, ex))}</button>`).join('');
+        + nlqGuideExamples.map((ex, idx) => `<button type="button" class="ui-menu-item nlq-guide-chip" role="menuitem" data-idx="${idx}">${escapeHtml(_nlqExText(ex))}</button>`).join('');
     }
     function openNlqGuideModal() {                   // 옛 이름 유지 — 해석이 안 될 때도 부른다
       _nlqExRender();
@@ -692,7 +699,7 @@
       const btn = e.target.closest('.nlq-guide-chip');
       if (!btn) return;
       const idx = Number(btn.dataset.idx);
-      nlqTextarea.value = tt('dash.dyn.nlq_ex.' + idx, nlqGuideExamples[idx] || '');
+      nlqTextarea.value = _nlqExText(nlqGuideExamples[idx]);
       lastInterpretedPayload = null;
       nlqInterpretResult.textContent = '';
       nlqTextarea.focus();
@@ -829,6 +836,30 @@
     }
 
     let _dashLoadedOnce = false;
+    // 홈이 들고 있는 숫자의 나이 — 받은 지 HOME_STALE_MS 가 지났으면 홈으로 돌아올 때 · 창을 다시 볼 때 · 뒤로 가기로
+    // 복원됐을 때 새로 받는다. 예전에는 첫 로딩 한 번뿐이라, 다른 탭에서 조치한 뒤 돌아와도 예전 숫자였다(QA: "첫 로딩이 묵은 데이터").
+    const HOME_STALE_MS = 60000;
+    let _dashLoadedAt = 0;
+    function _refreshHomeIfStale(force) {
+      const panel = document.getElementById('tab_dashboard');
+      if (!panel || !panel.classList.contains('active')) return;
+      if (!force && _dashLoadedAt && (Date.now() - _dashLoadedAt) <= HOME_STALE_MS) return;
+      // 패널 · 대화 상자를 보고 있는 중이면 화면을 갈지 않는다 — 닫고 돌아오면 그때 받는다
+      if ((MoriUI.panel && MoriUI.panel.current && MoriUI.panel.current()) || document.querySelector('dialog[open]')) return;
+      loadDashboard();
+    }
+    window.addEventListener('pageshow', (e) => { if (e.persisted) _refreshHomeIfStale(true); });   // 뒤로 가기 복원(bfcache)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _refreshHomeIfStale(); });
+    // 상태 줄: '업데이트: 시각' 뒤에 지난 시간을 붙인다(1분 넘으면) — 숫자가 언제 것인지 보이게
+    function _renderHomeStatus() {
+      if (!_dashData || !_dashLoadedAt) return;
+      const mins = Math.floor((Date.now() - _dashLoadedAt) / 60000);
+      const t = formatTime(_dashData.generated_at);
+      dashboardStatusEl.textContent = mins >= 1
+        ? MoriUI.t('dash.home.updated_ago', '업데이트: {t} ({n}분 전)', { t, n: mins })
+        : MoriUI.t('dash.home.updated_at', '업데이트: {t}', { t });
+    }
+    setInterval(_renderHomeStatus, 30000);
     async function loadDashboard() {
       const U = MoriUI, noticeEl = document.getElementById('dash_notice');
       // data-i18n 을 떼어 둔다 — 그러지 않으면 언어 전환 때 applyI18n 이 '초기화 중…' 으로 되돌린다
@@ -848,6 +879,7 @@
         // 첫 로드는 비우지 않는다: 바로 앞 _applyEvidenceGating 이 막 받은 응답을 그대로 쓴다 (B10: 첫 로드 1번)
         if (_dashLoadedOnce) { _gapsPromise = null; _heroRiskPromise = null; _headPdcaPromise = null; }   // 히어로 위험 · 심사 준비 숫자도 새로
         _dashLoadedOnce = true;
+        _dashLoadedAt = Date.now();
         _dashData = data;
         _renderDashboard(false);
       } catch (error) { console.error('[MORI] loadDashboard fetch error:', error); fail(error.message); }
@@ -866,6 +898,7 @@
       loadFleetStatus(cached);
       if (_canViewEvidence()) loadEvidenceGaps();
       dashboardStatusEl.textContent = MoriUI.t('dash.home.updated_at', '업데이트: {t}', { t: formatTime(data.generated_at) });
+      _renderHomeStatus();
     }
 
     document.getElementById('refresh_dashboard')?.addEventListener('click', loadDashboard);
@@ -1739,6 +1772,21 @@
       return head + U.kpis(defs.map(([k, label, tone]) => ({ label, value: n(bk[k]), tone: n(bk[k]) ? tone : '' })))
         + defs.map(([k, label]) => _remedBucket(label, bk[k])).join('');
     }
+    // 계정 수집 호스트 ↔ 자산 연결 · 해제 단추(호스트 상세 › 로컬 계정). 성공하면 그 구획만 다시 받는다
+    function _bindAcctLinks(root, hostname, seq) {
+      const say = (kind, text) => { const el = root.querySelector('.acct-link-status'); if (el) el.innerHTML = text ? MoriUI.alert(kind, text) : ''; };
+      const call = async (btn, method, key, body) => {
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/accounts/host-links/${encodeURIComponent(key)}`,
+            Object.assign({ method }, body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}));
+          if (!res.ok) throw new Error(await MoriUI.respDetail(res));
+          _loadHostAccounts(hostname, seq);
+        } catch (e) { btn.disabled = false; say('danger', `${tt('dash.dyn.error_prefix', '오류: ')}${e.message || e}`); }
+      };
+      root.querySelectorAll('[data-acct-link]').forEach((b) => b.addEventListener('click', () => call(b, 'PUT', b.dataset.acctLink, { asset: hostname })));
+      root.querySelectorAll('[data-acct-unlink]').forEach((b) => b.addEventListener('click', () => call(b, 'DELETE', b.dataset.acctUnlink)));
+    }
     // 호스트 계정 섹션 (계정 열람 역할 전용, admin 조정 가능) — 실패는 조용히 비움(best-effort)
     async function _loadHostAccounts(hostname, seq) {
       const U = MoriUI;
@@ -1757,13 +1805,23 @@
           const msg = names.length ? tt('dash.acc.host_unlinked', '이 자산과 연결된 계정 없음 — 계정 수집 호스트명이 자산명과 다를 수 있어요(미연결 호스트: {hosts})', { hosts })
             : ad.inventory_hosts ? tt('dash.acc.host_no_link', '이 자산과 연결된 계정 없음 (다른 호스트의 계정은 수집됨)')
             : tt('dash.acc.host_none', '수집된 계정 없음 (계정 수집 스크립트 또는 osquery push 필요)');
-          acctEl.innerHTML = `<h3>${title}</h3>${U.empty(msg)}`;
+          // 수집 호스트명이 자산명과 달라 안 이어진 경우 — admin · security 는 여기서 바로 이 자산에 연결할 수 있다
+          const linkBtns = (ad.can_link && names.length)
+            ? `<div class="m-inline-actions">${names.map((n) => `<button type="button" class="ui-btn sm" data-acct-link="${escapeHtml(n)}">${escapeHtml(U.t('dash.acc.link_btn', '‘{host}’ 의 계정을 이 자산에 연결', { host: n }))}</button>`).join('')}</div>` : '';
+          acctEl.innerHTML = `<h3>${title}</h3>${U.empty(msg)}${linkBtns}<div class="acct-link-status" aria-live="polite"></div>`;
+          _bindAcctLinks(acctEl, hostname, seq);
           return;
         }
         const rows = (ad.accounts || []).map(a => `<li class="acc-privreq-row"><span class="mono">${escapeHtml(a.username)}</span>`
           + (a.is_privileged ? ' ' + U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv', '특권')) : '')
           + ((a.findings || []).length ? ` <span class="acc-privreq-act">${a.findings.map(_accFindBadge).join(' ')}</span>` : '') + '</li>').join('');
-        acctEl.innerHTML = `<h3>${title} (${Number(ad.count) || 0}${ad.flagged ? ` · ${Number(ad.flagged) || 0}` : ''})</h3><ul class="acc-privreq">${rows}</ul>`;
+        // 관리자가 이 자산에 연결한 수집 호스트의 계정이면 그렇다고 적는다(해제 단추는 admin · security)
+        const linked = ad.linked_hosts || [];
+        const linkedNote = linked.length
+          ? `<p class="hint">${escapeHtml(U.t('dash.acc.linked_note', '수집 호스트 {hosts} 의 계정을 이 자산에 연결해 보여 줘요.', { hosts: linked.join(', ') }))}`
+            + (ad.can_link ? linked.map((n) => ` <button type="button" class="ui-btn sm ghost" data-acct-unlink="${escapeHtml(n)}">${escapeHtml(U.t('dash.acc.unlink_btn', '‘{host}’ 연결 해제', { host: n }))}</button>`).join('') : '') + '</p>' : '';
+        acctEl.innerHTML = `<h3>${title} (${Number(ad.count) || 0}${ad.flagged ? ` · ${Number(ad.flagged) || 0}` : ''})</h3>${linkedNote}<ul class="acc-privreq">${rows}</ul><div class="acct-link-status" aria-live="polite"></div>`;
+        _bindAcctLinks(acctEl, hostname, seq);
       } catch (e) { const el = document.getElementById('host_detail_acct'); if (el && seq === _hostDetailSeq) el.innerHTML = ''; }
     }
     const FLEET_URL = window.__MORI__.fleetUrl;
@@ -3948,9 +4006,17 @@
         // lite = 기본 연결 소스만, full = 지원 가능한 전체 소스 — 어떤 소스로 셌는지 부제에 붙인다(B19)
         const _covSub = (c) => `${c.covered}/${c.total}` + (Array.isArray(c.sources) && c.sources.length
           ? ' · ' + U.t('dash.ctl.cov.sources', '{list} 기준', { list: c.sources.join('·') }) : '');
-        if (cov.lite) tiles.push({ label: tt('dash.ctl.cov.lite', 'lite 커버리지'), value: cov.lite.pct, unit: '%', sub: _covSub(cov.lite), progress: cov.lite.pct });
-        if (cov.full) tiles.push({ label: tt('dash.ctl.cov.full', 'full 커버리지'), value: cov.full.pct, unit: '%', sub: _covSub(cov.full), progress: cov.full.pct });
-        if (cov.review) tiles.push({ label: tt('dash.ctl.cov.review', '카탈로그 검토'), value: cov.review.pct, unit: '%', progress: cov.review.pct,
+        // 커버리지는 하나 — 지금 보고 중인 소스 기준(connected). 지원하는 소스를 다 연결했을 때의 값(full)은 부제로만.
+        // 예전엔 lite · full · 검토율 세 숫자가 나란히 떠서 어느 것이 커버리지인지 알 수 없었다(QA: 24.2% · 29.9% · 29.9%)
+        if (cov.connected) {
+          const allPct = (cov.full && cov.full.pct !== cov.connected.pct) ? ' · ' + U.t('dash.ctl.cov.all_sources', '모두 연결하면 {p}%', { p: cov.full.pct }) : '';
+          tiles.push({ label: tt('dash.ctl.cov.connected', '커버리지 (연결된 소스)'), value: cov.connected.pct, unit: '%', sub: _covSub(cov.connected) + allPct,
+            progress: cov.connected.pct, title: _metricTip('coverage') });
+        } else if (cov.lite) {
+          tiles.push({ label: tt('dash.ctl.cov.lite', 'lite 커버리지'), value: cov.lite.pct, unit: '%', sub: _covSub(cov.lite), progress: cov.lite.pct, title: _metricTip('coverage') });
+        }
+        if (cov.review) tiles.push({ label: tt('dash.ctl.cov.review', '카탈로그 검토 진행률'), value: cov.review.pct, unit: '%', progress: cov.review.pct,
+          title: _metricTip('catalog_review'),
           sub: U.t('dash.ctl.cov.review_sub', '{r}/{t} · 초안 {d}', { r: cov.review.reviewed, t: cov.review.total, d: cov.review.draft }) });
         covEl.innerHTML = tiles.map(U.kpi).join('');
       }
@@ -5419,7 +5485,8 @@
       const dd = _accData.dormant_days || 90;
       return [
         { key: 'host_key', label: tt('dash.acc.col.host','호스트'), sortable: true, render: (a) => `<strong>${escapeHtml(a.host_key)}</strong>`
-          + (a.asset_linked === false ? ' ' + MoriUI.statusBadge('collector', 'unknown', { small: true, label: tt('dash.acc.unlinked', '자산 미연결') }) : '') },
+          + (a.asset_linked === false ? ' ' + MoriUI.statusBadge('collector', 'unknown', { small: true, label: tt('dash.acc.unlinked', '자산 미연결') }) : '')
+          + (a.linked_asset ? `<span class="sub">→ ${escapeHtml(a.linked_asset)}</span>` : '') },   // 관리자가 자산에 연결한 수집 호스트
         { key: 'host_type', label: tt('dash.acc.col.type','유형'), sortable: true,
           render: (a) => U.chip(a.host_type === 'pc' ? tt('dash.acc.f.pc','PC') : tt('dash.acc.f.server','서버')) },
         { key: 'username', label: tt('dash.acc.col.user','계정'), sortable: true,

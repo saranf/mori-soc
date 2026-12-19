@@ -66,7 +66,11 @@ def register_assets(ctx: RouteContext) -> None:
         cov = compute_scope_coverage(asset_owners.values(), monitored)
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
         # "담당자 없음" KPI 는 등록 자산이 아니라 수집된 전체 자산 기준(B8)
-        cov["assets_without_owner"] = len(ctx.metric_snapshot().hosts.without_owner) if store is not None else 0
+        hosts = ctx.metric_snapshot().hosts if store is not None else None
+        cov["assets_without_owner"] = len(hosts.without_owner) if hosts is not None else 0
+        # total_assets 는 담당자 기록 수(등록한 자산)다 — 수집된 자산 수(collected_assets)와 다른 모집단이라 같이 싣는다.
+        # 예전엔 "등록 자산 0" 만 보여, 자산이 2대 수집돼 있는데 자산이 없는 것처럼 읽혔다(QA 2026-12-19).
+        cov["collected_assets"] = hosts.assets_total if hosts is not None else 0
         return cov
 
     def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:

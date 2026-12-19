@@ -155,26 +155,45 @@ class QueryService:
             meta={"query_id": query_id, "count": len(offline_hosts)},
         )
 
+    def _finding_index(self):  # type: ignore[no-untyped-def]
+        """취약점 건 · 구간 색인 — 화면(지표 스냅샷)과 같은 묶음 규칙(services/vuln_findings)."""
+        from mori_soc.services.vuln_findings import build_finding_index
+        return build_finding_index(self.store.vulnerabilities, {h.host_id: h.hostname for h in self.store.hosts})
+
     def _top_vulnerable_hosts(self, request: QueryRequest, query_id: str) -> QueryResponse:
-        since = self._since(request.scope.time_range)
+        """**지금 열린** 취약점이 많은 호스트 — 자산 화면의 호스트별 수와 같은 수(건 단위 · 같은 호스트명은 합산).
+
+        예전엔 닫힌 행까지, host_id 별로 셌다(재스캔마다 부풀어 "rohee 8033"). 기간은 적용하지 않는다 — 지금의 상태다.
+        """
         limit = self._limit(request, default=5)
-        counts: dict[str, int] = defaultdict(int)
-        for vuln in self.store.vulnerabilities:
-            if vuln.detected_at >= since and self._matches_source(vuln.source, request.scope.source):
-                counts[vuln.host_id] += 1
-        ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
+        severities = self._severity_filter(request.scope.severity)
         hostnames = {host.host_id: host.hostname for host in self.store.hosts}
+        counts: dict[str, int] = defaultdict(int)
+        display: dict[str, str] = {}
+        rep_host_id: dict[str, str] = {}
+        for vuln in self._finding_index().open:
+            if not self._matches_source(vuln.source, request.scope.source):
+                continue
+            if severities and vuln.severity not in severities:
+                continue
+            name = str(hostnames.get(vuln.host_id, vuln.host_id))
+            counts[name.lower()] += 1
+            display.setdefault(name.lower(), name)
+            rep_host_id.setdefault(name.lower(), vuln.host_id)
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         evidence = [
-            EvidenceRef(source="vulnerabilities", record_id=host_id, summary=f"{hostnames.get(host_id, host_id)}:{count}")
-            for host_id, count in ranked[:limit]
+            EvidenceRef(source="vulnerabilities", record_id=rep_host_id[key], summary=f"{display[key]}:{count}")
+            for key, count in ranked[:limit]
         ]
-        summary = ", ".join(f"{hostnames.get(host_id, host_id)}({count})" for host_id, count in ranked[:limit]) or "없음"
+        summary = ", ".join(f"{display[key]}({count})" for key, count in ranked[:limit]) or "없음"
         source_label = f"{request.scope.source} " if request.scope.source else ""
+        severity_label = f"{request.scope.severity} " if request.scope.severity else ""
         return QueryResponse(
-            summary=f"최근 {request.scope.time_range} 기준 {source_label}취약점 상위 호스트는 {summary} 입니다.",
+            summary=f"지금 열린 {source_label}{severity_label}취약점이 많은 호스트는 {summary} 입니다.",
             filters=self._filters(request),
             evidence=evidence,
-            meta={"query_id": query_id, "count": len(ranked), "limit": limit},
+            meta={"query_id": query_id, "count": len(ranked), "limit": limit, "scope": "open",
+                  "open_total": sum(counts.values())},
         )
 
     def _host_timeline(self, request: QueryRequest, query_id: str) -> QueryResponse:
@@ -284,31 +303,42 @@ class QueryService:
         )
 
     def _new_high_vulns(self, request: QueryRequest, query_id: str) -> QueryResponse:
+        """기간 안에 **처음** 탐지된 높음 이상 취약점 — "신규 N · 그중 열림 M" 을 함께 답한다(지금 열린 전체도).
+
+        건(호스트 · CVE · 패키지)의 구간으로 센다 — 전부터 있던 취약점이 재스캔으로 다시 기록된 것은 신규가 아니다.
+        예전엔 닫힌 행까지 행 수를 답해("최근 7일 trivy high 1229건") 화면의 열린 수(109)와 맞지 않았다.
+        """
         since = self._since(request.scope.time_range)
-        high_severities = {"critical", "high"}
-        vulns = [
-            v for v in self.store.vulnerabilities
-            if v.severity in high_severities
-            and v.detected_at >= since
-            and self._matches_source(v.source, request.scope.source)
-        ]
-        vulns = sorted(vulns, key=lambda v: v.detected_at, reverse=True)
+        severities = self._severity_filter(request.scope.severity) or {"critical", "high"}
+        fi = self._finding_index()
+
+        def _mine(v: Vulnerability) -> bool:
+            return v.severity in severities and self._matches_source(v.source, request.scope.source)
+
+        new = sorted((e.as_row() for e in fi.episodes if e.start >= since), key=lambda v: v.detected_at, reverse=True)
+        new = [v for v in new if _mine(v)]
+        still_open = sum(1 for v in new if v.resolved_at is None)
+        open_total = sum(1 for v in fi.open if _mine(v))
         hostnames = {h.host_id: h.hostname for h in self.store.hosts}
         evidence = [
             EvidenceRef(
                 source=v.source,
                 record_id=v.vuln_id,
                 raw_ref=v.raw_ref,
-                summary=f"{hostnames.get(v.host_id, v.host_id)} / {v.cve or 'no-cve'} ({v.severity})",
+                summary=f"{hostnames.get(v.host_id, v.host_id)} / {v.cve or 'no-cve'} ({v.severity})"
+                        + ("" if v.resolved_at is None else " · 해결됨"),
             )
-            for v in vulns[:10]
+            for v in new[:10]
         ]
         source_label = f"{request.scope.source} " if request.scope.source else ""
+        severity_label = request.scope.severity or "high 이상"
         return QueryResponse(
-            summary=f"최근 {request.scope.time_range} 새로 탐지된 {source_label}high 이상 취약점은 {len(vulns)}건입니다.",
+            summary=(f"최근 {request.scope.time_range} 새로 탐지된 {source_label}{severity_label} 취약점은 {len(new)}건이고, "
+                     f"그중 {still_open}건이 아직 열려 있습니다. (지금 열린 {source_label}{severity_label} 취약점 전체: {open_total}건)"),
             filters=self._filters(request),
             evidence=evidence,
-            meta={"query_id": query_id, "count": len(vulns)},
+            meta={"query_id": query_id, "count": len(new), "new": len(new), "new_open": still_open,
+                  "open_total": open_total},
         )
 
     def _risky_hosts(self, request: QueryRequest, query_id: str) -> QueryResponse:
