@@ -10,16 +10,16 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException, Request
-from fastapi.responses import StreamingResponse
 
 from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import (
-    _query_csv_filename,
+    _query_csv_prefix,
     build_dashboard_payload,
     build_query_request,
     interpret_query_text,
 )
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.services.csv_export import csv_text_response
 from mori_soc.services.query_service import query_response_to_csv
 
 # 경보 원문(메시지·호스트별 경보)을 돌려주는 의도 — GET /alerts 와 같은 분류 탭 권한.
@@ -58,13 +58,8 @@ def register_query(ctx: RouteContext) -> None:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"query execution failed: {exc}") from exc
         if format == "csv":
-            csv_payload = query_response_to_csv(response)
-            filename = _query_csv_filename(request.intent)
-            return StreamingResponse(
-                iter([csv_payload]),
-                media_type="text/csv; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-            )
+            # 공용 CSV 응답 — BOM(엑셀 한글) · 표시 시간대 파일명
+            return csv_text_response(query_response_to_csv(response), _query_csv_prefix(request.intent))
         return response.to_dict()
 
     @app.post("/interpret")

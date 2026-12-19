@@ -93,6 +93,7 @@ class ZabbixEventCollectorApiTests(unittest.TestCase):
 
         self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "problem.get", "trigger.get"])
         self.assertEqual(calls[1][1]["selectInterfaces"], ["ip", "available", "type"])   # type 으로 에이전트 인터페이스를 가린다
+        self.assertEqual(calls[1][1]["selectInventory"], ["os", "os_short"])             # 플랫폼 칸 — 인벤토리의 OS
         self.assertNotIn("recent", calls[2][1])   # 열린 문제 먼저 — 최근 해결분이 limit 을 채워도 잘리지 않게
         self.assertIs(calls[3][1]["recent"], True)
         self.assertEqual(calls[1][1]["hostids"], ["20084"])   # id 목록 → 묶음 상세 조회(한도에 잘리지 않음)

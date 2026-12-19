@@ -22,6 +22,7 @@ from fastapi.responses import StreamingResponse
 from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import _assets_csv, _isoformat, build_assets_payload
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.services.csv_export import csv_text_response
 
 logger = logging.getLogger("mori_soc.api")
 
@@ -199,14 +200,8 @@ def register_assets(ctx: RouteContext) -> None:
             valid_sources = {"fleet", "zabbix", "trivy"}
             if source not in valid_sources:
                 raise HTTPException(status_code=400, detail=f"source must be one of: {', '.join(sorted(valid_sources))}")
-            csv_content = _assets_csv(payload, source)
-            timestamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            filename = f"mori-assets-{source}-{timestamp}.csv"
-            return StreamingResponse(
-                iter([csv_content]),
-                media_type="text/csv; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-            )
+            # 공용 CSV 응답 — BOM(엑셀 한글) · 표시 시간대 파일명. 예전엔 여기서 손으로 만들어 BOM 이 빠졌다
+            return csv_text_response(_assets_csv(payload, source), f"mori-assets-{source}")
         return payload
 
     # ── On-demand 수집 (사용자 새로고침 시 즉시 폴링) ──────────────────────

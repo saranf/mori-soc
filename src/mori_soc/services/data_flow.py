@@ -529,6 +529,9 @@ def build_isms3x_manifest(
         {"name": "외부 수신자 구분", "file": "external-recipients.csv",
          "rows": len(classify_external_recipients(rows))},
         {"name": "개인정보 파일 개요", "file": "file-overview.csv", "rows": len(build_file_overview(rows))},
+        # 흐름표 PDF 가 "부록 A"로 가리키는 표 — DB 컬럼 ↔ 개인정보 항목
+        {"name": "DB 컬럼 ↔ 개인정보 항목 (부록 A)", "file": "data-tables.csv",
+         "rows": len(build_column_item_map(rows))},
     ]
 
     return {

@@ -77,6 +77,7 @@ class TrivyCollector(BaseCollector):
         report_aliases = self._extract_host_aliases(report)
         artifact_name = self._string_value(report.get("ArtifactName"))
         artifact_type = self._string_value(report.get("ArtifactType"))
+        platform = self._os_label(report)
         results = report.get("Results")
         if not isinstance(results, list):
             return []
@@ -97,6 +98,7 @@ class TrivyCollector(BaseCollector):
                 payload["target"] = self._string_value(result.get("Target"))
                 payload["target_class"] = self._string_value(result.get("Class"))
                 payload["target_type"] = self._string_value(result.get("Type"))
+                payload["platform"] = platform
                 payload["hostname"] = self._hostname
                 payload["raw_ref"] = f"{raw_ref_prefix}:{result_index}:{vuln_index}"
                 records.append(
@@ -125,6 +127,8 @@ class TrivyCollector(BaseCollector):
             "host_id": host_alias,
             "source_aliases": source_aliases,
             "hostname": self._string_value(payload.get("hostname")) or host_alias,
+            # 스캔한 대상의 OS(리포트 Metadata.OS) — 호스트의 플랫폼 칸을 채운다. Zabbix 만 붙은 서버는 플랫폼이 비어 있었다
+            "platform": self._string_value(payload.get("platform")),
             "cve": self._string_value(payload.get("VulnerabilityID")),
             "severity": self._normalize_severity(payload.get("Severity")),
             "package_name": self._string_value(payload.get("PkgName")),
@@ -143,6 +147,15 @@ class TrivyCollector(BaseCollector):
             normalized=normalized,
             raw_payload=payload,
         )
+
+    def _os_label(self, report: dict[str, Any]) -> str | None:
+        """리포트 ``Metadata.OS`` → ``ubuntu 24.04`` 같은 한 줄. 없으면 None(이미지가 아닌 디렉터리 스캔 등)."""
+        metadata = report.get("Metadata")
+        os_info = metadata.get("OS") if isinstance(metadata, dict) else None
+        if not isinstance(os_info, dict):
+            return None
+        label = " ".join(p for p in (self._string_value(os_info.get("Family")), self._string_value(os_info.get("Name"))) if p)
+        return label[:80] or None
 
     def _extract_host_aliases(self, report: dict[str, Any]) -> list[str]:
         aliases: list[str] = []

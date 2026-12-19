@@ -51,8 +51,8 @@ from mori_soc.services.reports import (
     report_to_csv,
     report_to_pdf,
 )
+from mori_soc.util import file_stamp, to_utf8_bom
 from mori_soc.util import now_iso as _now_iso
-from mori_soc.util import to_utf8_bom
 
 logger = logging.getLogger("mori_soc.api.compliance")
 
@@ -467,7 +467,7 @@ def register_compliance(ctx: RouteContext) -> None:
                     cols.append(kk)
         files = {
             "manifest.json": _json.dumps(res, ensure_ascii=False, indent=2).encode("utf-8"),
-            "sample.csv": render_csv(sample, {c: c for c in cols}).encode("utf-8"),
+            "sample.csv": to_utf8_bom(render_csv(sample, {c: c for c in cols})),   # zip 안 CSV 도 엑셀에서 열린다
         }
         secret, key_id = signing_config_from_env()
         now2 = datetime.now(tz=timezone.utc).isoformat()
@@ -1044,7 +1044,7 @@ def register_compliance(ctx: RouteContext) -> None:
                     ctx.persist_setting("onboarding_bundle_exported", user or "system")
                 except Exception:
                     pass  # 온보딩 진행 표기는 부가 기능 — 저장 실패로 번들 다운로드를 막지 않는다
-        ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d")
+        ts = file_stamp()[:8]   # 표시 시간대의 날짜(YYYYMMDD) — UTC 날짜면 한국 새벽에 받은 번들이 전날로 찍힌다
         return StreamingResponse(iter([buf.getvalue()]), media_type="application/zip",
                                  headers={"Content-Disposition": f'attachment; filename="mori-evidence-bundle-{ts}.zip"'})
 
@@ -1715,11 +1715,14 @@ def register_compliance(ctx: RouteContext) -> None:
                 ctx.require_account_view(request)
             except HTTPException:
                 report["identity"] = {k: v for k, v in report["identity"].items() if not k.startswith("local_")}
+        # 내려받는 파일은 화면 언어 하나로(?lang= · mori_lang 쿠키) — 머리글 · 상태 문구가 한국어 또는 영어
+        from mori_soc.util import request_lang
+        lang = request_lang(request)
         if format == "csv":
-            return csv_text_response(report_to_csv(report), f"mori-{report_type.replace('_', '-')}")
+            return csv_text_response(report_to_csv(report, lang), f"mori-{report_type.replace('_', '-')}")
         if format == "pdf":
             try:
-                pdf_bytes = report_to_pdf(report)
+                pdf_bytes = report_to_pdf(report, lang)
             except RuntimeError as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
             except Exception as exc:

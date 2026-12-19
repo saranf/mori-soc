@@ -265,6 +265,8 @@ class EnvelopeEntityMapper:
                 Host(
                     host_id=host_id,
                     hostname=hostname,
+                    # 스캔 리포트가 알려 준 OS — 저장소는 빈 값으로 기존 플랫폼을 지우지 않는다(COALESCE)
+                    platform=self._string_value(normalized.get("platform")),
                     status="unknown",
                     first_seen_at=envelope.observed_at,
                     last_seen_at=envelope.observed_at,

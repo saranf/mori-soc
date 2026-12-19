@@ -6,15 +6,12 @@ csv_text_response), ZIP 은 services/evidence_bundle 에 대응 헬퍼가 있다
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+
+from mori_soc.util import file_stamp
 
 if TYPE_CHECKING:
     from fastapi.responses import Response
-
-
-def _utc_stamp() -> str:
-    return datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def require_format(value: str, *allowed: str) -> str:
@@ -31,8 +28,8 @@ def require_format(value: str, *allowed: str) -> str:
 
 
 def pdf_response(pdf_bytes: bytes, filename_prefix: str, *, timestamp: str | None = None) -> "Response":
-    """PDF 바이트 → 다운로드 응답(`<prefix>-<UTC>.pdf`, application/pdf)."""
+    """PDF 바이트 → 다운로드 응답(`<prefix>-<표시 시간대 시각>.pdf`, application/pdf)."""
     from fastapi.responses import Response
-    ts = timestamp or _utc_stamp()
+    ts = timestamp or file_stamp()
     return Response(content=pdf_bytes, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename_prefix}-{ts}.pdf"'})

@@ -107,7 +107,7 @@ class QueryRequestBuilderTests(unittest.TestCase):
         self.assertIn("setResultEmpty", bundle)
         self.assertNotIn("window.alert", bundle)
         self.assertIn("extractFilename", bundle)
-        self.assertIn("downloadTextFile", bundle)
+        self.assertIn("downloadBlobFile", bundle)   # 받은 바이트 그대로 저장(BOM 보존) — 예전 downloadTextFile 은 text() 로 읽어 BOM 이 떨어졌다
 
     def test_render_user_dashboard_html_hides_query_console_controls(self) -> None:
         import pathlib
@@ -662,7 +662,7 @@ class BuildPdcaPayloadTests(unittest.TestCase):
         store = InMemoryQueryStore()
         payload = build_pdca_payload(QueryService(store))
         self.assertEqual(payload["total_checks"], 0)
-        self.assertEqual(payload["pass_rate"], 0.0)
+        self.assertIsNone(payload["pass_rate"])   # 점검한 항목이 없으면 0% 가 아니라 값 없음
         self.assertEqual(payload["pending_count"], 0)
         self.assertEqual(payload["overdue_count"], 0)
 

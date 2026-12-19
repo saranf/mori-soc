@@ -674,12 +674,15 @@ def _merge_dashboard_preferences(current: Mapping[str, Any], payload: Mapping[st
     }
 
 
-def _query_csv_filename(intent: str) -> str:
+def _query_csv_prefix(intent: str) -> str:
+    """질의 결과 CSV 파일명 앞부분 — ``mori-query-<intent>``(시각은 공용 CSV 응답이 붙인다)."""
     safe_intent = "".join(char if char.isalnum() or char in {"-", "_"} else "-" for char in intent).strip("-")
-    if not safe_intent:
-        safe_intent = "query"
-    timestamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return f"mori-query-{safe_intent}-{timestamp}.csv"
+    return f"mori-query-{safe_intent or 'query'}"
+
+
+def _query_csv_filename(intent: str) -> str:
+    from mori_soc.util import file_stamp
+    return f"{_query_csv_prefix(intent)}-{file_stamp()}.csv"
 
 
 def _source_coverage(store: InMemoryQueryStore) -> list[dict[str, Any]]:

@@ -84,8 +84,8 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "Readiness = passed checks ÷ all checks (including N/A and not checked), rounded. The rate over checked items only is shown separately as 'of checked items'.",
     },
     "pass_rate_checked": {
-        "ko": "점검한 항목만 본 통과율 = 통과 ÷ (전체 − 미점검 − 해당 없음), 소수 1자리.",
-        "en": "Pass rate over checked items only = passed ÷ (all − not checked − N/A), one decimal.",
+        "ko": "점검한 항목만 본 통과율 = 통과 ÷ (전체 − 미점검 − 해당 없음), 소수 1자리. 점검한 항목이 없으면 값이 없습니다(0% 가 아닙니다).",
+        "en": "Pass rate over checked items only = passed ÷ (all − not checked − N/A), one decimal. No value (not 0%) when nothing has been checked.",
     },
     "weakness_pct": {
         "ko": "취약률 = (실패 + 경고) ÷ 전체 점검, 정수 반올림. 30% 이상이면 위험 색입니다.",
@@ -844,7 +844,7 @@ class EvidenceMetrics:
 class PdcaMetrics:
     total_checks: int
     status_counts: dict[str, int]
-    pass_rate: float                 # DEFINITIONS["pass_rate_checked"]
+    pass_rate: float | None          # DEFINITIONS["pass_rate_checked"] — 점검한 항목이 없으면 None(0% 가 아니다)
     readiness_pct: int | None        # 점검이 없으면 None(0% 가 아니다)
     weakness_pct: int | None
     status_pct: dict[str, float]
@@ -1258,7 +1258,7 @@ class MetricSnapshot:
                    for k in ("control_check", "trivy", "alert", "code_review")}
         return PdcaMetrics(
             total_checks=total, status_counts=counts,
-            pass_rate=round(counts["pass"] / checked * 100, 1) if checked > 0 else 0.0,
+            pass_rate=round(counts["pass"] / checked * 100, 1) if checked > 0 else None,
             readiness_pct=pct_int(counts["pass"], total),
             weakness_pct=pct_int(counts["fail"] + counts["warning"], total),
             status_pct={s: (round(counts[s] / total * 100, 1) if total else 0.0) for s in _CHECK_STATUSES},

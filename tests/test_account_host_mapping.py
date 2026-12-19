@@ -48,7 +48,8 @@ class SystemAccountTests(unittest.TestCase):
         tags = {r["username"]: r["findings"] for r in res["accounts"]}
         self.assertNotIn("orphan_priv", tags["syslog"])       # 예전엔 미등록 특권으로 잡혔다
         self.assertIn("orphan_priv", tags["ops"])
-        self.assertIn("orphan_priv", tags["root"])
+        # root(uid 0)는 숨기지 않되 '미등록 특권'과 구분한다 — 기본 관리자 계정 · 등록 필요
+        self.assertEqual(tags["root"], ["builtin_admin"])
         self.assertTrue(next(r for r in res["accounts"] if r["username"] == "syslog")["system_account"])
 
 

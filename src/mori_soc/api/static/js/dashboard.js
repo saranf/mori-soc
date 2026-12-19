@@ -3013,13 +3013,13 @@
         });
         openCsvPreview({
           title: tt('dash.modal.assets_csv_preview_title','자산 CSV 미리보기'),
-          filename: `mori-trivy-filtered-${new Date().toISOString().slice(0,10)}.csv`,
+          filename: `mori-trivy-filtered-${MoriUI.today()}.csv`,   // 현지 날짜 — toISOString 은 UTC 라 한국 새벽에 전날로 찍혔다
           text: csvRows.join('\n'),
         });
       } else {
         openCsvPreview({
           title: tt('dash.modal.assets_csv_preview_title','자산 CSV 미리보기'),
-          filename: `mori-${source}-${new Date().toISOString().slice(0,10)}.csv`,
+          filename: `mori-${source}-${MoriUI.today()}.csv`,
           url: `/assets?format=csv&source=${encodeURIComponent(source)}`,
         });
       }
@@ -5302,8 +5302,8 @@
     let _accLoadedOnce = false;
     let _accSubTab = 'list';
     const _accGrids = {};                 // 표 이름 → MoriUI.table 핸들 (다시 불러와도 쪽 · 정렬 유지)
-    const _ACC_FIND_KEYS = ['leaver', 'orphan_priv', 'unapproved_sudo', 'dormant'];
-    const _ACC_FIND_FALLBACK = { leaver: '퇴사자 잔존', orphan_priv: '미등록 특권', unapproved_sudo: '미승인 sudo', dormant: '휴면' };
+    const _ACC_FIND_KEYS = ['leaver', 'orphan_priv', 'builtin_admin', 'unapproved_sudo', 'dormant'];   // 서버 FINDING_KINDS 와 같은 순서
+    const _ACC_FIND_FALLBACK = { leaver: '퇴사자 잔존', orphan_priv: '미등록 특권', builtin_admin: '기본 관리자 계정 · 등록 필요', unapproved_sudo: '미승인 sudo', dormant: '휴면' };
     const _ACC_SUB_TABS = ['list', 'trail', 'approvals', 'ip'];
     const _accEl = (id) => document.getElementById(id);
     const _accFindLabel = (k) => tt('dash.acc.find.' + k, _ACC_FIND_FALLBACK[k] || k);
@@ -5349,7 +5349,7 @@
       const cur = _accEl('acc_filter_finding')?.value || '';
       const pressed = (k) => withPressed ? ` aria-pressed="${cur === k ? 'true' : 'false'}"` : '';
       const total = s.accounts ?? '–';                       // 서버 값만(J-18) — 목록 길이로 대신하지 않는다
-      const tone = { leaver: 'danger', orphan_priv: 'warning', unapproved_sudo: 'warning', dormant: 'info' };
+      const tone = { leaver: 'danger', orphan_priv: 'warning', builtin_admin: 'info', unapproved_sudo: 'warning', dormant: 'info' };
       const items = [
         U.kpi({ label: tt('dash.acc.accounts', '계정'), value: total, icon: 'people_users',
           sub: `${tt('dash.acc.hosts', '호스트')} ${s.hosts || 0}`, attrs: `data-acc-filter=""${pressed('')}` }),
@@ -5843,7 +5843,7 @@
       const csv = [head.join(',')].concat(rows.map(h => [h.hostname, h.primary_ip||'', h.team||'', h.category||'', h.status||''].map(_csvCell).join(','))).join('\n');   // 수식 시작 글자 무력화(B12) 포함
       openCsvPreview({
           title: tt('dash.modal.ip_csv_preview_title','IP 리스트 CSV 미리보기'),
-          filename: `mori-ip-list-${new Date().toISOString().slice(0,10)}.csv`,
+          filename: `mori-ip-list-${MoriUI.today()}.csv`,
           text: csv,
         });
     }
@@ -5911,12 +5911,13 @@
     window.importAssetOwnersCsv = importAssetOwnersCsv;
 
     /* CSV 칸 하나 — 따옴표로 감싸고("…""…"), 수식으로 읽힐 글자(= + - @ 탭 CR)로 시작하면 앞에 ' (서버 csv_export._defuse 와 같은 규칙, 숫자는 그대로) — B12 */
+    // 수식 시작 글자(= + - @ 탭 CR)로 시작하는 칸은 ' 를 붙여 무력화 — 서버(csv_export._defuse)와 같은 규칙.
+    // 예외는 둘뿐: 평범한 숫자(-5 · +1,234.5)와, 값 없음 자리표시자("-" 하나 — 예전엔 '- 로 나갔다)
+    const _CSV_PLAIN_NUMBER = /^[+-]?\d[\d,]*(\.\d+)?$/;
     function _csvCell(v) {
       let s = String(v == null ? '' : v);
-      if (s && '=+-@\t\r'.includes(s[0])) {
-        const n = s.trim().replace(/,/g, '');
-        if (!(n !== '' && Number.isFinite(Number(n)))) s = "'" + s;
-      }
+      const t = s.trim();
+      if (s && '=+-@\t\r'.includes(s[0]) && !['-', '—', '–'].includes(t) && !_CSV_PLAIN_NUMBER.test(t)) s = "'" + s;
       return '"' + s.replace(/"/g, '""') + '"';
     }
 

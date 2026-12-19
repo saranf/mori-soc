@@ -685,16 +685,15 @@
       resultEl.innerHTML = MoriUI.alert('info', message);
     }
 
-    function downloadTextFile(text, filename, mimeType = 'text/csv;charset=utf-8') {
-      const blob = new Blob([text], { type: mimeType });
+    function downloadBlobFile(blob, filename) {
       const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function setResultText(msg) {
@@ -806,9 +805,10 @@
           queryStatusEl.textContent = tt('admin.set.dev.st.csv_fail', 'CSV 를 받지 못했습니다: {detail}', { detail: `HTTP ${response.status}` });
           return;
         }
-        const csvText = await response.text();
+        // 받은 바이트 그대로 저장한다 — text() 로 읽으면 맨 앞의 BOM 이 떨어져, 엑셀에서 한글이 깨진 파일이 저장됐다
+        const csvBlob = await response.blob();
         const filename = extractFilename(response);
-        downloadTextFile(csvText, filename, response.headers.get('content-type') || 'text/csv;charset=utf-8');
+        downloadBlobFile(csvBlob, filename);
         renderQueryResult(previewData);
         queryStatusEl.textContent = tt('admin.set.dev.st.csv_started', '{file} 내려받기를 시작했습니다', { file: filename });
       } catch (error) {

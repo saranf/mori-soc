@@ -95,6 +95,7 @@ class ZabbixEventCollector(BaseCollector):
                 {
                     "output": ["hostid", "host", "name", "status", "active_available"],
                     "selectInterfaces": ["ip", "available", "type"],  # type 1=에이전트 2=SNMP 3=IPMI 4=JMX
+                    "selectInventory": ["os", "os_short"],  # 호스트 인벤토리의 OS → 플랫폼 칸(인벤토리가 꺼져 있으면 빈 값)
                     "selectHttpTests": "count",  # 웹 시나리오 전용 호스트 판별용 (host.get 권한만으로 됨)
                     "hostids": host_ids[i:i + chunk],
                     "sortfield": "host",
@@ -387,6 +388,7 @@ class ZabbixEventCollector(BaseCollector):
             "source_aliases": record.host_aliases,
             "hostname": self._str(payload.get("name")) or self._str(payload.get("host")) or primary_ip,
             "primary_ip": primary_ip,
+            "platform": self._inventory_os(payload),
             "status": status,
             # Zabbix 가 이 호스트 상태의 출처다 — unknown 도 저장된 값을 덮어쓴다(N12). 다른 레코드의 unknown 은 못 덮는다.
             "status_authoritative": True,
@@ -487,6 +489,14 @@ class ZabbixEventCollector(BaseCollector):
             5: "critical", "5": "critical",
         }
         return mapping.get(severity, "info")
+
+    def _inventory_os(self, payload: dict) -> str | None:
+        """Zabbix 호스트 인벤토리의 OS(짧은 이름 우선) 한 줄. 인벤토리가 꺼진 호스트는 ``[]`` 가 온다 → None."""
+        inventory = payload.get("inventory")
+        if not isinstance(inventory, dict):
+            return None
+        value = self._str(inventory.get("os_short")) or self._str(inventory.get("os"))
+        return value.splitlines()[0].strip()[:80] or None if value else None
 
     def _extract_primary_ip(self, payload: dict) -> str | None:
         interfaces = payload.get("interfaces")

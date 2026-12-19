@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import uuid
 from datetime import datetime, timezone
@@ -39,6 +40,32 @@ _PII_TERMS_SETTING = "privacy_pii_terms"  # settings 에 JSON 으로 어드민 �
 
 # 흐름표가 증적을 대는 개인정보 통제(3.1 수집·3.2 이용/제공·3.4 파기).
 PRIVACY_FLOW_CONTROL_IDS = ("3.1.1", "3.2.1", "3.4.1")
+
+logger = logging.getLogger("mori_soc.api")
+
+# CSV 머리글 — 화면에서 따로 받는 파일과 3.x 패키지 zip 안의 파일이 같은 표를 쓴다(필드 → 표시 머리글).
+_FLOW_HEADERS = {
+    "item": "개인정보 항목", "category": "구분", "subject": "정보주체", "collection_source": "수집경로",
+    "storage_location": "저장위치", "storage_table": "테이블/컬럼(또는 코드위치)",
+    "purpose": "이용목적", "retention": "보관기간", "destruction": "파기",
+    "third_party": "제3자제공", "overseas": "국외이전", "source": "출처", "note": "비고",
+}
+_FILE_OVERVIEW_HEADERS = {
+    "file_name": "파일명(테이블/업무)", "subject_count": "정보주체 수",
+    "required_items": "개인정보 항목(필수)", "optional_items": "개인정보 항목(선택)",
+    "third_party": "제3자 제공", "purpose": "처리 목적",
+}
+_TASK_HEADERS = {
+    "task": "처리업무", "subjects": "정보주체", "items": "개인정보 항목",
+    "system": "시스템/저장", "collect_code": "수집 근거(코드)",
+    "dispose_code": "파기 근거(코드)", "purpose": "이용 목적",
+    "controls": "관련 통제", "confirm_status": "확인 상태",
+}
+_RECIPIENT_HEADERS = {
+    "recipient": "외부 수신자", "candidate_types": "후보 구분", "items": "개인정보 항목",
+    "purpose": "목적", "overseas": "국외(리전/국가)", "basis": "근거", "confirm": "확인",
+}
+_COLUMN_HEADERS = {"table": "DB 테이블", "column": "컬럼", "item": "개인정보 항목"}   # 흐름표 PDF 의 "부록 A"
 
 
 def register_privacy(ctx: RouteContext) -> None:
@@ -300,24 +327,13 @@ def register_privacy(ctx: RouteContext) -> None:
     @app.get("/privacy/data-flow.csv", tags=["Privacy"])
     def data_flow_csv(request: Request) -> StreamingResponse:
         _require_privacy_role(request)
-        header_map = {
-            "item": "개인정보 항목", "category": "구분", "subject": "정보주체", "collection_source": "수집경로",
-            "storage_location": "저장위치", "storage_table": "테이블/컬럼(또는 코드위치)",
-            "purpose": "이용목적", "retention": "보관기간", "destruction": "파기",
-            "third_party": "제3자제공", "overseas": "국외이전", "source": "출처", "note": "비고",
-        }
-        return csv_streaming_response(_sorted_rows(), header_map, "mori-personal-data-flow")
+        return csv_streaming_response(_sorted_rows(), _FLOW_HEADERS, "mori-personal-data-flow")
 
     # ── 개인정보 파일 개요 CSV(레퍼런스 ③: 파일명·정보주체수·필수/선택·제3자·목적) ──────
     @app.get("/privacy/data-file-overview.csv", tags=["Privacy"])
     def data_file_overview_csv(request: Request) -> StreamingResponse:
         _require_privacy_role(request)
-        header_map = {
-            "file_name": "파일명(테이블/업무)", "subject_count": "정보주체 수",
-            "required_items": "개인정보 항목(필수)", "optional_items": "개인정보 항목(선택)",
-            "third_party": "제3자 제공", "purpose": "처리 목적",
-        }
-        return csv_streaming_response(build_file_overview(_sorted_rows()), header_map,
+        return csv_streaming_response(build_file_overview(_sorted_rows()), _FILE_OVERVIEW_HEADERS,
                                       "mori-personal-data-file-overview")
 
     # ── 개인정보 처리업무 자동 그룹화(#6) — 스캔 결과를 처리업무 단위 초안으로 ────────────
@@ -330,13 +346,7 @@ def register_privacy(ctx: RouteContext) -> None:
     @app.get("/privacy/processing-tasks.csv", tags=["Privacy"])
     def processing_tasks_csv(request: Request) -> StreamingResponse:
         _require_privacy_role(request)
-        header_map = {
-            "task": "처리업무", "subjects": "정보주체", "items": "개인정보 항목",
-            "system": "시스템/저장", "collect_code": "수집 근거(코드)",
-            "dispose_code": "파기 근거(코드)", "purpose": "이용 목적",
-            "controls": "관련 통제", "confirm_status": "확인 상태",
-        }
-        return csv_streaming_response(build_processing_tasks(_sorted_rows()), header_map,
+        return csv_streaming_response(build_processing_tasks(_sorted_rows()), _TASK_HEADERS,
                                       "mori-personal-data-processing-tasks")
 
     # ── 외부 수신자 구분(#7) — 위탁·제3자 제공·국외이전 후보(담당자 확인 필요) ──────────
@@ -349,11 +359,7 @@ def register_privacy(ctx: RouteContext) -> None:
     @app.get("/privacy/external-recipients.csv", tags=["Privacy"])
     def external_recipients_csv(request: Request) -> StreamingResponse:
         _require_privacy_role(request)
-        header_map = {
-            "recipient": "외부 수신자", "candidate_types": "후보 구분", "items": "개인정보 항목",
-            "purpose": "목적", "overseas": "국외(리전/국가)", "basis": "근거", "confirm": "확인",
-        }
-        return csv_streaming_response(classify_external_recipients(_sorted_rows()), header_map,
+        return csv_streaming_response(classify_external_recipients(_sorted_rows()), _RECIPIENT_HEADERS,
                                       "mori-personal-data-external-recipients")
 
     # ── 처리방침 vs 코드 불일치 탐지(#8) — 문서 주장과 기술 현실 비교 ─────────────────────
@@ -436,38 +442,46 @@ def register_privacy(ctx: RouteContext) -> None:
         import zipfile
 
         from mori_soc.services.csv_export import render_csv
-        from mori_soc.services.data_flow import render_data_flow_pdf
+        from mori_soc.services.data_flow import (
+            build_column_item_map,
+            render_data_flow_pdf,
+        )
         from mori_soc.services.evidence_bundle import (
             signing_config_from_env,
             write_bundle_with_manifest,
         )
+        from mori_soc.util import request_lang, to_utf8_bom
         _require_privacy_role(request)
         rows = _sorted_rows()
         now = datetime.now(tz=timezone.utc).isoformat()
         manifest = build_isms3x_manifest(rows, _declared_policy(), generated_at=now)
+
+        def _csv(data: list[dict[str, Any]], headers: dict[str, str]) -> bytes:
+            return to_utf8_bom(render_csv(data, headers))   # zip 안 CSV 도 엑셀에서 한글이 깨지지 않게 BOM
+
         # 번들 파일들을 먼저 바이트로 모은 뒤, 서명 매니페스트(C4)와 함께 ZIP 에 쓴다.
+        # CSV 는 화면에서 따로 받는 파일과 같은 머리글 · 같은 열이다(예전엔 zip 쪽만 영문 키 머리글에 열이 빠졌다).
+        # data-tables.csv = 흐름표 PDF 가 "부록 A"로 가리키는 DB 컬럼 ↔ 개인정보 항목 표 — 예전엔 zip 에 없었다.
         files: dict[str, bytes] = {
             "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
-            "data-flow.csv": render_csv(rows, {
-                k: k for k in ("item", "subject", "collection_source", "storage_location",
-                               "purpose", "retention", "destruction", "third_party", "overseas")}).encode("utf-8"),
-            "processing-tasks.csv": render_csv(build_processing_tasks(rows), {
-                "task": "처리업무", "subjects": "정보주체", "items": "개인정보 항목",
-                "system": "시스템/저장", "collect_code": "수집 근거", "dispose_code": "파기 근거",
-                "purpose": "이용 목적", "controls": "관련 통제", "confirm_status": "확인 상태"}).encode("utf-8"),
-            "external-recipients.csv": render_csv(classify_external_recipients(rows), {
-                "recipient": "외부 수신자", "candidate_types": "후보 구분", "items": "개인정보 항목",
-                "purpose": "목적", "overseas": "국외", "confirm": "확인"}).encode("utf-8"),
-            "file-overview.csv": render_csv(build_file_overview(rows), {
-                "file_name": "파일명", "subject_count": "정보주체 수", "required_items": "필수 항목",
-                "optional_items": "선택 항목", "third_party": "제3자", "purpose": "목적"}).encode("utf-8"),
+            "data-flow.csv": _csv(rows, _FLOW_HEADERS),
+            "processing-tasks.csv": _csv(build_processing_tasks(rows), _TASK_HEADERS),
+            "external-recipients.csv": _csv(classify_external_recipients(rows), _RECIPIENT_HEADERS),
+            "file-overview.csv": _csv(build_file_overview(rows), _FILE_OVERVIEW_HEADERS),
+            "data-tables.csv": _csv(build_column_item_map(rows), _COLUMN_HEADERS),
         }
         try:
-            pdf = render_data_flow_pdf(rows, generated_at=now)
+            # 화면의 [PDF] 와 같은 내용(누락 요약 · 언어 포함) — 예전엔 zip 쪽만 인자를 빼고 그렸다
+            meta = _flow_meta()
+            pdf = render_data_flow_pdf(rows, generated_at=now, gaps=meta.get("gaps") or [],
+                                       summary=meta.get("summary") or {}, lang=request_lang(request))
             if pdf:
                 files["data-flow.pdf"] = pdf
+        except RuntimeError:
+            pass  # reportlab 미설치 — CSV·매니페스트만으로도 유효한 패키지.
         except Exception:
-            pass  # reportlab 미설치 등 — CSV·매니페스트만으로도 유효한 패키지.
+            # PDF 가 빠진 패키지를 조용히 내보내지 않는다 — 원인을 로그에 남긴다(패키지 자체는 CSV 만으로 유효)
+            logger.warning("[privacy] data-flow.pdf could not be rendered for the 3.x package", exc_info=True)
         secret, key_id = signing_config_from_env()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -481,8 +495,7 @@ def register_privacy(ctx: RouteContext) -> None:
     def data_tables_csv(request: Request) -> StreamingResponse:
         from mori_soc.services.data_flow import build_column_item_map
         _require_privacy_role(request)
-        header_map = {"table": "DB 테이블", "column": "컬럼", "item": "개인정보 항목"}
-        return csv_streaming_response(build_column_item_map(_sorted_rows()), header_map,
+        return csv_streaming_response(build_column_item_map(_sorted_rows()), _COLUMN_HEADERS,
                                       "mori-personal-data-columns")
 
     # ── 흐름표 PDF(감사관 제출용) ──────────────────────────────────────────────
