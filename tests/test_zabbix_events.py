@@ -92,7 +92,8 @@ class ZabbixEventCollectorApiTests(unittest.TestCase):
             records = collector._collect_api()
 
         self.assertEqual([method for method, _ in calls], ["host.get", "host.get", "problem.get", "problem.get", "trigger.get"])
-        self.assertEqual(calls[1][1]["selectInterfaces"], ["ip", "available", "type"])   # type 으로 에이전트 인터페이스를 가린다
+        # type 으로 에이전트 인터페이스를 가리고, error · errors_from 으로 "언제부터 · 왜 불가"를 적는다
+        self.assertEqual(calls[1][1]["selectInterfaces"], ["ip", "available", "type", "error", "errors_from"])
         self.assertEqual(calls[1][1]["selectInventory"], ["os", "os_short"])             # 플랫폼 칸 — 인벤토리의 OS
         self.assertNotIn("recent", calls[2][1])   # 열린 문제 먼저 — 최근 해결분이 limit 을 채워도 잘리지 않게
         self.assertIs(calls[3][1]["recent"], True)
@@ -166,6 +167,49 @@ class ZabbixEventCollectorApiTests(unittest.TestCase):
         second_headers = {key.lower(): value for key, value in captured_requests[1].header_items()}
         self.assertNotIn("auth", second_payload)
         self.assertEqual(second_headers["authorization"], "Bearer session-token")
+
+
+class ZabbixUnavailableSinceTests(unittest.TestCase):
+    """불가인 인터페이스가 언제부터 · 왜 — 며칠째 죽은 에이전트가 방금 끊긴 것과 똑같이 보였다(QA 2026-12-19)."""
+
+    def test_oldest_failure_time_and_the_error_text(self) -> None:
+        c = ZabbixEventCollector(problem_lines=[])
+        payload = {"interfaces": [
+            {"type": "1", "available": "2", "errors_from": "1765065600", "error": "Get value from agent failed: cannot connect"},
+            {"type": "2", "available": "2", "errors_from": "1764979200", "error": "snmp timeout"},
+            {"type": "1", "available": "1", "errors_from": "0", "error": ""}]}
+        since, why = c._unavailable_since(payload)
+        self.assertEqual(since, datetime.fromtimestamp(1764979200, tz=timezone.utc).isoformat())   # 가장 오래된 것
+        self.assertIn("cannot connect", why)
+
+    def test_nothing_when_all_interfaces_are_fine_or_missing(self) -> None:
+        c = ZabbixEventCollector(problem_lines=[])
+        self.assertEqual(c._unavailable_since({"interfaces": [{"type": "1", "available": "1"}]}), (None, ""))
+        self.assertEqual(c._unavailable_since({}), (None, ""))
+        self.assertEqual(c._unavailable_since({"interfaces": [{"available": "2", "errors_from": "x"}]}), (None, ""))
+
+    def test_assets_payload_only_reports_it_for_offline_hosts(self) -> None:
+        from types import SimpleNamespace
+
+        from mori_soc.api.payloads import _unavailable_fields
+        obs = SimpleNamespace(raw_payload={"unavailable_since": "2026-12-07T00:00:00+00:00", "unavailable_error": "refused"})
+        self.assertEqual(_unavailable_fields(obs, "offline")["unavailable_error"], "refused")
+        self.assertTrue(_unavailable_fields(obs, "offline")["unavailable_since"].startswith("2026-12-07"))
+        self.assertEqual(_unavailable_fields(obs, "online"), {"unavailable_since": None, "unavailable_error": ""})
+        self.assertEqual(_unavailable_fields(None, "offline"), {"unavailable_since": None, "unavailable_error": ""})
+
+    def test_report_cell_says_how_long(self) -> None:
+        from datetime import timedelta
+
+        from mori_soc.services.reports import cell_text
+        since = (datetime.now(tz=timezone.utc) - timedelta(days=12, hours=1)).isoformat()
+        basis = {"metric": "zabbix_agent_status", "value": "unavailable", "since": since, "error": "refused"}
+        col = next(c for c in __import__("mori_soc.services.reports", fromlist=["_ASSET_COLS"])._ASSET_COLS
+                   if c.field == "status_basis")
+        text = cell_text({"status_basis": basis}, col, "ko")
+        self.assertIn("12일째", text)
+        self.assertIn("refused", text)
+        self.assertIn("for 12 days", cell_text({"status_basis": basis}, col, "en"))
 
 
 if __name__ == "__main__":

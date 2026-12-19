@@ -30,8 +30,14 @@ class RiskAssessmentTests(unittest.TestCase):
 
         # 상 × info → impact3 × likelihood1 = 3 중간
         self.assertEqual(assess_risk("상", "info").level, "중간")
-        # 하 × critical → 1 × 3 = 3 중간
-        self.assertEqual(assess_risk("하", "critical").level, "중간")
+        # 하 × critical → Critical 은 영향도를 한 단계 올린다: 2 × 3 = 6 높음
+        # (예전엔 1 × 3 = 3 중간 — 중요도가 낮다는 이유로 Critical 이 "중간"에 머물렀다, QA 2026-12-19)
+        low_crit = assess_risk("하", "critical")
+        self.assertEqual((low_crit.impact_base, low_crit.impact, low_crit.score, low_crit.level), (1, 2, 6, "높음"))
+        # High 이하는 올리지 않는다
+        self.assertEqual((assess_risk("하", "high").impact, assess_risk("하", "high").level), (1, "중간"))
+        # 이미 '상'이면 3 에서 멈춘다(3×3 매트릭스 그대로)
+        self.assertEqual((assess_risk("상", "critical").impact, assess_risk("상", "critical").score), (3, 9))
 
     def test_level_bands(self) -> None:
         """점수 1~9 → 4등급 경계 매핑."""
@@ -47,8 +53,10 @@ class RiskAssessmentTests(unittest.TestCase):
         self.assertEqual(assess_risk("중", "medium").level, "중간")
         self.assertEqual(assess_risk("상", "high").score, 9)  # 3*3
         self.assertEqual(assess_risk("상", "high").level, "매우높음")
-        self.assertEqual(assess_risk("중", "critical").score, 6)  # 2*3
-        self.assertEqual(assess_risk("중", "critical").level, "높음")
+        self.assertEqual(assess_risk("중", "critical").score, 9)  # (2+1)*3 — Critical 은 영향도 +1
+        self.assertEqual(assess_risk("중", "critical").level, "매우높음")
+        self.assertEqual(assess_risk("중", "high").score, 6)      # 2*3
+        self.assertEqual(assess_risk("중", "high").level, "높음")
 
     def test_fixed_available_bumps_likelihood(self) -> None:
         """공개 패치 존재 시 발생가능성 +1, 등급 상승."""
@@ -92,6 +100,7 @@ class RiskAssessmentTests(unittest.TestCase):
             set(d),
             {
                 "impact",
+                "impact_base",
                 "likelihood",
                 "likelihood_base",
                 "score",

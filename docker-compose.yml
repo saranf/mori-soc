@@ -386,6 +386,21 @@ services:
       - "10051:10051"
     networks: [soc]
 
+  # 번들 Zabbix 의 기본 호스트 "Zabbix server" 는 127.0.0.1:10050 의 에이전트를 본다. 에이전트가 없으면 그 호스트가
+  # 처음부터 "에이전트 불가"로 떠서 MORI 자산 화면에 오프라인 서버 1대가 늘 보였다(QA 2026-12-19).
+  # 서버 컨테이너와 네트워크를 같이 써서(127.0.0.1) 그 호스트의 에이전트 구실을 한다. 외부 Zabbix 를 쓰면 뜨지 않는다.
+  zabbix-agent:
+    profiles: ["bundled", "zabbix"]
+    image: zabbix/zabbix-agent2:alpine-7.4-latest
+    restart: unless-stopped
+    depends_on:
+      zabbix-server:
+        condition: service_started
+    network_mode: "service:zabbix-server"
+    environment:
+      ZBX_HOSTNAME: Zabbix server
+      ZBX_SERVER_HOST: 127.0.0.1
+
   zabbix-web:
     profiles: ["bundled", "zabbix"]
     image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4-latest

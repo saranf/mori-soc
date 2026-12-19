@@ -41,6 +41,7 @@ class AccessLogSummaryTest(unittest.TestCase):
         out = lc.access_log_summary(365, base_url="")
         self.assertFalse(out["available"])
         self.assertIsNone(out["span_days"])
+        self.assertEqual(out["state"], "not_configured")     # 주소가 없는 것과 조회 실패는 다른 상태다
 
     def test_live_span_days(self) -> None:
         now = datetime(2026, 7, 11, tzinfo=timezone.utc)
@@ -65,6 +66,13 @@ class AccessLogSummaryTest(unittest.TestCase):
         with patch.object(lc, "_http_get_json", side_effect=OSError("connrefused")):
             out = lc.access_log_summary(365, now=now, base_url="http://loki:3100")
         self.assertFalse(out["available"])
+        # QA 2026-12-19: Loki 가 죽은 것이 "연동 안 함"으로 보였다 — 주소가 있는데 실패하면 error + 이유
+        self.assertEqual(out["state"], "error")
+        self.assertIn("connrefused", out["error"])
+        with patch.object(lc, "_http_get_json", side_effect=OSError("down")):
+            recent = lc.access_log_recent(5, now=now, base_url="http://loki:3100")
+        self.assertEqual((recent["available"], recent["state"]), (False, "error"))
+        self.assertEqual(lc.access_log_recent(5, base_url="")["state"], "not_configured")
 
 
 class ParseAccessEntriesTest(unittest.TestCase):

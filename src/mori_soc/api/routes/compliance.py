@@ -773,8 +773,8 @@ def register_compliance(ctx: RouteContext) -> None:
         try:
             from mori_soc.services.loki_client import access_log_summary
             lk = access_log_summary(target, now=now)
-        except Exception:
-            lk = {"available": False}
+        except Exception as exc:
+            lk = {"available": False, "state": "error", "error": type(exc).__name__}
         if lk.get("available"):
             rows = [r for r in rows if r["source"] != "loki"]
             rows.append({"source": "loki", "count": lk.get("count", 0), "oldest": lk.get("oldest"),
@@ -791,7 +791,10 @@ def register_compliance(ctx: RouteContext) -> None:
         span_days = int((now - overall_oldest).total_seconds() // 86400) if overall_oldest else None
         return {"target_days": target, "personal": personal, "span_days": span_days,
                 "sources": rows, "ok": span_days is not None and span_days >= target,
-                "observed": overall_oldest is not None, "loki_live": bool(lk.get("available"))}
+                "observed": overall_oldest is not None, "loki_live": bool(lk.get("available")),
+                # Loki 연동 상태: ok · not_configured(주소 없음) · error(주소는 있는데 조회 실패) — 화면이 둘을 가려 적는다
+                "loki_state": str(lk.get("state") or ("ok" if lk.get("available") else "not_configured")),
+                "loki_error": str(lk.get("error") or "")}
 
     def _source_metrics(limit: int = 8) -> dict[str, Any]:
         """증적 소스별 라이브 실데이터 집계 + **호스트↔통제 단위 breakdown**.
@@ -887,6 +890,14 @@ def register_compliance(ctx: RouteContext) -> None:
                          "summary_ko": f"접속기록 미관측 — 목표 보존 {tgt}일. 로그 수집 연동·retention 증빙 필요",
                          "summary_en": f"no access records observed — target {tgt}d; wire log collection & attach proof",
                          "breakdown": [], "more": 0}
+        # Loki 주소는 적혀 있는데 조회가 안 되는 것은 "연동 안 함"이 아니라 장애다 — 요약 앞에 적는다
+        if ret.get("loki_state") == "error":
+            why = ret.get("loki_error") or "unknown"
+            m["loki"]["state"] = "error"
+            m["loki"]["summary_ko"] = f"Loki 조회 오류({why}) — 아래는 다른 소스의 관측값입니다. " + m["loki"]["summary_ko"]
+            m["loki"]["summary_en"] = f"Loki query failed ({why}); figures below come from other sources. " + m["loki"]["summary_en"]
+        else:
+            m["loki"]["state"] = ret.get("loki_state") or "not_configured"
         # ── MORI: 최근 인시던트 ──
         inc_vals = list((ctx.incidents or {}).values())
         inc_sorted = sorted(inc_vals, key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)

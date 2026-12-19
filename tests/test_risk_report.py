@@ -77,7 +77,7 @@ class RiskRegisterReportTests(unittest.TestCase):
         )
         top = next(r for r in rep["rows"] if r["cve"] == "CVE-2026-1")
         self.assertEqual(top["importance"], "하")
-        self.assertEqual(top["impact"], 1)
+        self.assertEqual(top["impact"], 2)   # 중요도 '하'(1) + Critical 보정(+1)
 
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "requires fastapi")

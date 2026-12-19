@@ -33,7 +33,7 @@ from mori_soc.services.metrics import (
 from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
 from mori_soc.services.pdf import pdf_table  # re-export (하위호환)
 from mori_soc.services.query_service import QueryService
-from mori_soc.util import display_tz_label, fmt_local
+from mori_soc.util import display_tz_label, fmt_local, to_local
 
 REPORT_TYPES = [
     "asset_inspection",
@@ -124,7 +124,11 @@ def build_asset_inspection_report(service: QueryService, metrics: MetricSnapshot
             "platform": h.platform or _first(name, "platform"),
             "primary_ip": h.primary_ip or _first(name, "primary_ip"),
             "status": status,
-            "status_basis": {"metric": obs.metric_name, "value": obs.metric_value} if obs is not None else None,
+            "status_basis": ({"metric": obs.metric_name, "value": obs.metric_value,
+                              # 불가가 언제부터 · 왜(Zabbix 가 적은 값) — 지금 오프라인일 때만
+                              "since": (obs.raw_payload or {}).get("unavailable_since") if status == "offline" else None,
+                              "error": str((obs.raw_payload or {}).get("unavailable_error") or "") if status == "offline" else ""}
+                             if obs is not None else None),
             # 위험점수는 싣지 않는다 — 위험 평가는 admin·security 전용(위험성 평가 대장)이고, 예전 값은 갱신된 적 없는 0 이었다(N3)
             "last_seen_at": _isoformat(h.last_seen_at),
             "mapped_sources": srcs,
@@ -602,7 +606,14 @@ def cell_text(row: Mapping[str, Any], col: Col, lang: str = "ko") -> Any:
     if kind == "basis":
         if not v:
             return ""
-        return f"{status_label('basis_metric', v.get('metric'), lang)}: {status_label('basis_value', v.get('value'), lang)}"
+        text = f"{status_label('basis_metric', v.get('metric'), lang)}: {status_label('basis_value', v.get('value'), lang)}"
+        since = to_local(v.get("since")) if v.get("since") else None
+        if since is not None:   # "N일째" — 며칠째 죽어 있는 것과 방금 끊긴 것을 가린다
+            days = max(0, (datetime.now(tz=timezone.utc) - since).days)
+            text += _t(lang, f" · {days}일째 ({since:%Y-%m-%d}부터)", f" · for {days} days (since {since:%Y-%m-%d})")
+        if v.get("error"):
+            text += f" · {v['error']}"
+        return text
     if kind == "cves":
         shown = list(v or [])
         more = int(row.get("cve_count") or len(shown)) - len(shown)

@@ -94,7 +94,8 @@ class ZabbixEventCollector(BaseCollector):
                 "host.get",
                 {
                     "output": ["hostid", "host", "name", "status", "active_available"],
-                    "selectInterfaces": ["ip", "available", "type"],  # type 1=에이전트 2=SNMP 3=IPMI 4=JMX
+                    # type 1=에이전트 2=SNMP 3=IPMI 4=JMX. error · errors_from = 불가인 이유와 언제부터(초) — "N일째 불가"
+                    "selectInterfaces": ["ip", "available", "type", "error", "errors_from"],
                     "selectInventory": ["os", "os_short"],  # 호스트 인벤토리의 OS → 플랫폼 칸(인벤토리가 꺼져 있으면 빈 값)
                     "selectHttpTests": "count",  # 웹 시나리오 전용 호스트 판별용 (host.get 권한만으로 됨)
                     "hostids": host_ids[i:i + chunk],
@@ -383,6 +384,11 @@ class ZabbixEventCollector(BaseCollector):
         payload = record.payload
         primary_ip = self._extract_primary_ip(payload)
         status, metric_name, metric_value = self._host_status_and_metric(payload, now=record.observed_at)
+        # 불가인 인터페이스가 있으면 언제부터 · 왜인지 싣는다 — 며칠째 죽어 있는 에이전트가 방금 끊긴 것과 똑같이
+        # "오프라인"으로만 보였다(QA 2026-12-19). 읽기 경로(저장소 스냅샷)는 이 두 값만 꺼내 쓴다.
+        since, why = self._unavailable_since(payload)
+        if since or why:
+            payload = {**payload, "unavailable_since": since, "unavailable_error": why}
         normalized = {
             "host_id": record.host_aliases[0] if record.host_aliases else None,
             "source_aliases": record.host_aliases,
@@ -601,6 +607,29 @@ class ZabbixEventCollector(BaseCollector):
         if "1" in states:
             return "available"
         return "unknown" if agents else "no_interface"
+
+    def _unavailable_since(self, payload: dict) -> tuple[str | None, str]:
+        """불가(available=2)인 인터페이스가 처음 실패한 시각(ISO, UTC)과 Zabbix 가 적은 오류 문구. 없으면 (None, "").
+
+        여러 인터페이스가 불가면 가장 오래된 시각을 쓴다. 오류 문구는 200자까지(주소 · 포트가 들어 있을 수 있다 —
+        자산 화면을 보는 역할은 이미 호스트 IP 를 본다)."""
+        interfaces = payload.get("interfaces")
+        if not isinstance(interfaces, list):
+            return None, ""
+        since: float | None = None
+        why = ""
+        for i in interfaces:
+            if not isinstance(i, dict) or str(i.get("available")) != "2":
+                continue
+            try:
+                clock = float(str(i.get("errors_from") or "0"))
+            except ValueError:
+                clock = 0.0
+            if clock > 0 and (since is None or clock < since):
+                since = clock
+            why = why or str(i.get("error") or "").strip()[:200]
+        iso = datetime.fromtimestamp(since, tz=timezone.utc).isoformat() if since else None
+        return iso, why
 
     def _availability(self, payload: dict) -> tuple[str, str, str]:
         """웹 시나리오를 뺀 Zabbix 가용성 → (호스트 상태, 관측 이름, 관측 값). 에이전트가 먼저다:

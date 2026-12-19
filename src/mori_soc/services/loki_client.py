@@ -89,8 +89,19 @@ def _http_get_json(url: str, params: dict[str, str], timeout: int) -> dict[str, 
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _empty() -> dict[str, Any]:
-    return {"available": False, "count": 0, "accepted": 0, "failed": 0, "oldest": None, "span_days": None}
+def _empty(state: str = "not_configured", err: str = "") -> dict[str, Any]:
+    """조회하지 못한 결과. ``state`` 로 **이유를 가린다** — ``not_configured``(MORI_LOKI_URL 없음) · ``error``(주소는 있는데
+    조회 실패). 예전엔 둘 다 available=False 뿐이라, 화면이 Loki 가 죽은 것을 "연동 안 함"으로 보여 줬다(QA 2026-12-19)."""
+    return {"available": False, "state": state, "error": err[:200], "count": 0, "accepted": 0, "failed": 0,
+            "oldest": None, "span_days": None}
+
+
+def _error_text(exc: BaseException) -> str:
+    """조회 실패 이유 한 줄 — HTTP 상태 코드, 또는 연결 오류의 이유. admin · security 화면에만 나간다."""
+    code = getattr(exc, "code", None)
+    if code:
+        return f"HTTP {code}"
+    return str(getattr(exc, "reason", None) or exc or type(exc).__name__)[:120]
 
 
 def access_log_summary(target_days: int, now: datetime | None = None, *,
@@ -127,14 +138,14 @@ def access_log_summary(target_days: int, now: datetime | None = None, *,
         failed = parse_query_range(_http_get_json(
             qr, {"query": f'count_over_time({sel} |= "{_FAILED}" [{window}d])',
                  "start": str(end_ns), "end": str(end_ns), "step": f"{window}d"}, timeout))["count"]
-        out = {"available": True, "count": accepted + failed, "accepted": accepted,
+        out = {"available": True, "state": "ok", "error": "", "count": accepted + failed, "accepted": accepted,
                "failed": failed, "oldest": None, "span_days": None}
         if oldest_ns:
             oldest_dt = datetime.fromtimestamp(oldest_ns / 1e9, tz=timezone.utc)
             out["oldest"] = oldest_dt.strftime("%Y-%m-%d")
             out["span_days"] = int((now - oldest_dt).total_seconds() // 86400)
-    except (error.URLError, error.HTTPError, ValueError, KeyError, OSError, TimeoutError):
-        return _empty()
+    except (error.URLError, error.HTTPError, ValueError, KeyError, OSError, TimeoutError) as exc:
+        return _empty("error", _error_text(exc))
     _CACHE[key] = (now.timestamp(), out)
     return out
 
@@ -195,7 +206,7 @@ def access_log_recent(limit: int = 30, now: datetime | None = None, *,
     """최근 접속기록 미리보기(전체 아님 — 전체는 Loki/Grafana). 미설정/오류 시 available=False."""
     base = base_url if base_url is not None else loki_base_url()
     if not base:
-        return {"available": False, "entries": []}
+        return {"available": False, "state": "not_configured", "error": "", "entries": []}
     sel = selector if selector is not None else access_selector()
     now = now or datetime.now(tz=timezone.utc)
     end_ns = int(now.timestamp() * 1e9)
@@ -205,6 +216,6 @@ def access_log_recent(limit: int = 30, now: datetime | None = None, *,
         payload = _http_get_json(qr, {"query": sel, "start": str(start_ns), "end": str(end_ns),
                                       "direction": "backward",
                                       "limit": str(max(1, min(limit * 5, 500)))}, timeout)
-        return {"available": True, "entries": parse_access_entries(payload)[:limit]}
-    except (error.URLError, error.HTTPError, ValueError, KeyError, OSError, TimeoutError):
-        return {"available": False, "entries": []}
+        return {"available": True, "state": "ok", "error": "", "entries": parse_access_entries(payload)[:limit]}
+    except (error.URLError, error.HTTPError, ValueError, KeyError, OSError, TimeoutError) as exc:
+        return {"available": False, "state": "error", "error": _error_text(exc), "entries": []}

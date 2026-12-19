@@ -64,7 +64,7 @@ DEFINITIONS: dict[str, dict[str, str]] = {
         "en": "The part of 'unknown' whose data is stale: the reporting source is past its SLA or the last check result is old.",
     },
     "gaps_total": {
-        "ko": "작업 큐 6종의 합: 조치 안 된 Critical/High + 미트리아지 경보 + 미조치 코드 리뷰 + 미조치 통제 + 미매핑 자산 + 접속기록 미수집 서버. '조치 기한 초과'(미조치의 일부)와 '예외 만료 임박'(아직 공백 아님)은 합계에 넣지 않습니다. 심사 준비의 '미조치 합계'에 미매핑 자산·접속기록 미수집 서버를 더한 값입니다.",
+        "ko": "작업 큐 6종의 합: 조치 안 된 Critical/High + 미확인 경보 + 미조치 코드 리뷰 + 미조치 통제 + 미매핑 자산 + 접속기록 미수집 서버. '조치 기한 초과'(미조치의 일부)와 '예외 만료 임박'(아직 공백 아님)은 합계에 넣지 않습니다. 심사 준비의 '미조치 합계'에 미매핑 자산·접속기록 미수집 서버를 더한 값입니다.",
         "en": "Sum of six work-queue tiles: unremediated Critical/High + untriaged alerts + pending code review + pending controls + unmapped assets + servers without an access-record source. 'Remediation overdue' (a subset of pending) and 'Exceptions expiring' (not a gap yet) are not in the total. Equals the readiness 'Total pending' plus unmapped assets and servers without an access-record source.",
     },
     "gaps_overdue": {

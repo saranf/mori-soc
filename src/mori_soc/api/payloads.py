@@ -320,6 +320,15 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None,
     }
 
 
+def _unavailable_fields(obs: Any, status: str) -> dict[str, Any]:
+    """최신 Zabbix 관측의 "불가 시작 시각 · 오류 문구". 호스트가 지금 오프라인이 아니면 빈 값(지난 장애를 끌고 오지 않는다)."""
+    raw = getattr(obs, "raw_payload", None) or {}
+    if status != "offline" or not (raw.get("unavailable_since") or raw.get("unavailable_error")):
+        return {"unavailable_since": None, "unavailable_error": ""}
+    return {"unavailable_since": to_z(str(raw.get("unavailable_since") or "")) or None,
+            "unavailable_error": str(raw.get("unavailable_error") or "")}
+
+
 def build_assets_payload(
     service: QueryService,
     owners: dict[str, dict[str, Any]] | None = None,
@@ -407,6 +416,8 @@ def build_assets_payload(
             "last_seen_at": _isoformat(host.last_seen_at) if host.last_seen_at else None,
             "latest_metric": obs[0].metric_name if obs else None,
             "latest_value": obs[0].metric_value if obs else None,
+            # 불가가 언제부터 · 왜인지(Zabbix 가 적은 값) — 화면이 "N일째 불가"로 적는다. 지금 오프라인일 때만.
+            **_unavailable_fields(obs[0] if obs else None, hm.status_of[host.host_id]),
             "observation_count": len(obs),
             "owner": owner_info.get("owner", ""),
             "team": owner_info.get("team", ""),

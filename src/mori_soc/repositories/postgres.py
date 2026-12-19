@@ -656,7 +656,11 @@ class PostgresRepository(BaseRepository):
             cur.execute(
                 """
                 SELECT observation_id, source, host_id, observation_type, metric_name, observed_at,
-                       metric_value, unit, severity, raw_ref, NULL  -- raw_payload: 읽기 경로 미사용
+                       metric_value, unit, severity, raw_ref,
+                       -- raw_payload 는 통째로 읽지 않는다(크다) — "언제부터 불가 · 왜"만 꺼낸다
+                       CASE WHEN raw_payload ? 'unavailable_since' OR raw_payload ? 'unavailable_error'
+                            THEN jsonb_build_object('unavailable_since', raw_payload->'unavailable_since',
+                                                    'unavailable_error', raw_payload->'unavailable_error') END
                 FROM host_observations ORDER BY observed_at DESC, observation_id
                 """
             )

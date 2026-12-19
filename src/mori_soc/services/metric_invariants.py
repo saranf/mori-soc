@@ -260,7 +260,7 @@ def check_i3(get: Fetch) -> list[str]:
 
 
 def check_i4(get: Fetch) -> list[str]:
-    """미트리아지 타일(높음 이상) ≤ 전체 미확인 = 분류 화면 "미확인". 분류 화면 건수는 서버 counts."""
+    """미확인 경보 타일(높음 이상) ≤ 전체 미확인 = 분류 화면 "미확인". 분류 화면 건수는 서버 counts."""
     g, al, s, out = get(GAPS), get(ALERTS), get(SUMMARY), []
     rows, counts = al["alerts"], al["counts"]
     if g["gaps"]["untriaged_alerts"] > g["untriaged_alerts_all"]:

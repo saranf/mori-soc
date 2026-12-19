@@ -524,7 +524,7 @@
       el.innerHTML = '<div class="ui-kpis sm">' + [
         { label: tt('dash.infra.online', '온라인'), value: o.online_hosts ?? 0, icon: 'status_success' },
         { label: tt('dash.infra.offline', '오프라인'), value: off, tone: off ? 'danger' : '', icon: 'status_error' },
-        { label: tt('dash.infra.unknown', '미상'), value: unk, tone: unk ? 'warning' : '', icon: 'status_warning' },
+        { label: tt('dash.infra.unknown', '알 수 없음'), value: unk, tone: unk ? 'warning' : '', icon: 'status_warning' },
         { label: _infraWindow === '12h' ? tt('dash.infra.alerts_12', '경보 12h') : tt('dash.infra.alerts_24', '경보 24h'), value: alertsWin, tone: alertsWin ? 'danger' : '', icon: 'status_bell' },
       ].map(U.kpi).join('') + '</div>'
         + (links ? `<div class="dash-links"><span>${escapeHtml(tt('dash.home.links', '원본 도구에서 보기'))}</span>${links}</div>` : '');
@@ -1703,6 +1703,7 @@
         ${h.isms_control ? row(tt('dash.dyn.lbl.isms_control', 'ISMS-P 통제'), txt(h.isms_control)) : ''}
         ${h.iso27001_control ? row('ISO 27001', txt(h.iso27001_control)) : ''}
         ${h.latest_metric ? row(tt('dash.dyn.lbl.latest_metric', '최근 메트릭'), escapeHtml(tt('dash.metric.' + h.latest_metric, h.latest_metric)) + ': ' + txt(tt('dash.metric.' + h.latest_metric + '.' + h.latest_value, h.latest_value))) : ''}
+        ${(h.unavailable_since || h.unavailable_error) ? row(tt('dash.dyn.lbl.unavailable', '불가 지속'), escapeHtml(_unavailableText(h))) : ''}
         ${row(tt('dash.dyn.lbl.status', '상태'), U.statusBadge('host', h.status || 'unknown', { small: true }))}
         ${row('IP', `<span class="mono">${txt(h.primary_ip)}</span>`)}
         ${row(tt('dash.dyn.lbl.owner_team', '담당자 / 팀'), `${escapeHtml(ownerLabel)} <button type="button" class="ui-btn sm" data-host-edit>${escapeHtml(tt('dash.dyn.edit_btn', '수정'))}</button>`)}
@@ -1813,7 +1814,7 @@
           return;
         }
         const rows = (ad.accounts || []).map(a => `<li class="acc-privreq-row"><span class="mono">${escapeHtml(a.username)}</span>`
-          + (a.is_privileged ? ' ' + U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv', '특권')) : '')
+          + (a.is_privileged ? ' ' + U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv_chip', '특권')) : '')
           + ((a.findings || []).length ? ` <span class="acc-privreq-act">${a.findings.map(_accFindBadge).join(' ')}</span>` : '') + '</li>').join('');
         // 관리자가 이 자산에 연결한 수집 호스트의 계정이면 그렇다고 적는다(해제 단추는 admin · security)
         const linked = ad.linked_hosts || [];
@@ -2911,12 +2912,28 @@
       sel.value = (sel.value === value && value !== '') ? '' : value;
       filterAssetTable(kind, true);
     }
+    // Zabbix 가 적은 "언제부터 불가 · 왜" → "12일째 (2026-12-07부터) · 오류 문구". 며칠째 죽은 에이전트와 방금 끊긴 것을 가린다.
+    function _unavailableText(h) {
+      const parts = [];
+      const since = h.unavailable_since ? new Date(h.unavailable_since) : null;
+      if (since && !isNaN(since)) {
+        const days = Math.max(0, Math.floor((Date.now() - since.getTime()) / 86400000));
+        parts.push(MoriUI.t('dash.host.unavailable_for', '{n}일째 ({d}부터)', { n: days, d: MoriUI.fmtTime(h.unavailable_since).slice(0, 10) }));
+      }
+      if (h.unavailable_error) parts.push(h.unavailable_error);
+      return parts.join(' · ');
+    }
     // 하위 탭 꼬리표 — 숫자만 (0 · 모름은 빈 글자 → .cnt:empty 로 숨김)
     function _renderAssetCounts() {
       const put = (k, v) => { const el = document.getElementById('asset_cnt_' + k); if (el) el.textContent = v > 0 ? String(v) : ''; };
       put('fleet', Number(_assetTotals.fleet?.total) || 0);
       put('zabbix', Number(_assetTotals.zabbix?.total) || 0);
-      put('trivy', Number(_assetTotals.trivy?.affected_hosts) || 0);
+      // Trivy 꼬리표 = 열린 취약점 수(탭 안의 "Trivy 취약점" 카드와 같은 수). 예전엔 영향받는 호스트 수라, 다른 탭의
+      // 꼬리표(자산 수)와 같은 뜻으로 읽혀 "취약점 2건"처럼 보였다(QA 2026-12-19). 호스트 수는 툴팁에.
+      put('trivy', Number(_assetTotals.trivy?.total_vulns) || 0);
+      const tv = document.getElementById('asset_cnt_trivy');
+      if (tv) tv.title = MoriUI.t('dash.assets.trivy_cnt_tip', '열린 취약점 {v}건 · 영향받는 호스트 {h}대',
+        { v: Number(_assetTotals.trivy?.total_vulns) || 0, h: Number(_assetTotals.trivy?.affected_hosts) || 0 });
       put('mine', _assetMineCount);
     }
 
@@ -5498,7 +5515,7 @@
           render: (a) => `<span class="mono">${escapeHtml(a.username)}</span>`
             + (a.disabled ? `<span class="sub">${escapeHtml(tt('dash.acc.disabled','비활성'))}</span>` : '') },
         { key: 'is_privileged', label: tt('dash.acc.col.priv','특권'), sortable: true, value: (a) => (a.is_privileged ? (a.is_sudo ? 2 : 1) : 0),
-          render: (a) => a.is_privileged ? U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv','특권')) : '<span class="muted">-</span>' },
+          render: (a) => a.is_privileged ? U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv_chip', '특권')) : '<span class="muted">-</span>' },
         { key: 'in_directory', label: tt('dash.acc.col.dir','디렉터리'), sortable: true, value: (a) => (a.in_directory ? 1 : 0),
           render: (a) => a.in_directory ? escapeHtml(tt('dash.acc.dir_yes','등록')) : `<span class="muted">${escapeHtml(tt('dash.acc.dir_no','미등록'))}</span>` },
         { key: 'login_age_days', label: tt('dash.acc.col.login','최근 로그인'), sortable: true, num: true,
@@ -5554,7 +5571,7 @@
       body.innerHTML = `<dl class="ui-desc">`
         + row(tt('dash.acc.col.host', '호스트'), `<strong>${escapeHtml(a.host_key)}</strong> ${U.chip(a.host_type === 'pc' ? tt('dash.acc.f.pc', 'PC') : tt('dash.acc.f.server', '서버'))}`)
         + row(tt('dash.acc.col.user', '계정'), `<span class="mono">${escapeHtml(a.username)}</span>${a.disabled ? ' ' + U.chip(tt('dash.acc.disabled', '비활성')) : ''}`)
-        + row(tt('dash.acc.col.priv', '특권'), a.is_privileged ? U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv', '특권')) : '-')
+        + row(tt('dash.acc.col.priv', '특권'), a.is_privileged ? U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv_chip', '특권')) : '-')
         + row(tt('dash.acc.col.dir', '디렉터리'), escapeHtml(a.in_directory ? tt('dash.acc.dir_yes', '등록') : tt('dash.acc.dir_no', '미등록')))
         + row(tt('dash.acc.col.login', '최근 로그인'), a.login_age_days != null
           ? escapeHtml(U.t('dash.acc.days_ago', '{n}일 전', { n: a.login_age_days })) + (a.last_login ? ` <span class="muted">(${escapeHtml(formatTime(a.last_login))})</span>` : '')
@@ -5618,7 +5635,7 @@
           const action = (a.approval_status === 'none')
             ? `<button type="button" class="ui-btn sm primary" data-privreq-user="${escapeHtml(a.username)}" data-privreq-kind="${a.is_sudo ? 'sudo' : 'account'}">${escapeHtml(tt('dash.acc.req.btn','승인 요청'))}</button>`
             : (U.statusBadge('approval', a.approval_status, { small: true }));
-          return `<li class="acc-privreq-row"><span class="mono">${escapeHtml(a.username)}</span> ${U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv','특권'))}<span class="acc-privreq-act">${action}</span></li>`;
+          return `<li class="acc-privreq-row"><span class="mono">${escapeHtml(a.username)}</span> ${U.chip(a.is_sudo ? 'sudo' : tt('dash.acc.priv_chip', '특권'))}<span class="acc-privreq-act">${action}</span></li>`;
         }).join('');
         el.innerHTML = `<h3 class="acc-privreq-title">${escapeHtml(tt('dash.acc.req.title','특권/sudo 계정 승인 요청'))}</h3>
           <p class="acc-privreq-sub">${escapeHtml(tt('dash.acc.req.sub','미승인 특권 계정은 승인 요청하면 admin·보안이 검토합니다.'))}</p><div class="acc-privreq-notice" aria-live="polite"></div><ul class="acc-privreq">${rows}</ul>`;
@@ -5976,7 +5993,7 @@
     const _GAP_TILES = [   // [키, i18n 키, 한국어, 이동, 톤(건수 > 0 일 때)]
       ['vuln_pending', 'dash.gap.vuln', '조치 안 된 Critical/High', 'compliance', 'danger'],
       ['exceptions_expiring', 'dash.gap.exc', '예외 만료 D-7 이내', 'assets', 'warning'],
-      ['untriaged_alerts', 'dash.gap.alert', '미트리아지 경보 (높음 이상 · 7일 + 열린 문제)', 'triage', 'warning'],
+      ['untriaged_alerts', 'dash.gap.alert', '미확인 경보 (높음 이상 · 7일 + 열린 문제)', 'triage', 'warning'],
       ['code_review_pending', 'dash.gap.code_review', '미조치 코드 보안 리뷰 (높음 이상)', 'compliance', 'warning'],   // 트리아지 비노출 — 심사 준비 › 코드 리뷰(B6)
       ['overdue', 'dash.gap.overdue', '조치 기한 초과', 'compliance', 'danger'],
       ['unmapped_assets', 'dash.gap.unmapped', '미매핑 자산 (자산 대사)', 'assets', 'warning'],
@@ -5996,7 +6013,7 @@
       if (tsEl && data.generated_at) tsEl.textContent = tt('dash.gap.updated', '기준 ') + formatTime(data.generated_at);
       box.innerHTML = '<div class="ui-kpis sm">' + _GAP_TILES.map(([k, key, ko, tab, tone]) => {
         const n = Number(g[k] || 0);
-        // 미트리아지 타일은 높음 이상 · 7일 + 열린 문제만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
+        // 미확인 경보 타일은 높음 이상 · 7일 + 열린 문제만 센다 — 트리아지 화면의 전체 미확인 수를 부제로(B9)
         const sub = (k === 'untriaged_alerts' && typeof data.untriaged_alerts_all === 'number')
           ? U.t('dash.gap.alert_all', '전체 미확인 {n}건', { n: data.untriaged_alerts_all }) : '';
         const label = tt(key, ko) + (outside.has(k) ? ' ' + tt('dash.gap.not_in_total', '(합계 제외)') : '');

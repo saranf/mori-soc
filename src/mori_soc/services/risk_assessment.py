@@ -59,7 +59,7 @@ _LABEL_BY_SCORE = {3: "상", 2: "중", 1: "하"}
 class RiskAssessment:
     """단일 (자산, 취약점) 조합의 산정 결과."""
 
-    impact: int              # 영향도 1~3
+    impact: int              # 영향도 1~3 (보정 후 — Critical 이면 자산 중요도보다 한 단계 높다)
     likelihood: int          # 발생가능성 1~3 (보정 후, clamp)
     score: int               # impact * likelihood (1~9)
     level: str               # 낮음 / 중간 / 높음 / 매우높음
@@ -67,11 +67,13 @@ class RiskAssessment:
     impact_label: str        # 상 / 중 / 하
     likelihood_label: str    # 상 / 중 / 하
     likelihood_base: int     # 보정 전 severity 기반 발생가능성(감사 추적용)
+    impact_base: int = 0     # 보정 전 자산 중요도 기반 영향도(감사 추적용). 0 = 수동 산정이라 해당 없음
 
     def to_dict(self) -> dict[str, object]:
         """API/CSV 직렬화용 평탄 dict."""
         return {
             "impact": self.impact,
+            "impact_base": self.impact_base or self.impact,
             "likelihood": self.likelihood,
             "likelihood_base": self.likelihood_base,
             "score": self.score,
@@ -113,9 +115,14 @@ def assess_risk(
             방치된 경우 True. 통제 공백으로 보고 발생가능성을 +1 보정한다.
 
     Returns:
-        RiskAssessment. 보정은 발생가능성에만 적용되며 1~3으로 clamp된다.
+        RiskAssessment. 발생가능성 보정(패치 공개 · 예외 만료)과 영향도 보정(Critical)은 각각 1~3으로 clamp된다.
+
+    영향도 보정: 심각도가 Critical 이면 영향도를 한 단계 올린다. Critical(원격 코드 실행 · 권한 탈취급)은 그 자산에서
+    끝나지 않고 옆 자산으로 번지는 발판이 되므로, 자산 중요도가 '하'라는 이유만으로 "중간"에 머물게 두지 않는다 —
+    예전엔 중요도 '하' 자산의 Critical 이 3점(중간)이었다(QA 2026-12-19). 매트릭스는 3×3(1~9) 그대로다.
     """
-    impact = IMPACT_SCORE.get((importance or "").strip(), _DEFAULT_IMPACT)
+    impact_base = IMPACT_SCORE.get((importance or "").strip(), _DEFAULT_IMPACT)
+    impact = _clamp(impact_base + 1) if (severity or "").strip().lower() == "critical" else impact_base
 
     likelihood_base = SEVERITY_LIKELIHOOD.get((severity or "").strip().lower(), _DEFAULT_LIKELIHOOD)
     likelihood = likelihood_base
@@ -137,6 +144,7 @@ def assess_risk(
         impact_label=_LABEL_BY_SCORE[impact],
         likelihood_label=_LABEL_BY_SCORE[likelihood],
         likelihood_base=likelihood_base,
+        impact_base=impact_base,
     )
 
 
