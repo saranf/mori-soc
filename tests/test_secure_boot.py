@@ -125,6 +125,10 @@ class SecureBootAppTests(unittest.TestCase):
         body = c.get("/health").json()
         self.assertIn("security_posture", body)
         self.assertEqual(body["security_posture"], "insecure")   # 인증 꺼진 데모 → insecure
+        # 어떤 빌드가 떠 있는지 — 버전 + 커밋(이미지에 넣지 않았으면 unknown)
+        from mori_soc.version import __version__
+        self.assertEqual(body["version"], __version__)
+        self.assertIn("build", body)
 
     def test_csrf_blocks_cross_origin_state_change(self) -> None:
         from fastapi.testclient import TestClient

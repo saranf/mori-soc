@@ -146,8 +146,13 @@ def register_pages(ctx: RouteContext) -> None:
         except Exception:
             pass
 
+        from mori_soc.version import __version__
         return {
             "status": "ok",
+            # 어떤 빌드가 떠 있는가 — 버전 + 커밋(이미지를 만들 때 MORI_BUILD_COMMIT 으로 넣는다, 없으면 unknown).
+            # QA 때 "고친 빌드가 배포됐는가"를 화면만으로 알 수 없었다. 로그인한 admin·security 에게만 보인다.
+            "version": __version__,
+            "build": os.getenv("MORI_BUILD_COMMIT", "").strip()[:40] or "unknown",
             "engine": type(query_service.store).__name__,
             "query_count": len(PHASE1_QUERY_CATALOG),
             "database": db_status,

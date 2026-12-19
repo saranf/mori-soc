@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 
 from mori_soc.api.payloads import _alert_detail_rows, _isoformat, _notify_all_webhooks
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.schemas import TriageBody
 from mori_soc.services.metrics import z_times
 
 
@@ -60,7 +61,8 @@ def register_alerts(ctx: RouteContext) -> None:
         return {"alerts": rows, "total": len(rows), "counts": view["counts"]}
 
     @app.patch("/alerts/{alert_id}/triage", tags=["Alerts"])
-    def alert_triage_update(alert_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    def alert_triage_update(alert_id: str, body: TriageBody, request: Request) -> dict[str, Any]:
+        payload = body.as_payload()
         ctx.require_tab(request, "triage", detail="알림 분류는 분류 탭 권한이 있는 사용자만 할 수 있습니다.")
         status = payload.get("status", "")
         valid_statuses = {"pending", "reviewing", "resolved"}

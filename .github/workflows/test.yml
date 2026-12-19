@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 릴리스 태그까지 — 업그레이드 테스트가 이전 태그의 schema/ 를 꺼내 쓴다(test_upgrade_and_restore)
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -56,9 +58,10 @@ jobs:
           set -o pipefail
           python -m unittest -v \
             tests.test_migration_e2e \
+            tests.test_upgrade_and_restore \
             tests.test_state_persistence \
             tests.test_risk_register_persistence 2>&1 | tee db_e2e.log
-          if grep -qiE "skipped.*(postgres|psycopg|MORI_QUERY_BACKEND|MORI_DATABASE_URL)" db_e2e.log; then
+          if grep -qiE "skipped.*(postgres|psycopg|MORI_QUERY_BACKEND|MORI_DATABASE_URL|git tag|pg_dump)" db_e2e.log; then
             echo "::error::DB E2E tests skipped for lack of PostgreSQL — enforcement is broken"; exit 1
           fi
           grep -qE "^OK" db_e2e.log || { echo "::error::DB E2E did not pass"; exit 1; }
@@ -132,6 +135,25 @@ jobs:
         with:
           name: trivy-results
           path: trivy-results.sarif
+
+      # SBOM(CycloneDX) — 이미지에 든 OS 패키지 · Python 의존성 목록. 받는 쪽이 자기 스캐너로 다시 볼 수 있다.
+      - name: SBOM (CycloneDX)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mori-soc:ci
+          format: cyclonedx
+          output: mori-soc.cdx.json
+          exit-code: "0"
+
+      - name: Upload SBOM
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: mori-soc.cdx.json
 
   deps:
     # 의존성 취약점 스캔 — 알려진 취약점이 있는 의존성이면 CI 가 실패한다.

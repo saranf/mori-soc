@@ -28,6 +28,7 @@ from mori_soc.api.auth import (
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.ratelimit import _client_ip
 from mori_soc.api.routes.context import ADMIN, ADMIN_SECURITY, RouteContext
+from mori_soc.api.schemas import LoginBody
 from mori_soc.api.templates import render_login_html, render_signup_request_html
 from mori_soc.api.templates._theme import theme_from_request
 from mori_soc.util import AUDIT_USERNAME_MAX, audit_text
@@ -139,8 +140,9 @@ def register_auth(ctx: RouteContext) -> None:
         return render_login_html(next_url=safe_next_path(next), theme=theme_from_request(request))
 
     @app.post("/auth/login", tags=["Auth"])
-    def auth_login(payload: dict[str, Any], request: Request = None) -> dict[str, Any]:
+    def auth_login(body: LoginBody, request: Request = None) -> dict[str, Any]:
         """로그인: {username, password} → 세션 쿠키 설정. 반복 실패 시 계정 잠금(brute-force 완화)."""
+        payload = body.as_payload()
         username = str(payload.get("username", "")).strip()
         password = str(payload.get("password", ""))
         if not username or not password:

@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from mori_soc.api.auth import _ALL_ROLES, parse_account_view_roles
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.schemas import HostLinkBody
 from mori_soc.services.account_recon import FINDING_KINDS, normalize_account
 from mori_soc.services.csv_export import csv_streaming_response
 from mori_soc.services.metrics import (
@@ -232,12 +233,13 @@ def register_accounts_gov(ctx: RouteContext) -> None:
         return {"links": ov["host_links"], "unlinked": ov["asset_link"]}
 
     @app.put("/accounts/host-links/{host_key}", tags=["Accounts"])
-    def set_host_link(host_key: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    def set_host_link(host_key: str, body: HostLinkBody, request: Request) -> dict[str, Any]:
         """계정 수집 호스트를 자산에 연결 {asset: 자산 호스트명·host_id·별칭}. admin·security.
 
         수집 호스트는 계정 수집 기록에 있는 키여야 하고(404), 자산은 수집된 자산이어야 한다(404).
         이미 자산 이름과 같은 키는 연결할 필요가 없다(400).
         """
+        payload = body.as_payload()
         actor = _require_gov_write(request)
         key = host_key.strip().lower()
         if not any(str(k).strip().lower() == key for k in host_accounts):

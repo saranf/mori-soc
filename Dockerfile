@@ -25,6 +25,10 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir . \
     && python -m pip uninstall -y pip
 
+# 어떤 커밋으로 만든 이미지인가 — /health(admin·security)에 보인다. 빌드할 때 --build-arg MORI_BUILD_COMMIT=<sha>.
+ARG MORI_BUILD_COMMIT=unknown
+ENV MORI_BUILD_COMMIT=${MORI_BUILD_COMMIT}
+
 # 비루트 실행(보안·컴플라이언스 도구가 root 컨테이너면 안 됨). PDF/CSV 는 메모리 스트리밍이라
 # 쓰기 경로 불필요, 스키마·소스는 읽기 전용으로 접근한다.
 RUN useradd --system --uid 10001 --create-home --home-dir /home/mori mori \

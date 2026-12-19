@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.api.routes.settings import read_risk_doa
+from mori_soc.api.schemas import VulnExceptionBody, VulnPlanBody, VulnRiskBody
 from mori_soc.services.risk_assessment import (
     assess_risk,
     effective_importance,
@@ -115,7 +116,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         return _stored_action(vuln_id)
 
     @app.put("/vulnerabilities/{vuln_id}/plan", tags=["Vulnerabilities"])
-    def vuln_plan_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+    def vuln_plan_upsert(vuln_id: str, body: VulnPlanBody, request: Request) -> Any:
+        payload = body.as_payload()
         ctx.require_tab(request, "assets", detail="조치계획은 자산 탭 권한이 있는 사용자만 수정할 수 있습니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
@@ -133,7 +135,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         return entry
 
     @app.put("/vulnerabilities/{vuln_id}/exception", tags=["Vulnerabilities"])
-    def vuln_exception_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+    def vuln_exception_upsert(vuln_id: str, body: VulnExceptionBody, request: Request) -> Any:
+        payload = body.as_payload()
         ctx.require_admin_or_security(request, detail="위험 예외 승인은 admin/security 전용입니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:
@@ -249,7 +252,8 @@ def register_vulnerabilities(ctx: RouteContext) -> None:
         }
 
     @app.put("/vulnerabilities/{vuln_id}/risk", tags=["Vulnerabilities"])
-    def vuln_risk_upsert(vuln_id: str, payload: dict[str, Any], request: Request) -> Any:
+    def vuln_risk_upsert(vuln_id: str, body: VulnRiskBody, request: Request) -> Any:
+        payload = body.as_payload()
         ctx.require_admin_or_security(request, detail="위험평가는 admin/security 전용입니다.")
         vuln_obj, hostname, cve_label = _vuln_lookup(vuln_id)
         if vuln_obj is None:

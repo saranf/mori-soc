@@ -66,6 +66,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 코어는 postgres 에만 의존한다(C7). LDAP 은 opt-in(identity 프로필) — 하드 의존 금지.
     depends_on:
@@ -87,6 +89,8 @@ services:
       MORI_DEMO_MODE: ${MORI_DEMO_MODE:-false}
       # 포트를 묶은 주소 — 앱이 "이 컴퓨터 안에서만 열렸는가"를 판단한다(운영 모드는 루프백 전용이 아니면 HTTPS 필수)
       MORI_BIND_ADDR: ${MORI_BIND_ADDR:-127.0.0.1}
+      # 내려받는 파일의 시각 표시 시간대(JSON 은 UTC)
+      MORI_DISPLAY_TZ: ${MORI_DISPLAY_TZ:-Asia/Seoul}
       MORI_PUBLIC_URL: ${MORI_PUBLIC_URL:-}
       MORI_BEHIND_TLS_PROXY: ${MORI_BEHIND_TLS_PROXY:-}
       # 세션 영속(M10 Phase A): postgres 면 재기동/다중 인스턴스에도 로그인 유지. 기본 memory(현행).
@@ -166,6 +170,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 브라운필드: 소스 연결은 .env(URL/creds)로만 결정. 번들 zabbix-web 에 의존하지
     # 않는다(외부 Zabbix 를 가리킬 수 있어야 함) → 폴러는 매 주기 재시도한다.
@@ -202,6 +208,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 브라운필드: 외부 Zabbix 를 가리킬 수 있어야 하므로 번들 zabbix-web 에 의존하지 않음.
     depends_on:
@@ -229,6 +237,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     depends_on:
       soc-postgres:
@@ -249,6 +259,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     depends_on:
       soc-postgres:
