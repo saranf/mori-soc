@@ -5,6 +5,9 @@
 # 로컬에서 선제 차단한다: ruff(import 정렬 등) · JS 문법 · georu 팔레트 · 핵심 순수 테스트.
 # 실행: bash scripts/check.sh   (또는 make check)
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 cd "$(dirname "$0")/.."
 
 echo "== [1/3] ruff (lint · import 정렬) + 토스 hex 재유입 =="

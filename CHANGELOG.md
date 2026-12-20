@@ -14,6 +14,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 계획 · 체크리스트: `docs/QA_FIX_PLAN_2026-12.ko.md`. **올리기 전에 `docs/UPGRADE.md` 의 "바뀐 기본값"을 꼭 읽는다** —
 기본 설치가 운영 모드가 되어, 예전 `.env` 그대로면 부팅이 거부될 수 있다.
 
+### Fixed — 배포
+- 옛 `.env` 의 `MORI_API_PORT=127.0.0.1:18000`(주소+포트)이 새 포트 형식 `"${MORI_BIND_ADDR}:${MORI_API_PORT}:8000"` 과 겹쳐 `invalid IP address: 127.0.0.1:127.0.0.1` 로 배포가 멈추던 문제. 새 실행 스크립트 `scripts/mori-compose.sh`(docker compose 대신 사용)와 compose 를 부르는 모든 스크립트가 주소는 `MORI_BIND_ADDR`, 포트는 `MORI_API_PORT` 로 나눠 넘긴다(`scripts/lib/compose-env.sh`). 주소를 버리지 않으므로 공개 범위는 그대로다. 두 값이 서로 다르면 멈춘다. GitHub Actions 배포도 이 스크립트를 쓴다. **자체 배포 스크립트(Jenkins 등)는 `docker compose …` 를 `./scripts/mori-compose.sh …` 로 바꾼다.**
+
 ### Changed — 기본값(업그레이드 때 확인)
 - 기본 설치 = 운영 모드: compose 기본값 `MORI_DEMO_MODE=false` · `MORI_DEMO_SEED=0`, API 포트는 `127.0.0.1` 에만 묶는다(`MORI_BIND_ADDR`). `.env.example` 은 운영용. 데모는 `scripts/mori-start-demo.sh` 가 데모용 `.env` 를 만든다. `scripts/mori-init-env.sh` 가 무작위 비밀 값이 든 운영용 `.env` 를 만든다.
 - 운영 모드는 HTTPS 가 없으면 부팅을 거부한다(루프백 전용만 예외, `MORI_PROFILE=production` 은 예외 없음). `change_this_…` 그대로인 admin 비밀번호도 약한 값으로 본다.

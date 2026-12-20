@@ -296,8 +296,10 @@ Fleet 로그인 실패나 host 재설치가 필요하면 `docs/FLEET_RESET_AND_R
 1. 저장소를 체크아웃
 2. `/opt/mori`로 파일 동기화
 3. GitHub Secret의 `.env` 내용을 서버에 업로드
-4. `docker compose pull`
-5. `docker compose up -d --build --remove-orphans` (mori-api/worker 이미지 재빌드. Wazuh 인증서는 wazuh 프로필 기동 시 compose 가 생성)
+4. `./scripts/mori-compose.sh pull`
+5. `./scripts/mori-compose.sh up -d --build --remove-orphans` (mori-api/worker 이미지 재빌드. Wazuh 인증서는 wazuh 프로필 기동 시 compose 가 생성)
+
+`scripts/mori-compose.sh` 는 인자를 그대로 `docker compose` 에 넘기는 실행 스크립트다. 넘기기 전에 옛 형식 `.env` 값을 지금 compose 에 맞게 고친다(예: `MORI_API_PORT=127.0.0.1:18000` → `MORI_BIND_ADDR=127.0.0.1` · `MORI_API_PORT=18000`). Jenkins 같은 자체 배포 스크립트도 `docker compose` 대신 이것을 부르게 해 둔다.
 
 `backups/`·`.env`·`certs/`·`reports/` 는 rsync `--delete` 에서 제외되어 배포해도 지워지지 않는다.
 

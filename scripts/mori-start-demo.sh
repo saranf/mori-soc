@@ -9,6 +9,9 @@
 # 핵심 서비스(DB, API, Worker)만 기동하고, 샘플 데이터를 시딩합니다.
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
@@ -80,6 +83,7 @@ bash "$SCRIPT_DIR/mori-seed-sample-data.sh"
 #   (헛로그인은 실패 기록·계정 잠금 카운트만 남긴다).
 # .env 를 먼저 읽어야 MORI_API_PORT 가 반영된다 — 예전엔 순서가 반대라 늘 18000(다른 스택일 수 있음)에 로그인했다.
 [ -f .env ] && { set -a; . ./.env; set +a; }
+mori_compose_env  # .env 를 다시 읽었으니 한 번 더 나눈다
 MORI_PORT="${MORI_API_PORT:-18000}"
 BASE="http://localhost:${MORI_PORT}"
 _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }

@@ -24,6 +24,9 @@
 #   PYTHON                  파이썬 실행 파일 (기본: python3, 3.9 이상)
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
@@ -38,6 +41,7 @@ if [ -f .env ]; then
   source .env
   set +a
 fi
+mori_compose_env  # .env 를 다시 읽었으니 한 번 더 나눈다
 
 case "$(printf '%s' "${MORI_AUTH_ENABLED:-}" | tr '[:upper:]' '[:lower:]')" in
   1|true|yes|on) DEFAULT_USER="${MORI_ADMIN_USER:-admin}";;
