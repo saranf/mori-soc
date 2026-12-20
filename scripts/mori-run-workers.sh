@@ -10,6 +10,9 @@
 #   ./scripts/mori-run-workers.sh cycle        # 수동 1회 수집 사이클 실행
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"

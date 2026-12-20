@@ -21,6 +21,9 @@
 #   --container  openldap 컨테이너명(기본 mori-soc-openldap-1)
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 
 UID_=""; CN=""; PW=""; MAIL=""
 BASE="${MORI_LDAP_BASE_DN:-ou=users,dc=mori,dc=local}"

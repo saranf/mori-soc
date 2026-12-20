@@ -17,11 +17,15 @@
 # 운영을 시작하기 전에 통째로 비우는 것이 안전하다. 이미 운영 데이터가 쌓였다면 이 스크립트를 쓰지 말 것.
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
 [ -f .env ] && { set -a; . ./.env; set +a; }
+mori_compose_env  # .env 를 다시 읽었으니 한 번 더 나눈다
 DB_NAME="${MORI_DB_NAME:-mori_soc}"
 DB_USER="${MORI_DB_USER:-mori}"
 SERVICE="${COMPOSE_SERVICE:-soc-postgres}"

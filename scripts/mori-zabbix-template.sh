@@ -12,6 +12,9 @@
 #
 # 요구: docker compose 스택 실행 중(zabbix-web). 자격증명은 mori-worker MORI_ZABBIX_* 재사용.
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 WORKER="${MORI_WORKER_CONTAINER:-${COMPOSE_PROJECT_NAME:-mori-soc}-mori-worker-1}"
 ACTION="${1:-create}"
 

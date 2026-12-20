@@ -19,6 +19,9 @@
 #   COMPOSE_SERVICE         Postgres 서비스 이름 (기본: soc-postgres)
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
@@ -30,6 +33,7 @@ if [ -f .env ]; then
   source .env
   set +a
 fi
+mori_compose_env  # .env 를 다시 읽었으니 한 번 더 나눈다
 
 DB_NAME="${MORI_DB_NAME:-mori_soc}"
 DB_USER="${MORI_DB_USER:-mori}"

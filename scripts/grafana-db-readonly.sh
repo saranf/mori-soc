@@ -9,6 +9,9 @@
 # 비밀번호는 표준입력으로 psql 에 넘겨 명령줄·프로세스 목록에 남기지 않는다.
 # ============================================================================
 set -euo pipefail
+# MORI_API_PORT 에 주소가 섞인 옛 값(127.0.0.1:18000)을 주소·포트로 나눈다 — scripts/lib/compose-env.sh
+# shellcheck source=lib/compose-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/compose-env.sh"; mori_compose_env
 cd "$(dirname "$0")/.."
 PW="${GRAFANA_DB_RO_PASSWORD:-}"
 if [ -z "$PW" ] && [ -r .env ]; then PW="$(grep -E '^GRAFANA_DB_RO_PASSWORD=' .env | tail -1 | cut -d= -f2-)"; fi

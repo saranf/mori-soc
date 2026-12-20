@@ -6,12 +6,16 @@
 2) **복구 리허설**: pg_dump(custom) → 새 DB 에 pg_restore(scripts/mori-backup.sh · mori-restore.sh 와 같은 옵션) 한 뒤
    행 수가 같고, 감사 원장의 해시 체인이 끝까지 검증돼야 한다. 백업 파일이 있다는 것과 복원이 된다는 것은 다르다.
 
-건너뛰는 경우: Postgres 가 없을 때(로컬), 태그가 없는 얕은 체크아웃, pg_dump/pg_restore 가 PATH · MORI_PG_BIN 에 없을 때.
+건너뛰는 경우: Postgres 가 없을 때(로컬), 태그가 없는 얕은 체크아웃, pg_dump/pg_restore 가 PATH · MORI_PG_BIN 에 없을 때,
+서버와 같은 메이저 버전의 도구가 없고 있는 도구가 서버보다 새로울 때(운영의 mori-backup.sh · mori-restore.sh 는 soc-postgres
+컨테이너 안에서 서버와 같은 버전으로 돈다 — 새 클라이언트의 덤프는 옛 서버에 복원되지 않는다. 예: PG17 의
+`SET transaction_timeout`). CI 는 서비스와 같은 postgres:16-alpine 이미지의 도구를 MORI_PG_BIN 으로 쓴다.
 """
 from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,11 +39,26 @@ def _git(*args: str) -> str | None:
     return out.stdout if out.returncode == 0 else None
 
 
-def _pg_tool(name: str) -> str | None:
+def _pg_tool(name: str, server_major: int | None = None) -> str | None:
+    """MORI_PG_BIN → 서버와 같은 메이저 버전(Debian/Ubuntu 의 /usr/lib/postgresql/<N>/bin) → PATH 순서."""
     bin_dir = os.getenv("MORI_PG_BIN", "").strip()
     if bin_dir and (Path(bin_dir) / name).exists():
         return str(Path(bin_dir) / name)
+    if server_major is not None:
+        same = Path(f"/usr/lib/postgresql/{server_major}/bin") / name
+        if same.exists():
+            return str(same)
     return shutil.which(name)
+
+
+def _tool_major(path: str) -> int | None:
+    """'pg_dump (PostgreSQL) 17.2 (Ubuntu …)' → 17."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"\)\s*(\d+)", out)
+    return int(m.group(1)) if m else None
 
 
 class _TempDb:
@@ -125,9 +144,17 @@ class UpgradeFromTagTests(unittest.TestCase):
 @unittest.skipUnless(POSTGRES and PSYCOPG, "requires MORI_QUERY_BACKEND=postgres + MORI_DATABASE_URL + psycopg")
 class RestoreDrillTests(unittest.TestCase):
     def test_dump_restore_keeps_rows_and_the_audit_chain(self) -> None:
-        pg_dump, pg_restore = _pg_tool("pg_dump"), _pg_tool("pg_restore")
+        import psycopg
+
+        with psycopg.connect(DATABASE_URL) as conn:
+            server_major = conn.info.server_version // 10000
+        pg_dump, pg_restore = _pg_tool("pg_dump", server_major), _pg_tool("pg_restore", server_major)
         if not pg_dump or not pg_restore:
             self.skipTest("pg_dump/pg_restore not found (PATH 또는 MORI_PG_BIN)")
+        client_major = _tool_major(pg_restore)
+        if client_major is not None and client_major > server_major:
+            self.skipTest(f"pg_restore {client_major} 가 서버 {server_major} 보다 새롭다 — 같은 버전 도구 필요"
+                          f"(MORI_PG_BIN 또는 postgresql-client-{server_major})")
         from datetime import datetime, timedelta, timezone
 
         from mori_soc.api.payloads import _isoformat
