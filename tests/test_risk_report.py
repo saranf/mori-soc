@@ -43,7 +43,7 @@ class RiskRegisterReportTests(unittest.TestCase):
         top = rep["rows"][0]
         self.assertEqual(top["cve"], "CVE-2026-1")
         self.assertEqual(top["level"], "매우높음")  # 상 × critical+patch
-        self.assertEqual(top["status"], "자동제안(미평가)")
+        self.assertEqual(top["status"], "suggested")   # 표시 문구(자동 제안)는 labels 가 붙인다
 
     def test_builder_uses_stored_assessment(self) -> None:
         register = {"v1": {"impact": 1, "likelihood": 1, "score": 1, "level": "낮음",
@@ -55,7 +55,7 @@ class RiskRegisterReportTests(unittest.TestCase):
         v1 = next(r for r in rep["rows"] if r["cve"] == "CVE-2026-1")
         self.assertEqual(v1["level"], "낮음")
         self.assertEqual(v1["treatment"], "accept")
-        self.assertEqual(v1["status"], "평가완료")
+        self.assertEqual(v1["status"], "assessed")
 
     def test_csv_has_korean_header_and_treatment_label(self) -> None:
         register = {"v1": {"impact": 3, "likelihood": 3, "score": 9, "level": "매우높음",
@@ -63,8 +63,10 @@ class RiskRegisterReportTests(unittest.TestCase):
         rep = build_risk_register_report(QueryService(_store()), risk_register=register, asset_owners={})
         csv_text = report_to_csv(rep)
         self.assertIn("위험등급", csv_text)
-        self.assertIn("위험처리", csv_text)
+        self.assertIn("위험 처리", csv_text)
         self.assertIn("조치(경감)", csv_text)  # mitigate → 한글 라벨
+        self.assertIn("평가 완료", csv_text)   # assessed → 화면과 같은 문구
+        self.assertIn("패키지", csv_text.splitlines()[0])   # 같은 CVE 가 패키지마다 한 줄 — 어느 패키지인지 보인다
 
     def test_owner_override_importance(self) -> None:
         # 담당자가 중요도를 '하'로 재정의하면 영향도가 낮아진다
@@ -75,7 +77,7 @@ class RiskRegisterReportTests(unittest.TestCase):
         )
         top = next(r for r in rep["rows"] if r["cve"] == "CVE-2026-1")
         self.assertEqual(top["importance"], "하")
-        self.assertEqual(top["impact"], 1)
+        self.assertEqual(top["impact"], 2)   # 중요도 '하'(1) + Critical 보정(+1)
 
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "requires fastapi")

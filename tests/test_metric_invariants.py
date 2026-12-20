@@ -93,7 +93,7 @@ def build_fixture() -> tuple[InMemoryQueryStore, InMemoryStateRepository]:
         SourceSync("wazuh", "error", NOW, last_success_at=NOW, last_error_at=NOW, message="401"),        # 오류 — 보고 중, 정상 아님
         SourceSync("host_log", "success", NOW - timedelta(hours=2), last_success_at=NOW - timedelta(hours=2)),  # 오래됨(SLA 10분)
         SourceSync("ldap", "success", NOW, last_success_at=NOW),                                          # 호스트 없는 소스
-        SourceSync("code_review", "success", NOW - timedelta(days=100), last_success_at=NOW - timedelta(days=100)),  # SLA 없음
+        SourceSync("code_review", "success", NOW - timedelta(days=60), last_success_at=NOW - timedelta(days=60)),  # 푸시형 — 90일 안이면 정상
     ]
     alerts = [
         Alert("a-wazuh-high", "wazuh", NOW - timedelta(hours=1), "ssh brute force", host_id="server-db01", severity="high"),
@@ -600,7 +600,7 @@ class MetricInvariantTests(unittest.TestCase):
     def test_checker_entry_exit_codes(self) -> None:
         out = io.StringIO()
         self.assertEqual(metric_invariants.run(self.fetch, out=out), 0)
-        self.assertRegex(out.getvalue(), r"^OK 16 invariants consistent \(I1 .* D-05\)\n$")
+        self.assertRegex(out.getvalue(), r"^OK 17 invariants consistent \(I1 .* D-05\)\n$")
 
         gaps = self.fetch(metric_invariants.GAPS)
         out = io.StringIO()

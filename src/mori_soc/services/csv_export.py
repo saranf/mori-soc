@@ -14,9 +14,11 @@ import csv as _csv
 import io
 import logging
 import os
+import re
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+
+from mori_soc.util import file_stamp, to_utf8_bom
 
 if TYPE_CHECKING:
     from fastapi.responses import Response, StreamingResponse
@@ -44,21 +46,26 @@ def _cap_rows(rows: Iterable[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]
 _FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 
 
+# 평범한 숫자 — 부호 · 천 단위 쉼표 · 소수. 화면의 CSV(static/js/dashboard.js _csvCell)와 같은 규칙이다.
+# (float() 로 판정하면 "-inf" · "-nan" · "1_000" 도 숫자가 되고, 브라우저 쪽 Number() 와 결과가 갈린다.)
+_PLAIN_NUMBER = re.compile(r"^[+-]?\d[\d,]*(\.\d+)?$")
+# 그 자체로는 수식이 될 수 없는 값 — 표의 "값 없음" 자리표시자. 예전엔 "-" 하나도 위험 문자로 보고 '- 로 내보냈다.
+_HARMLESS = frozenset({"-", "—", "–"})
+
+
 def _looks_numeric(s: str) -> bool:
     """정상 숫자(음수·소수·천단위 콤마 포함)면 True — 무력화 대상에서 제외한다."""
-    t = s.strip().replace(",", "")
-    if not t:
-        return False
-    try:
-        float(t)
-        return True
-    except ValueError:
-        return False
+    return bool(_PLAIN_NUMBER.match(s.strip()))
 
 
 def _defuse(value: Any) -> Any:
-    """수식 인젝션 무력화 — 위험 문자로 시작하는 문자열(숫자 아님) 앞에 `'` 를 붙인다."""
+    """수식 인젝션 무력화 — 위험 문자(= + - @ 탭 CR)로 시작하는 문자열 앞에 `'` 를 붙인다(OWASP).
+
+    예외는 둘뿐이다: 평범한 숫자(-5 · +1,234.5)와, 값 없음 자리표시자("-" 하나). 그 밖의 것은 모두 무력화한다.
+    """
     if not isinstance(value, str) or not value:
+        return value
+    if value.strip() in _HARMLESS:
         return value
     if value[0] in _FORMULA_TRIGGERS and not _looks_numeric(value):
         return "'" + value
@@ -109,17 +116,20 @@ def safe_dict_writer(buf: "io.StringIO", fieldnames: Iterable[str], **kwargs: An
     return SafeDictWriter(buf, fieldnames, **kwargs)
 
 
+# CSV 응답의 Content-Type — 본문은 BOM 을 붙인 UTF-8(엑셀이 더블클릭으로 열어도 한글이 깨지지 않는다).
+CSV_MEDIA_TYPE = "text/csv; charset=utf-8-sig"
+
+
 def csv_text_response(text: str, filename_prefix: str, *, timestamp: str | None = None) -> "Response":
-    """이미 만들어진 CSV 문자열 → BOM 붙인 다운로드 응답(`<prefix>-<UTC>.csv`).
+    """이미 만들어진 CSV 문자열 → BOM 붙인 다운로드 응답(`<prefix>-<표시 시간대 시각>.csv`).
 
     엑셀에서 한글이 깨지지 않도록 UTF-8 BOM 을 붙인다. 문자열은 **빌드 시점에 이미 무력화**된
     것이어야 한다(safe_writer/render_csv 사용) — 완성된 문자열은 재파싱 없이 셀 무력화가 불가.
     """
     from fastapi.responses import Response
-    ts = timestamp or datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    body = ("\ufeff" + text).encode("utf-8")
+    ts = timestamp or file_stamp()
     headers = {"Content-Disposition": f'attachment; filename="{filename_prefix}-{ts}.csv"'}
-    return Response(content=body, media_type="text/csv; charset=utf-8-sig", headers=headers)
+    return Response(content=to_utf8_bom(text), media_type=CSV_MEDIA_TYPE, headers=headers)
 
 
 def render_csv(rows: Iterable[Mapping[str, Any]], header_map: Mapping[str, str]) -> str:
@@ -143,15 +153,17 @@ def csv_streaming_response(
     *,
     timestamp: str | None = None,
 ) -> "StreamingResponse":
-    """UI 공통 CSV 다운로드 응답 — `<prefix>-<UTC타임스탬프>.csv` 첨부.
+    """UI 공통 CSV 다운로드 응답 — `<prefix>-<표시 시간대 시각>.csv` 첨부, 본문은 BOM 붙인 UTF-8.
 
-    행이 상한(MORI_MAX_EXPORT_ROWS)을 넘으면 초과분을 제외하고 헤더로 알린다(잘림 표시).
+    csv_text_response 와 같은 인코딩 · 파일명 규칙이다 — 예전엔 이쪽만 BOM 이 없어, 계정 · 인시던트 · 취약점 ·
+    개인정보 CSV 를 엑셀로 열면 한글이 깨졌다. 행이 상한(MORI_MAX_EXPORT_ROWS)을 넘으면 초과분을 제외하고
+    헤더로 알린다(잘림 표시).
     """
     from fastapi.responses import StreamingResponse
     capped_rows, truncated = _cap_rows(rows)
-    body = render_csv(capped_rows, header_map)
-    ts = timestamp or datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    body = to_utf8_bom(render_csv(capped_rows, header_map))
+    ts = timestamp or file_stamp()
     headers = {"Content-Disposition": f'attachment; filename="{filename_prefix}-{ts}.csv"'}
     if truncated:
         headers["X-MORI-Export-Truncated"] = "true"   # 클라이언트가 잘림을 인지할 수 있게
-    return StreamingResponse(iter([body]), media_type="text/csv; charset=utf-8", headers=headers)
+    return StreamingResponse(iter([body]), media_type=CSV_MEDIA_TYPE, headers=headers)

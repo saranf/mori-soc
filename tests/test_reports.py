@@ -124,12 +124,14 @@ class VulnerabilityReportTests(unittest.TestCase):
         self.assertEqual(self.client.app.state.boot_data_cleanup()["vulnerability_duplicates_marked"], 0)   # 멱등
 
     def test_dry_run_changes_nothing_and_apply_marks_without_deleting(self) -> None:
-        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 2)   # 표시 전: 중복이 해결로 보인다
+        # 표시 전에도 해결이 아니다 — 같은 건(호스트·CVE·패키지)이 이어진 구간이라, 표시 여부와 무관하게 세지 않는다
+        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 0)
+        self.assertEqual(self._reports()[0]["summary"]["duplicates_excluded"], 2)
         dry = self.client.post("/vulnerabilities/mark-duplicates", json={"apply": False}).json()
         self.assertEqual((dry["apply"], dry["count"], dry["marked"], dry["ids"]), (False, 2, 0, ["v-old1", "v-old2"]))
         self.assertEqual(dry["by_host"], {"web01": 2})
         self.assertTrue(all(v.resolved_reason is None for v in self.store.vulnerabilities))
-        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 2)
+        self.assertEqual(self._reports()[0]["summary"]["resolved_in_period"], 0)
 
         done = self.client.post("/vulnerabilities/mark-duplicates", json={"apply": True}).json()
         self.assertEqual((done["count"], done["marked"]), (2, 2))
@@ -170,9 +172,10 @@ class VulnerabilityReportTests(unittest.TestCase):
         self.assertEqual(s["severity_distribution"], {"critical": 1, "high": 1})
         self.assertEqual((mon["vulnerabilities"]["new_30d"], mon["vulnerabilities"]["resolved_30d"]), (1, 1))
         rows = list(csv.reader(io.StringIO(R.report_to_csv(rep))))
-        self.assertIn(R.RESOLVED_IN_PERIOD, rows[0])
-        self.assertEqual(rows[1][rows[0].index(R.RESOLVED_IN_PERIOD)], "1")
-        self.assertIn(R.RESOLVED_IN_PERIOD, R.report_to_csv(mon))
+        self.assertIn("해결(기간 내)", rows[0])
+        self.assertEqual(rows[1][rows[0].index("해결(기간 내)")], "1")
+        self.assertIn("해결(기간 내)", R.report_to_csv(mon))
+        self.assertIn("Resolved (in period)", R.report_to_csv(rep, "en").splitlines()[0])   # 영어 화면이면 영어 머리글
 
     def test_i3_reports_equal_the_screen_and_the_checker_catches_a_mismatch(self) -> None:
         def fetch(path: str) -> Any:
@@ -245,7 +248,9 @@ class AccountReportTests(unittest.TestCase):
     def test_local_section_equals_the_accounts_tab(self) -> None:
         s, tab = self.report["summary"], self.tab
         self.assertEqual((tab["summary"]["accounts"], tab["summary"]["privileged"]), (5, 3))
-        self.assertEqual(tab["counts"], {"leaver": 1, "orphan_priv": 2, "unapproved_sudo": 1, "dormant": 1})
+        # root(uid 0)는 '미등록 특권'이 아니라 '기본 관리자 계정 · 등록 필요' — 누가 만든 계정인지 모르는 것과 다르다
+        self.assertEqual(tab["counts"], {"leaver": 1, "orphan_priv": 1, "builtin_admin": 1, "unapproved_sudo": 1,
+                                         "dormant": 1})
         self.assertEqual((s["local_accounts"], s["local_privileged"], s["local_hosts"]), (5, 3, 2))
         self.assertEqual(s["local_findings"], tab["counts"])
         self.assertEqual([(a["host_key"], a["username"], a["findings"]) for a in self.report["local_accounts"]],
@@ -253,9 +258,9 @@ class AccountReportTests(unittest.TestCase):
 
     def test_monthly_report_account_figures_equal_the_accounts_tab(self) -> None:
         ident = self.client.get("/compliance/reports/monthly_operations").json()["identity"]
-        self.assertEqual(ident, {"local_accounts": 5, "local_privileged": 3, "local_leaver": 1, "local_orphan_priv": 2,
-                                 "local_unapproved_sudo": 1, "local_dormant": 1, "directory_accounts": 5,
-                                 "directory_privileged_accounts": 4})
+        self.assertEqual(ident, {"local_accounts": 5, "local_privileged": 3, "local_leaver": 1, "local_orphan_priv": 1,
+                                 "local_builtin_admin": 1, "local_unapproved_sudo": 1, "local_dormant": 1,
+                                 "directory_accounts": 5, "directory_privileged_accounts": 4})
         self.assertEqual([str(v) for v in metric_invariants.check_all(lambda p: self.client.get(p).json(), ("I15",))], [])
 
     def test_i15_catches_a_report_that_misses_local_accounts(self) -> None:
@@ -270,16 +275,31 @@ class AccountReportTests(unittest.TestCase):
 
     def test_csv_and_pdf_carry_both_sections(self) -> None:
         rows = list(csv.DictReader(io.StringIO(R.report_to_csv(self.report))))
-        sections = [r["구분 / Section"] for r in rows]
-        self.assertEqual((sections.count(R.SECTION_DIRECTORY), sections.count(R.SECTION_LOCAL)), (5, 5))
-        kim = next(r for r in rows if r["구분 / Section"] == R.SECTION_DIRECTORY and r["사용자명"] == "kim")
-        self.assertEqual((kim["특권여부"], kim["그룹"]), ("True", "grafana-admins,zabbix-admins"))
-        deploy = next(r for r in rows if r["사용자명"] == "deploy")
-        self.assertEqual((deploy["호스트 / Host"], deploy["sudo"], deploy["이상 판정 / Findings"]),
-                         ("web01", "True", "orphan_priv|unapproved_sudo"))
+        directory, local = R.SECTION_DIRECTORY[0], R.SECTION_LOCAL[0]
+        sections = [r["구분"] for r in rows]
+        self.assertEqual((sections.count(directory), sections.count(local)), (5, 5))
+        kim = next(r for r in rows if r["구분"] == directory and r["계정"] == "kim")
+        self.assertEqual((kim["특권"], kim["그룹"]), ("예", "grafana-admins, zabbix-admins"))
+        deploy = next(r for r in rows if r["계정"] == "deploy")
+        # 저장 값(True · orphan_priv|unapproved_sudo)이 아니라 화면과 같은 문구로 나온다
+        self.assertEqual((deploy["수집 호스트"], deploy["sudo"], deploy["이상 판정"]),
+                         ("web01", "예", "미등록 특권, 미승인 sudo"))
+        root = next(r for r in rows if r["계정"] == "root")
+        self.assertEqual(root["이상 판정"], "기본 관리자 계정 · 등록 필요")
         seen: list[tuple[str, int]] = []
         R._render_report_pdf_sections(self.report, lambda title, headers, body: seen.append((title, len(body))))
-        self.assertEqual(seen, [(R.SECTION_DIRECTORY, 5), (R.SECTION_LOCAL, 5)])
+        self.assertEqual(seen, [(directory, 5), (local, 5)])
+
+    def test_english_request_gets_english_headers_and_values(self) -> None:
+        rows = list(csv.DictReader(io.StringIO(R.report_to_csv(self.report, "en"))))
+        self.assertEqual(rows[0]["Section"], R.SECTION_DIRECTORY[1])
+        deploy = next(r for r in rows if r["Account"] == "deploy")
+        self.assertEqual((deploy["sudo"], deploy["Findings"]), ("Yes", "Unregistered privilege, Unapproved sudo"))
+        header = R.report_to_csv(self.report, "en").splitlines()[0]
+        self.assertNotRegex(header, r"[가-힣]")                      # 한 파일에 한 언어 — 한영 병기 없음
+        self.assertNotRegex(R.report_to_csv(self.report).splitlines()[0], r"[a-z]+_[a-z]+")   # snake_case 머리글 없음
+        via_route = self.client.get("/compliance/reports/account_privilege?format=csv&lang=en").text
+        self.assertIn("Findings", via_route.splitlines()[0])
 
     def test_local_account_figures_follow_the_account_view_role(self) -> None:
         from mori_soc.api.routes.auth import _LOGIN_FAILURES
@@ -322,16 +342,39 @@ class LogCollectionReportTests(unittest.TestCase):
         table = build_metric_snapshot(self.store).sources.rows   # 진단 창 수집기 표와 같은 목록
         self.assertEqual(sorted(by), sorted(r["source"] for r in table))
         for src in ("fleet", "wazuh", "host_log"):
-            self.assertEqual((by[src]["status_label"], by[src]["configured"]), (R.NOT_CONFIGURED, False), src)
-        self.assertEqual(by["zabbix"]["status_label"], "success")
+            self.assertEqual((by[src]["status"], by[src]["configured"]), ("inactive", False), src)
+        self.assertEqual(by["zabbix"]["status"], "success")
         s = self.report["summary"]
         self.assertEqual((s["total_sources"], s["not_configured_sources"], s["healthy_sources"]), (5, 3, 2))
-        rows = list(csv.DictReader(io.StringIO(R.report_to_csv(self.report))))
-        self.assertEqual({r["소스"]: r["상태"] for r in rows}["wazuh"], "미설정 / Not configured")
+        rows = {r["소스"]: r for r in csv.DictReader(io.StringIO(R.report_to_csv(self.report)))}
+        # 저장 값(success · inactive)이 아니라 수집기 표와 같은 문구
+        self.assertEqual((rows["wazuh"]["상태"], rows["zabbix"]["상태"]), ("미설정", "정상"))
+        self.assertEqual((rows["wazuh"]["마지막 성공 후 경과"], rows["wazuh"]["오래됨 기준"]), ("", ""))
+
+    def test_stale_source_says_so_with_age_and_threshold(self) -> None:
+        # QA: 다섯 달 전 code_review 가 success 로만 나왔다 — 오래됨 · 경과 · 기준이 같이 나와야 한다
+        self.store.source_syncs.append(SourceSync("code_review", "success", NOW - timedelta(days=150),
+                                                  last_success_at=NOW - timedelta(days=150)))
+        self.store.source_syncs.append(SourceSync("ldap", "success", NOW - timedelta(minutes=5),
+                                                  last_success_at=NOW - timedelta(minutes=5)))
+        report = R.build_log_collection_report(QueryService(self.store))
+        rows = {r["소스"]: r for r in csv.DictReader(io.StringIO(R.report_to_csv(report)))}
+        self.assertEqual(rows["code_review"]["상태"], "정상 · 오래됨")
+        self.assertTrue(rows["code_review"]["마지막 성공 후 경과"].startswith("150일"), rows["code_review"])
+        self.assertEqual(rows["code_review"]["오래됨 기준"], "90일")
+        self.assertEqual(rows["ldap"]["상태"], "정상")
+        self.assertEqual((rows["ldap"]["마지막 성공 후 경과"], rows["ldap"]["오래됨 기준"]), ("5분", "8시간"))
+        en = {r["Source"]: r for r in csv.DictReader(io.StringIO(R.report_to_csv(report, "en")))}
+        self.assertEqual((en["code_review"]["Status"], en["code_review"]["Stale after"]), ("Healthy · Stale", "90 d"))
+
+
+LOCAL_TIME = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
 
 
 class ReportTimeLabelTests(unittest.TestCase):
-    """N7 — 리포트의 시각은 UTC 이고 그렇게 적혀 있다."""
+    """내려받는 파일의 시각은 표시 시간대(기본 KST)이고 머리글에 그렇게 적혀 있다. JSON 은 UTC 그대로(I12).
+
+    N7 은 "UTC 로 적고 UTC 라고 표시"였다 — QA(2026-12-19)에서 한국 새벽에 받은 파일이 전날로 찍혀 표시 시간대로 바꿨다."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -345,44 +388,80 @@ class ReportTimeLabelTests(unittest.TestCase):
         cls.client = _client(store, repo)
         cls.reports = {rt: cls.client.get(f"/compliance/reports/{rt}").json() for rt in R.REPORT_TYPES}
 
-    def test_every_csv_time_column_says_utc_and_holds_z_values(self) -> None:
+    def test_every_csv_time_column_names_the_display_timezone_and_holds_local_values(self) -> None:
         checked = 0
         for rtype, report in self.reports.items():
-            rows = list(csv.reader(io.StringIO(R.report_to_csv(report))))
+            text = R.report_to_csv(report)
+            rows = list(csv.reader(io.StringIO(text)))
             header, body = rows[0], rows[1:]
             self.assertTrue(body, rtype)
+            self.assertNotRegex(text, r"\d{4}-\d\d-\d\dT\d\d:\d\d", rtype)   # ISO(…T…Z · 마이크로초)가 그대로 나오지 않는다
+            self.assertNotIn("(UTC)", text, rtype)
             for i, name in enumerate(header):
-                values = [r[i] for r in body if ISO_TIME.match(r[i])]
-                if not values:
-                    continue
-                checked += 1
-                self.assertIn("(UTC)", name, f"{rtype}: {name}")
-                self.assertTrue(all(v.endswith("Z") for v in values), f"{rtype}: {name} {values[:2]}")
+                values = [r[i] for r in body if LOCAL_TIME.match(r[i])]
+                if values:
+                    checked += 1
+                    self.assertIn("(KST)", name, f"{rtype}: {name}")
             for name in header:   # 시각 열 이름인데 표기가 빠진 것(값이 비어 있어도)
-                if re.search(r"일시|로그인|동기화|최종성공|설정일", name):
-                    self.assertIn("(UTC)", name, f"{rtype}: {name}")
-        self.assertGreaterEqual(checked, 5)   # 자산 · 계정(2) · 로그 수집(2) · 위험 대장
+                if re.search(r"로그인|마지막 성공$|마지막 시도|최종 확인|비밀번호 설정|평가 시각", name.split(" (")[0]):
+                    self.assertIn("(KST)", name, f"{rtype}: {name}")
+        self.assertGreaterEqual(checked, 4)   # 자산 · 계정 · 로그 수집 · 위험 대장
 
-    def test_pdf_tables_use_the_same_utc_headers(self) -> None:
+    def test_stored_utc_instant_is_shown_nine_hours_ahead(self) -> None:
+        text = R.report_to_csv(self.reports["risk_register"])        # 평가 시각 2026-12-18T07:21:25+00:00
+        self.assertIn("2026-12-18 16:21", text)
+        with patch.dict(os.environ, {"MORI_DISPLAY_TZ": "UTC"}, clear=False):
+            utc = R.report_to_csv(self.reports["risk_register"])
+        self.assertIn("2026-12-18 07:21", utc)
+        self.assertIn("(UTC)", utc.splitlines()[0])                  # 표시 시간대를 UTC 로 두면 머리글도 UTC
+
+    def test_pdf_tables_use_the_same_headers_and_local_values(self) -> None:
         for rtype, report in self.reports.items():
             seen: list[tuple[list[str], list[list[Any]]]] = []
             R._render_report_pdf_sections(report, lambda _t, headers, body, _s=seen: _s.append((headers, body)))
             for headers, body in seen:
                 for i, name in enumerate(headers):
-                    if any(isinstance(r[i], str) and ISO_TIME.match(r[i]) for r in body):
-                        self.assertIn("(UTC)", name, f"{rtype}: {name}")
+                    self.assertFalse(any(isinstance(r[i], str) and ISO_TIME.match(r[i]) for r in body), f"{rtype}: {name}")
+                    if any(isinstance(r[i], str) and LOCAL_TIME.match(r[i]) for r in body):
+                        self.assertIn("(KST)", name, f"{rtype}: {name}")
 
     @unittest.skipUnless(importlib.util.find_spec("reportlab"), "requires reportlab")
-    def test_every_pdf_carries_the_utc_note(self) -> None:
-        from reportlab.platypus import Paragraph, SimpleDocTemplate
+    def test_every_pdf_header_is_readable_and_has_a_signoff_block(self) -> None:
+        from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Table
 
         for rtype, report in self.reports.items():
             stories: list[list[Any]] = []
             with patch.object(SimpleDocTemplate, "build", lambda _doc, story, _s=stories: _s.append(story)):
                 R.report_to_pdf(report)
             texts = [f.text for f in stories[0] if isinstance(f, Paragraph)]
-            self.assertTrue(any(R.UTC_NOTE in t for t in texts), rtype)
+            meta = texts[1]
+            self.assertRegex(meta, r"^생성 \d{4}-\d\d-\d\d \d\d:\d\d KST", rtype)   # 사람이 읽는 생성 시각
+            self.assertNotIn("report_type", meta, rtype)                 # 내부 식별자 · 마이크로초가 찍히지 않는다
+            self.assertNotIn("generated_at", meta, rtype)
+            self.assertTrue(any(isinstance(f, KeepTogether) for f in stories[0]), rtype)   # 작성 · 검토 · 승인 확인란
+            tables = [f for f in stories[0] if isinstance(f, Table)]
+            page_mm = 210 if rtype in R.PORTRAIT_REPORTS else 297          # A4 세로 / 가로, 여백 12mm × 2
+            for t in tables:   # 표는 쪽 너비를 꽉 채운다(예전엔 왼쪽 절반만 차거나 오른쪽 밖으로 나갔다)
+                self.assertAlmostEqual(sum(t._colWidths), (page_mm - 24) * 72 / 25.4, delta=1.0, msg=rtype)
             self.assertEqual(self.client.get(f"/compliance/reports/{rtype}?format=pdf").status_code, 200, rtype)
+
+    def test_period_reports_print_their_period(self) -> None:
+        mon = R.report_to_csv(self.reports["monthly_operations"])
+        self.assertRegex(mon, r"대상 기간,\d{4}-\d\d-\d\d ~ \d{4}-\d\d-\d\d \(최근 30일\)")
+        self.assertNotRegex(mon, r"[가-힣]\.[a-z_]+,")                 # `심각도별.low` 같은 내부 키가 찍히지 않는다
+        self.assertIn("통과율(점검한 항목),N/A (점검한 항목 없음)", mon)   # 점검 0건이면 0.0 이 아니라 N/A
+        from reportlab.platypus import Paragraph, SimpleDocTemplate
+        for rtype in ("vulnerability_assessment", "monthly_operations"):
+            stories: list[list[Any]] = []
+            with patch.object(SimpleDocTemplate, "build", lambda _doc, story, _s=stories: _s.append(story)):
+                R.report_to_pdf(self.reports[rtype])
+            meta = [f.text for f in stories[0] if isinstance(f, Paragraph)][1]
+            self.assertRegex(meta, r"대상 기간 \d{4}-\d\d-\d\d ~ \d{4}-\d\d-\d\d", rtype)
+
+    @unittest.skipUnless(importlib.util.find_spec("reportlab"), "requires reportlab")
+    def test_monthly_pdf_fits_one_page(self) -> None:
+        pdf = R.report_to_pdf(self.reports["monthly_operations"])
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page[^s]", pdf)), 1)   # 가로 쪽일 때는 끝의 4행이 2쪽으로 넘어갔다
 
     def test_i12_covers_the_report_responses(self) -> None:
         for path in (metric_invariants.REPORT_ASSETS, metric_invariants.REPORT_ACCOUNTS, metric_invariants.REPORT_LOGS,
@@ -462,7 +541,7 @@ class ResolvedReasonPostgresTests(unittest.TestCase):
             self.assertEqual((dry["count"], dry["marked"], dry["by_host"]), (2, 0, {"web01": 2}))
             self.assertTrue(all(v.resolved_reason is None for v in repo.snapshot().vulnerabilities))   # dry-run 은 그대로
             before = client.get("/compliance/reports/vulnerability_assessment").json()["summary"]
-            self.assertEqual((before["total_vulnerabilities"], before["resolved_in_period"]), (1, 2))
+            self.assertEqual((before["total_vulnerabilities"], before["resolved_in_period"]), (1, 0))   # 표시 전에도 해결 아님
             done = client.post("/vulnerabilities/mark-duplicates", json={"apply": True}).json()
             self.assertEqual((done["count"], done["marked"]), (2, 2))
             after = client.get("/compliance/reports/vulnerability_assessment").json()["summary"]

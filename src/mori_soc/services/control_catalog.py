@@ -156,7 +156,8 @@ def _head_counts(controls: Any) -> dict[str, int]:
     return out
 
 
-def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
+def build_tree(catalog: dict[str, Any] | None = None,
+               connected_sources: set[str] | None = None) -> dict[str, Any]:
     """UI용 트리 + 커버리지 요약을 만든다."""
     cat = catalog or load_catalog()
     controls = cat.get("controls", [])
@@ -207,20 +208,21 @@ def build_tree(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     # 통제만 집계하고(_coverage), 전체 중 몇 %가 실제 검토됐는지를 별도로 노출한다.
     total = len(controls)
     reviewed = sum(1 for c in controls if str(c.get("status", "draft")) == "reviewed")
-    return {
-        "meta": cat.get("meta", {}),
-        "coverage": {
-            "lite": _coverage(controls, _LITE_SOURCES),
-            "full": _coverage(controls, _FULL_SOURCES),
-            "review": {
-                "reviewed": reviewed,
-                "draft": total - reviewed,
-                "total": total,
-                "pct": round(reviewed / total * 100, 1) if total else 0.0,
-            },
+    coverage: dict[str, Any] = {
+        "lite": _coverage(controls, _LITE_SOURCES),
+        "full": _coverage(controls, _FULL_SOURCES),
+        "review": {
+            "reviewed": reviewed,
+            "draft": total - reviewed,
+            "total": total,
+            "pct": round(reviewed / total * 100, 1) if total else 0.0,
         },
-        "tree": tree,
     }
+    if connected_sources is not None:
+        # 화면의 "커버리지" — 이 환경에서 **지금 보고 중인** 소스(+ MORI 자체 기록)로 센 값. lite · full 은 고정된 소스 묶음으로
+        # 센 값이라, full 은 연결하지 않은 소스까지 쳐서 검토율과 같아지곤 했다(QA: 24.2% · 29.9% · 29.9% 가 따로 뜸).
+        coverage["connected"] = _coverage(controls, set(connected_sources))
+    return {"meta": cat.get("meta", {}), "coverage": coverage, "tree": tree}
 
 
 # 증적 소스 → UI 라벨/딥링크 탭
@@ -460,142 +462,214 @@ def control_evidence_csv(control_id: str, gaps: dict[str, Any] | None = None,
 
 # ── 증적 문서 (evidence document) — 통제 팩이 아니라 '증적'만 예쁘게 ──────────────
 # doc 구조: {control:{id,title_ko,title_en,framework,intent_ko}, status, generated_at,
-#           collector, inventory:[{hostname,ip,status,source}], live:[{label,summary}],
+#           collector(내려받은 사람), sources:[...], inventory:[{hostname,ip,status,source}],
+#           inventory_reason: "" | "no_inventory_source" | "no_hosts",
+#           scan_hosts:[{hostname,open,critical,high}], live:[{label,summary}],
 #           records:[{collected_at,kind,title,collected_by,reference,body}]}
+# 읽는 법(QA 2026-12-19): 맨 위의 사람은 이 문서를 **내려받은 사람**이다(예전엔 "수집자"라 증적을 모은 사람처럼 읽혔다).
+# 자산 목록이 비면 왜 비었는지 적는다 — 이 통제의 증적 소스가 자산 목록을 내지 않는 것인지, 수집된 호스트가 없는 것인지.
 
-def evidence_document_csv(doc: dict[str, Any]) -> str:
-    """증적 문서 CSV — 자산 인벤토리 표 + 문서화된 증적 표(엑셀에서 두 표로 읽힘)."""
+_EVDOC_TEXT: dict[str, tuple[str, str]] = {
+    "doc": ("증적 문서", "Evidence document"),
+    "control": ("통제", "Control"), "framework": ("프레임워크", "Framework"),
+    "impl": ("이행 상태", "Implementation status"),
+    "gen": ("생성", "Generated"), "exported_by": ("내려받은 사람", "Exported by"),
+    "sources": ("증적 소스", "Evidence sources"),
+    "inv": ("자산 목록 (수집 시점)", "Asset inventory (at collection time)"),
+    "inv_total": ("총 {n}대 · 수집 시점에 소스가 보고한 자산", "{n} assets · as reported by the sources at collection time"),
+    "no_inventory_source": ("이 통제의 증적 소스({src})는 자산 목록을 내지 않아요. 자산 목록은 Fleet · Zabbix 가 증적 소스인 통제에 실려요.",
+                            "This control's evidence sources ({src}) do not provide an asset inventory. Inventories appear on controls whose sources include Fleet or Zabbix."),
+    "no_sources": ("이 통제에는 카탈로그에 지정된 증적 소스가 없어요 — 아래 문서화된 증적만 실려요.",
+                   "No evidence source is designated for this control in the catalogue; only the documented evidence below applies."),
+    "no_hosts": ("증적 소스({src})가 지정돼 있지만 수집된 자산이 없어요 — 커넥터 연결과 수집 상태를 확인하세요.",
+                 "Evidence sources ({src}) are designated but no assets were collected. Check the connector and its collection status."),
+    "scan": ("취약점 스캔 대상 (Trivy)", "Vulnerability scan targets (Trivy)"),
+    "scan_total": ("열린 취약점이 있는 호스트 {n}대 · 건 = 호스트 · CVE · 패키지", "{n} hosts with open vulnerabilities · one finding = host · CVE · package"),
+    "open": ("열린 취약점", "Open findings"),
+    "live": ("그 밖의 수집 현황", "Other collected status"),
+    "docd": ("문서화된 증적", "Documented evidence"),
+    "docd_none": ("(문서화된 증적 없음)", "(no documented evidence)"),
+    "hn": ("호스트명", "Hostname"), "status": ("상태", "Status"), "source": ("소스", "Source"),
+    "summary": ("요약", "Summary"),
+    "date": ("일자", "Date"), "kind": ("유형", "Type"), "title": ("제목", "Title"),
+    "by": ("기록자", "Recorded by"), "ref": ("참조", "Reference"), "body": ("내용", "Content"),
+    "footer": ("MORI SOC 증적 문서 — 감사 대응 증적", "MORI SOC evidence document — audit evidence"),
+}
+_EVDOC_KIND = {"자동": ("자동", "Automatic"), "수기": ("수기", "Manual")}
+
+
+def _evdoc_t(key: str, lang: str, **kw: Any) -> str:
+    ko, en = _EVDOC_TEXT[key]
+    text = en if str(lang).lower() == "en" else ko
+    return text.format(**kw) if kw else text
+
+
+def _evdoc_fw(framework: Any) -> str:
+    return "ISMS-P 2023" if framework == "isms-p" else ("ISO 27001:2022" if framework == "iso27001" else str(framework or ""))
+
+
+def _evdoc_inventory_note(doc: dict[str, Any], lang: str) -> str:
+    """자산 목록이 빈 이유 한 줄. 예전 doc(inventory_reason 없음)은 소스 유무로 추정한다."""
+    srcs = [str(x) for x in doc.get("sources") or []]
+    reason = doc.get("inventory_reason") or ("no_hosts" if any(x in ("fleet", "zabbix") for x in srcs) else "no_inventory_source")
+    if reason == "no_inventory_source" and not srcs:
+        return _evdoc_t("no_sources", lang)
+    inv_srcs = [x for x in srcs if x in ("fleet", "zabbix")] if reason == "no_hosts" else srcs
+    return _evdoc_t(reason, lang, src=", ".join(inv_srcs) or "-")
+
+
+def _evdoc_tables(doc: dict[str, Any], lang: str) -> dict[str, tuple[list[str], list[list[Any]]]]:
+    """CSV · PDF 가 함께 쓰는 표(머리글 + 행) — 값의 표시 문구 · 시각 변환을 한 곳에서 한다."""
+    from mori_soc.services.labels import status_label
+    from mori_soc.util import fmt_local
+
+    def t(key: str) -> str:
+        return _evdoc_t(key, lang)
+    en = str(lang).lower() == "en"
+    inv = [[h.get("hostname", ""), h.get("ip", ""), status_label("host", h.get("status", ""), lang), h.get("source", "")]
+           for h in doc.get("inventory", [])]
+    scan = [[h.get("hostname", ""), h.get("open", 0), h.get("critical", 0), h.get("high", 0)]
+            for h in doc.get("scan_hosts", [])]
+    live = [[e.get("label", ""), e.get("summary", "")] for e in doc.get("live", [])]
+    recs = [[fmt_local(r.get("collected_at", "")), _EVDOC_KIND.get(str(r.get("kind", "")), (r.get("kind", ""),) * 2)[1 if en else 0],
+             r.get("title", ""), r.get("collected_by", ""), r.get("reference", ""), r.get("body", "")]
+            for r in doc.get("records", [])]
+    return {
+        "inv": ([t("hn"), "IP", t("status"), t("source")], inv),
+        "scan": ([t("hn"), t("open"), "Critical", "High"], scan),
+        "live": ([t("source"), t("summary")], live),
+        "records": ([t("date"), t("kind"), t("title"), t("by"), t("ref"), t("body")], recs),
+    }
+
+
+def evidence_document_csv(doc: dict[str, Any], lang: str = "ko") -> str:
+    """증적 문서 CSV — 자산 목록 표 + 문서화된 증적 표(엑셀에서 여러 표로 읽힘). 머리글 · 값은 ``lang`` 한 언어."""
+    from mori_soc.services.labels import status_label
+    from mori_soc.util import display_tz_label, fmt_local
+
+    def t(key: str) -> str:
+        return _evdoc_t(key, lang)
     c = doc.get("control", {})
+    en = str(lang).lower() == "en"
+    tables = _evdoc_tables(doc, lang)
     buf = io.StringIO()
     w = safe_writer(buf)
-    w.writerow(["# 통제", c.get("id", ""), c.get("title_ko", "")])
-    w.writerow(["# 프레임워크", c.get("framework", ""), f"이행상태: {doc.get('status', '')}"])
-    w.writerow(["# 생성", (doc.get("generated_at") or "")[:19], f"수집자: {doc.get('collector', '')}"])
+    title = (c.get("title_en") or c.get("title_ko")) if en else (c.get("title_ko") or c.get("title_en"))
+    w.writerow([f"# {t('control')}", c.get("id", ""), title or ""])
+    w.writerow([f"# {t('framework')}", _evdoc_fw(c.get("framework")),
+                f"{t('impl')}: {status_label('control', doc.get('status', ''), lang)}"])
+    w.writerow([f"# {t('gen')}", f"{fmt_local(doc.get('generated_at') or '')} {display_tz_label()}".strip(),
+                f"{t('exported_by')}: {doc.get('collector', '')}"])
     w.writerow([])
-    w.writerow(["[자산 인벤토리]"])
-    w.writerow(["호스트명", "IP", "상태", "소스"])
-    for h in doc.get("inventory", []):
-        w.writerow([h.get("hostname", ""), h.get("ip", ""), h.get("status", ""), h.get("source", "")])
-    if not doc.get("inventory"):
-        w.writerow(["(수집된 자산 없음)"])
-    if doc.get("live"):
-        w.writerow([])
-        w.writerow(["[기타 실증적]"])
-        w.writerow(["소스", "요약"])
-        for e in doc["live"]:
-            w.writerow([e.get("label", ""), e.get("summary", "")])
+    w.writerow([f"[{t('inv')}]"])
+    head, rows = tables["inv"]
+    if rows:
+        w.writerow(head)
+        w.writerows(rows)
+    else:
+        w.writerow([_evdoc_inventory_note(doc, lang)])
+    for key in ("scan", "live"):
+        head, rows = tables[key]
+        if rows:
+            w.writerow([])
+            w.writerow([f"[{t(key)}]"])
+            w.writerow(head)
+            w.writerows(rows)
     w.writerow([])
-    w.writerow(["[문서화된 증적]"])
-    w.writerow(["일자", "유형", "제목", "수집자", "참조", "내용"])
-    for r in doc.get("records", []):
-        w.writerow([r.get("collected_at", ""), r.get("kind", ""), r.get("title", ""),
-                    r.get("collected_by", ""), r.get("reference", ""), r.get("body", "")])
-    if not doc.get("records"):
-        w.writerow(["(문서화된 증적 없음)"])
+    w.writerow([f"[{t('docd')}]"])
+    head, rows = tables["records"]
+    if rows:
+        w.writerow(head)
+        w.writerows(rows)
+    else:
+        w.writerow([t("docd_none")])
     return buf.getvalue()
 
 
 def evidence_document_pdf(doc: dict[str, Any], lang: str = "ko") -> bytes:
-    """증적 문서 PDF — 자산 인벤토리·문서화 증적을 표로. lang(ko/en)으로 UI 언어를 따른다."""
+    """증적 문서 PDF — 자산 목록 · 스캔 대상 · 문서화 증적을 표로. lang(ko/en)으로 UI 언어를 따른다."""
     try:
         from reportlab.lib import colors
-        from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.lib.units import mm
-        from reportlab.platypus import (
-            Paragraph,
-            SimpleDocTemplate,
-            Spacer,
-            Table,
-            TableStyle,
-        )
+        from reportlab.platypus import Paragraph, Spacer
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError("reportlab not installed; PDF output unavailable") from exc
-    from mori_soc.services.pdf import get_pdf_font as _get_pdf_font
+    from mori_soc.services.labels import status_label
+    from mori_soc.services.pdf import (
+        PALETTE,
+        doc_meta_line,
+        esc,
+        fit_col_widths,
+        get_pdf_font,
+        new_doc,
+        pdf_table,
+    )
 
+    def t(key: str, **kw: Any) -> str:
+        return _evdoc_t(key, lang, **kw)
     c = doc.get("control", {})
     _en = str(lang).lower() == "en"
 
     def pick(ko: Any, en: Any) -> str:
         return str((en or ko) if _en else (ko or en) or "")
-    T = {
-        "doc": "Evidence document" if _en else "증적 문서",
-        "inv": "Asset inventory (live)" if _en else "자산 인벤토리 (실증적)",
-        "inv_none": "(no collected asset inventory)" if _en else "(수집된 자산 인벤토리 없음)",
-        "live": "Other live evidence" if _en else "기타 실증적",
-        "docd": "Documented evidence" if _en else "문서화된 증적",
-        "docd_none": "(no documented evidence)" if _en else "(문서화된 증적 없음)",
-        "hn": "Hostname" if _en else "호스트명", "status": "Status" if _en else "상태",
-        "source": "Source" if _en else "소스",
-        "date": "Date" if _en else "일자", "kind": "Type" if _en else "유형",
-        "title": "Title" if _en else "제목", "by": "Collector" if _en else "수집자",
-        "ref": "Reference" if _en else "참조",
-        "gen": "Generated" if _en else "생성",
-        "footer": "MORI SOC evidence document — audit evidence" if _en else "MORI SOC 증적 문서 — 감사 대응 증적",
-    }
-    font = _get_pdf_font()
+    font = get_pdf_font()
     styles = getSampleStyleSheet()
-    h1 = ParagraphStyle("h1", parent=styles["Title"], fontName=font, fontSize=15, leading=19, spaceAfter=2)
-    h2 = ParagraphStyle("h2", parent=styles["Heading2"], fontName=font, fontSize=11.5, leading=15, spaceBefore=12, spaceAfter=5)
-    body = ParagraphStyle("body", parent=styles["Normal"], fontName=font, fontSize=9.5, leading=13)
-    small = ParagraphStyle("small", parent=styles["Normal"], fontName=font, fontSize=8, leading=11, textColor=colors.grey)
-    cell = ParagraphStyle("cell", parent=styles["Normal"], fontName=font, fontSize=8.5, leading=11)
-
-    def esc(s: Any) -> str:
-        return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-    def _table(headers: list[str], rows: list[list[Any]], widths: list[float]) -> Table:
-        # 공유 헬퍼로 위임 — 팔레트(검정·중립) 통일, 중복 스타일 제거.
-        from mori_soc.services.reports import pdf_table
-        return pdf_table(headers, rows, widths, font=font)
+    black = colors.HexColor(PALETTE["black"])
+    h1 = ParagraphStyle("h1", parent=styles["Title"], fontName=font, fontSize=15, leading=19, spaceAfter=2,
+                        textColor=black, alignment=0)
+    h2 = ParagraphStyle("h2", parent=styles["Heading2"], fontName=font, fontSize=11.5, leading=15, spaceBefore=12,
+                        spaceAfter=5, textColor=black, keepWithNext=1)
+    body = ParagraphStyle("body", parent=styles["Normal"], fontName=font, fontSize=9.5, leading=13, textColor=black)
+    small = ParagraphStyle("small", parent=styles["Normal"], fontName=font, fontSize=8, leading=11, textColor=black)
 
     buf = io.BytesIO()
-    docp = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm,
-                             topMargin=16 * mm, bottomMargin=14 * mm,
-                             title=f"MORI Evidence {c.get('id')}")
-    fw = "ISMS-P 2023" if c.get("framework") == "isms-p" else ("ISO 27001:2022" if c.get("framework") == "iso27001" else str(c.get("framework", "")))
+    docp = new_doc(buf, margin_mm=16.0, title=f"MORI Evidence {c.get('id')}")
+    tables = _evdoc_tables(doc, lang)
+
+    def _table(key: str, drop_last: bool = False) -> Any:
+        head, rows = tables[key]
+        if drop_last:   # 본문(내용)은 길어서 PDF 표에는 싣지 않는다 — CSV 에 있다
+            head, rows = head[:-1], [r[:-1] for r in rows]
+        return pdf_table(head, rows, fit_col_widths(head, rows, docp.width, font=font), font=font)
+
     story: list[Any] = []
-    story.append(Paragraph(f"{T['doc']} · [{esc(c.get('id'))}] {esc(pick(c.get('title_ko'), c.get('title_en')))}", h1))
-    sub = " · ".join(x for x in [esc(pick(c.get("title_en"), c.get("title_ko"))), fw] if x)
+    story.append(Paragraph(f"{t('doc')} · [{esc(c.get('id'))}] {esc(pick(c.get('title_ko'), c.get('title_en')))}", h1))
+    sub = " · ".join(x for x in [esc(pick(c.get("title_en"), c.get("title_ko"))), _evdoc_fw(c.get("framework"))] if x)
     story.append(Paragraph(sub, small))
-    _status_lbl = "Status" if _en else "이행상태"
-    _by_lbl = "Collector" if _en else "수집자"
-    meta = " · ".join(x for x in [f"{T['gen']} {esc((doc.get('generated_at') or '')[:19])}",
-             f"{_by_lbl} {esc(doc.get('collector'))}" if doc.get("collector") else "",
-             f"{_status_lbl} {esc(doc.get('status'))}"] if x)
-    story.append(Paragraph(meta, small))
+    extra = [f"{t('exported_by')} {doc.get('collector')}"] if doc.get("collector") else []
+    extra.append(f"{t('impl')} {status_label('control', doc.get('status', ''), lang)}")
+    if doc.get("sources"):
+        extra.append(f"{t('sources')} {', '.join(str(x) for x in doc['sources'])}")
+    story.append(Paragraph(esc(doc_meta_line(doc.get("generated_at") or "", lang=lang, extra=extra)), small))
     if c.get("intent_ko") or c.get("intent_en"):
         story.append(Spacer(1, 3 * mm))
         story.append(Paragraph(esc(pick(c.get("intent_ko"), c.get("intent_en"))), body))
 
-    story.append(Paragraph(T["inv"], h2))
-    inv = doc.get("inventory", [])
-    if inv:
-        rows = [[h.get("hostname", ""), h.get("ip", ""), h.get("status", ""), h.get("source", "")] for h in inv]
-        story.append(_table([T["hn"], "IP", T["status"], T["source"], ], rows,
-                            [70 * mm, 40 * mm, 30 * mm, 28 * mm]))
-        _tot = f"{len(inv)} rows · live-refreshed assets at collection time" if _en else f"총 {len(inv)}건 · 수집 시점 자동 현행화 자산"
-        story.append(Paragraph(_tot, small))
+    story.append(Paragraph(t("inv"), h2))
+    if tables["inv"][1]:
+        story.append(_table("inv"))
+        story.append(Paragraph(t("inv_total", n=len(tables["inv"][1])), small))
     else:
-        story.append(Paragraph(T["inv_none"], small))
+        story.append(Paragraph(esc(_evdoc_inventory_note(doc, lang)), small))
 
-    if doc.get("live"):
-        story.append(Paragraph(T["live"], h2))
-        for e in doc["live"]:
-            story.append(Paragraph(f"• [{esc(e.get('label'))}] {esc(e.get('summary'))}", body))
+    if tables["scan"][1]:
+        story.append(Paragraph(t("scan"), h2))
+        story.append(_table("scan"))
+        story.append(Paragraph(t("scan_total", n=len(tables["scan"][1])), small))
 
-    story.append(Paragraph(T["docd"], h2))
-    recs = doc.get("records", [])
-    if recs:
-        rows = [[r.get("collected_at", ""), r.get("kind", ""), r.get("title", ""),
-                 r.get("collected_by", ""), r.get("reference", "")] for r in recs]
-        story.append(_table([T["date"], T["kind"], T["title"], T["by"], T["ref"]], rows,
-                            [22 * mm, 16 * mm, 66 * mm, 24 * mm, 40 * mm]))
+    if tables["live"][1]:
+        story.append(Paragraph(t("live"), h2))
+        story.append(_table("live"))
+
+    story.append(Paragraph(t("docd"), h2))
+    if tables["records"][1]:
+        story.append(_table("records", drop_last=True))
     else:
-        story.append(Paragraph(T["docd_none"], small))
+        story.append(Paragraph(t("docd_none"), small))
 
     story.append(Spacer(1, 8 * mm))
-    story.append(Paragraph(T["footer"], small))
+    story.append(Paragraph(t("footer"), small))
     docp.build(story)
     return buf.getvalue()
 

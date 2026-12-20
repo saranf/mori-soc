@@ -233,8 +233,9 @@ def build_go_live(
     https_ok: bool,
     strong_admin: bool,
     has_real_source: bool,
+    evidence_signing: bool = False,
 ) -> dict[str, Any]:
-    """실전 전환 준비 상태 — 5개 항목의 done 판정 + 전환 안내(비파괴)."""
+    """실전 전환 준비 상태 — 6개 항목의 done 판정 + 전환 안내(비파괴)."""
     steps = [
         {"id": "seed_off", "ko": "데모 시드 끄기 (MORI_DEMO_SEED=0)",
          "en": "Turn off demo seed (MORI_DEMO_SEED=0)", "done": not demo_seed_active},
@@ -246,6 +247,9 @@ def build_go_live(
          "en": "Configure HTTPS (or behind a TLS proxy)", "done": bool(https_ok)},
         {"id": "real_source", "ko": "실 소스 연결(경보/자산이 실제로 수집됨)",
          "en": "Connect a real source (alerts/assets actually collected)", "done": bool(has_real_source)},
+        # 운영 모드는 서명 키가 없으면 증적 번들을 내주지 않는다(api.http_helpers.bundle_signing)
+        {"id": "evidence_signing", "ko": "증적 서명 키 설정 (MORI_EVIDENCE_SIGNING_PRIVATE_KEY)",
+         "en": "Set the evidence signing key (MORI_EVIDENCE_SIGNING_PRIVATE_KEY)", "done": bool(evidence_signing)},
     ]
     done = sum(1 for s in steps if s["done"])
     return {

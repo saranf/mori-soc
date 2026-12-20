@@ -25,7 +25,8 @@ class SecureBootUnitTests(unittest.TestCase):
                 self.assertEqual(_production_mode(), expected, val)
 
     def test_enforce_raises_in_production_without_auth(self) -> None:
-        with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": ""}, clear=False):
+        with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": "",
+                                     "MORI_BIND_ADDR": "127.0.0.1"}, clear=False):
             with self.assertRaises(RuntimeError):
                 _enforce_secure_boot(auth_enabled=False)
             _enforce_secure_boot(auth_enabled=True)  # 인증 켜져 있으면 통과(예외 없음)
@@ -38,7 +39,8 @@ class SecureBootUnitTests(unittest.TestCase):
 
     def test_enforce_raises_on_insecure_defaults_in_production(self) -> None:
         # 운영 모드 + 인증 켜져도 약한 비밀번호·placeholder 시크릿이 있으면 부팅 거부(#26/C2).
-        with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": ""}, clear=False):
+        with patch.dict(os.environ, {"MORI_DEMO_MODE": "false", "MORI_ALLOW_INSECURE_AUTH": "",
+                                     "MORI_BIND_ADDR": "127.0.0.1"}, clear=False):
             with self.assertRaises(RuntimeError):
                 _enforce_secure_boot(auth_enabled=True, insecure_defaults=["MORI_ADMIN_PASSWORD"])
             _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])  # 문제 없으면 통과
@@ -79,12 +81,24 @@ class SecureBootUnitTests(unittest.TestCase):
                                      "MORI_ALLOW_INSECURE_AUTH": ""}, clear=False):
             _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])  # 통과
 
-    def test_demo_off_alone_does_not_https_refuse(self) -> None:
-        # 엄격 프로파일이 아니면 HTTPS 미구성만으로 부팅을 막지 않는다(기존 배포 호환).
-        with patch.dict(os.environ, {"MORI_PROFILE": "", "MORI_DEMO_MODE": "false",
-                                     "MORI_PUBLIC_URL": "http://x", "MORI_BEHIND_TLS_PROXY": "",
-                                     "MORI_ALLOW_INSECURE_AUTH": ""}, clear=False):
-            _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])  # 통과
+    def test_production_mode_needs_https_unless_loopback_only(self) -> None:
+        # QA 2026-12-19: 운영 모드는 HTTPS 가 있어야 뜬다. 예외는 이 컴퓨터 안에서만 여는 경우(compose 기본 127.0.0.1).
+        base = {"MORI_PROFILE": "", "MORI_DEMO_MODE": "false", "MORI_PUBLIC_URL": "http://x", "MORI_COOKIE_SECURE": "",
+                "MORI_BEHIND_TLS_PROXY": "", "MORI_ALLOW_INSECURE_AUTH": ""}
+        for bind in ("", "0.0.0.0", "10.0.0.5"):                       # 어디에 열렸는지 모르면 닫힌 쪽으로
+            with patch.dict(os.environ, {**base, "MORI_BIND_ADDR": bind}, clear=False):
+                with self.assertRaises(RuntimeError, msg=bind):
+                    _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])
+        with patch.dict(os.environ, {**base, "MORI_BIND_ADDR": "127.0.0.1"}, clear=False):
+            _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])   # 루프백 전용 → 통과
+            self.assertEqual(_compute_security_posture(True, []), "insecure")   # 그래도 태세는 insecure
+        with patch.dict(os.environ, {**base, "MORI_BIND_ADDR": "0.0.0.0", "MORI_BEHIND_TLS_PROXY": "true"}, clear=False):
+            _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])   # TLS 프록시 뒤 → 통과
+        with patch.dict(os.environ, {**base, "MORI_PROFILE": "production", "MORI_BIND_ADDR": "127.0.0.1"}, clear=False):
+            with self.assertRaises(RuntimeError):                           # 엄격 프로파일은 루프백 예외도 없다
+                _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])
+        with patch.dict(os.environ, {**base, "MORI_DEMO_MODE": "true", "MORI_BIND_ADDR": "0.0.0.0"}, clear=False):
+            _enforce_secure_boot(auth_enabled=True, insecure_defaults=[])   # 데모는 막지 않는다
 
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "requires fastapi")
@@ -111,6 +125,10 @@ class SecureBootAppTests(unittest.TestCase):
         body = c.get("/health").json()
         self.assertIn("security_posture", body)
         self.assertEqual(body["security_posture"], "insecure")   # 인증 꺼진 데모 → insecure
+        # 어떤 빌드가 떠 있는지 — 버전 + 커밋(이미지에 넣지 않았으면 unknown)
+        from mori_soc.version import __version__
+        self.assertEqual(body["version"], __version__)
+        self.assertIn("build", body)
 
     def test_csrf_blocks_cross_origin_state_change(self) -> None:
         from fastapi.testclient import TestClient

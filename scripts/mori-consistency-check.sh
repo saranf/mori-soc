@@ -13,7 +13,7 @@
 #   검사 본체: src/mori_soc/services/metric_invariants.py (테스트가 쓰는 것과 같은 함수, 표준 라이브러리만)
 #
 # 출력 · 종료 코드 (cron 에 그대로 걸 수 있다):
-#   0  "OK 16 invariants consistent (...)" 한 줄
+#   0  "OK 17 invariants consistent (...)" 한 줄
 #   1  위반마다 한 줄 — "VIOLATION <id>: <무엇이 다른가>: <값> != <값>"
 #   2  "ERROR ..." — 접속·로그인 실패(점검을 못 했다)
 #

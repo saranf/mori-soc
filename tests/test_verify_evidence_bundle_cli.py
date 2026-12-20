@@ -95,5 +95,44 @@ class VerifyBundleCliTests(unittest.TestCase):
         self.assertEqual(self._run(path)[0], 2)
 
 
+    # ── Ed25519: 공개 키만으로 검증 ──────────────────────────────────────────────
+    def _ed_zip(self, files: dict[str, bytes]) -> tuple[str, str]:
+        from mori_soc.services.evidence_bundle import (
+            ED25519_PREFIX,
+            generate_ed25519_keypair,
+        )
+        private, public = generate_ed25519_keypair()
+        return self._zip(files, secret=ED25519_PREFIX + private), public
+
+    def test_ed25519_passes_with_the_public_key(self) -> None:
+        path, public = self._ed_zip({"a.pdf": b"A"})
+        code, out = self._run(path, "", "--require-signature", "--public-key", public)
+        self.assertEqual(code, 0)
+        self.assertIn("RESULT       PASS (signature verified)", out)
+        self.assertIn("[ed25519]", out)
+
+    def test_ed25519_without_a_public_key_is_not_called_verified(self) -> None:
+        path, _ = self._ed_zip({"a.pdf": b"A"})
+        code, out = self._run(path)
+        self.assertEqual(code, 0)
+        self.assertIn("INSIDE the bundle", out)
+        self.assertNotIn("PASS (signature verified)", out)
+        self.assertEqual(self._run(path, "", "--require-signature")[0], 3)
+
+    def test_ed25519_wrong_public_key_fails(self) -> None:
+        from mori_soc.services.evidence_bundle import generate_ed25519_keypair
+        path, _ = self._ed_zip({"a.pdf": b"A"})
+        code, out = self._run(path, "", "--public-key", generate_ed25519_keypair()[1])
+        self.assertEqual(code, 1)
+        self.assertIn("RESULT       FAIL", out)
+
+    def test_generate_key_prints_a_usable_pair(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["x", "--generate-key"]), 0)
+        self.assertIn("MORI_EVIDENCE_SIGNING_PRIVATE_KEY=", out.getvalue())
+        self.assertIn("fingerprint", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

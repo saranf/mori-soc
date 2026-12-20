@@ -138,7 +138,7 @@ class GoLiveTest(unittest.TestCase):
                           strong_admin=False, has_real_source=False)
         self.assertFalse(g["ready"])
         self.assertEqual(g["done_count"], 0)
-        self.assertEqual(g["total"], 5)
+        self.assertEqual(g["total"], 6)
 
     def test_seed_off_marks_step_done(self) -> None:
         g = build_go_live(demo_seed_active=False, production_mode=False, https_ok=False,
@@ -149,9 +149,16 @@ class GoLiveTest(unittest.TestCase):
 
     def test_fully_ready(self) -> None:
         g = build_go_live(demo_seed_active=False, production_mode=True, https_ok=True,
-                          strong_admin=True, has_real_source=True)
+                          strong_admin=True, has_real_source=True, evidence_signing=True)
         self.assertTrue(g["ready"])
-        self.assertEqual(g["done_count"], 5)
+        self.assertEqual(g["done_count"], 6)
+
+    def test_missing_signing_key_keeps_it_not_ready(self) -> None:
+        # 운영 모드는 서명 키 없이 증적 번들을 내주지 않는다 — 전환 준비에서 미리 알린다
+        g = build_go_live(demo_seed_active=False, production_mode=True, https_ok=True,
+                          strong_admin=True, has_real_source=True)
+        self.assertFalse(g["ready"])
+        self.assertFalse(next(s for s in g["steps"] if s["id"] == "evidence_signing")["done"])
 
     def test_hint_is_nondestructive(self) -> None:
         # 파괴적 삭제가 아니라 env 재기동 안내여야 한다(모리다움 안전).

@@ -65,6 +65,79 @@ class EvidenceBundleTests(unittest.TestCase):
         self.assertEqual(m["key_id"], "k1")
 
 
+class Ed25519BundleTests(unittest.TestCase):
+    """Ed25519 서명 — 받는 사람은 공개 키만으로 검증한다(HMAC 은 검증자가 곧 위조 가능자였다, QA 2026-12-19)."""
+    FILES = {"a.csv": b"col\n1\n", "b.json": b"{}"}
+
+    def setUp(self) -> None:
+        from mori_soc.services.evidence_bundle import (
+            ED25519_PREFIX,
+            generate_ed25519_keypair,
+        )
+        self.private, self.public = generate_ed25519_keypair()
+        self.secret = ED25519_PREFIX + self.private
+
+    def _manifest(self):
+        return build_signed_manifest(self.FILES, generated_at="2026-12-19T00:00:00+00:00", secret=self.secret,
+                                     extra={"audit_chain_head": {"seq": 7, "hash": "ab" * 32}})
+
+    def test_signed_with_public_key_in_manifest(self) -> None:
+        from mori_soc.services.evidence_bundle import public_key_fingerprint
+        m = self._manifest()
+        self.assertEqual(m["signature_algorithm"], "ed25519")
+        self.assertEqual(m["public_key"], self.public)
+        self.assertEqual(m["key_id"], public_key_fingerprint(self.public))   # key_id 미지정 → 공개 키 지문
+        self.assertNotIn(self.private, json.dumps(m))                        # 개인 키는 번들에 들어가지 않는다
+
+    def test_verifies_with_provided_public_key_only(self) -> None:
+        v = verify_signed_manifest(self._manifest(), self.FILES, public_key=self.public)
+        self.assertTrue(v["ok"] and v["signature_ok"])
+        self.assertEqual(v["key_source"], "provided")
+
+    def test_embedded_key_is_reported_as_such(self) -> None:
+        v = verify_signed_manifest(self._manifest(), self.FILES)
+        self.assertTrue(v["signature_ok"])
+        self.assertEqual(v["key_source"], "embedded")       # 호출부(CLI)가 "출처는 확인 못 함"으로 적는다
+
+    def test_resigned_by_another_key_fails_against_the_real_public_key(self) -> None:
+        from mori_soc.services.evidence_bundle import (
+            ED25519_PREFIX,
+            generate_ed25519_keypair,
+        )
+        other_private, _ = generate_ed25519_keypair()
+        forged = build_signed_manifest({"a.csv": b"col\n999\n", "b.json": b"{}"},
+                                       generated_at="2026-12-19T00:00:00+00:00", secret=ED25519_PREFIX + other_private)
+        files = {"a.csv": b"col\n999\n", "b.json": b"{}"}
+        self.assertTrue(verify_signed_manifest(forged, files)["signature_ok"])            # 번들 안의 키로는 맞는다
+        self.assertFalse(verify_signed_manifest(forged, files, public_key=self.public)["ok"])   # 진짜 키로는 틀린다
+
+    def test_tampered_meta_or_files_fail(self) -> None:
+        m = self._manifest()
+        m["meta"]["audit_chain_head"]["seq"] = 8          # 원장 끝도 서명 대상이다
+        self.assertFalse(verify_signed_manifest(m, self.FILES, public_key=self.public)["ok"])
+        self.assertFalse(verify_signed_manifest(self._manifest(), dict(self.FILES, **{"a.csv": b"x"}),
+                                                public_key=self.public)["ok"])
+
+    def test_unsigned_or_hmac_bundle_fails_when_a_public_key_is_expected(self) -> None:
+        unsigned = build_signed_manifest(self.FILES, generated_at="2026-12-19T00:00:00+00:00")
+        self.assertFalse(verify_signed_manifest(unsigned, self.FILES, public_key=self.public)["ok"])
+        hmac_signed = build_signed_manifest(self.FILES, generated_at="2026-12-19T00:00:00+00:00", secret="k")
+        self.assertFalse(verify_signed_manifest(hmac_signed, self.FILES, public_key=self.public)["ok"])
+
+    def test_env_prefers_ed25519(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        from mori_soc.services.evidence_bundle import (
+            ED25519_PREFIX,
+            signing_config_from_env,
+        )
+        with patch.dict(os.environ, {"MORI_EVIDENCE_SIGNING_PRIVATE_KEY": self.private, "MORI_EVIDENCE_SIGNING_KEY": "h"}):
+            self.assertEqual(signing_config_from_env()[0], ED25519_PREFIX + self.private)
+        with patch.dict(os.environ, {"MORI_EVIDENCE_SIGNING_PRIVATE_KEY": "", "MORI_EVIDENCE_SIGNING_KEY": "h"}):
+            self.assertEqual(signing_config_from_env()[0], "h")
+
+
 if __name__ == "__main__":
     unittest.main()
 

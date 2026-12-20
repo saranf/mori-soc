@@ -15,7 +15,9 @@ from mori_soc.api.routes.context import LOG_VIEW, RouteContext
 from mori_soc.services.evidence import is_reference_record
 
 # action_audit_log 액션 중 인증(로그인) 계열 — 통합 로그에서 별도 분류로 표시.
-_LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGOUT"}
+_LOGIN_ACTIONS = {"LOGIN", "LOGIN_FAIL", "LOGIN_LOCKED", "LOGOUT"}
+# 원장에도 남기지만 통합 로그에서는 원래 출처(처리 이력 · 인시던트 이력)로 이미 보이는 액션 — 두 번 나오지 않게 뺀다.
+_LEDGER_MIRROR_PREFIXES = ("TRIAGE_", "INCIDENT_")
 # POST /admin/action-audit-log 로 프런트가 남길 수 있는 UI 이벤트(console.js·dashboard.js logUserAction).
 _CLIENT_AUDIT_ACTIONS = frozenset({"TAB_SWITCH", "QUERY", "INTERPRET"})
 
@@ -114,6 +116,8 @@ def register_audit(ctx: RouteContext) -> None:
         # 1) 사용자 행동 + 로그인/로그아웃 (인메모리 action_audit_log)
         for e in action_audit_log:
             act = str(e.get("action", ""))
+            if act.startswith(_LEDGER_MIRROR_PREFIXES):
+                continue
             cat = "login" if act in _LOGIN_ACTIONS else "action"
             events.append(_ev(e.get("ts"), e.get("username"), cat, act, "", e.get("detail"), "action"))
 

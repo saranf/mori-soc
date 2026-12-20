@@ -47,6 +47,8 @@ button.ui-kpi[aria-pressed="true"] .k { color: var(--gr-body); }   /* 연한 포
 .ui-kpi .v { font-size: 28px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; color: var(--gr-heading); font-variant-numeric: tabular-nums; }
 .ui-kpi .v small { margin-left: 2px; font-size: 14px; font-weight: 600; color: var(--gr-muted); }
 .ui-kpi .s { font-size: var(--fs-sm); color: var(--gr-body); }
+/* 한글 라벨이 단어 가운데서 끊기지 않게("미확/인") — 띄어쓰기에서만 줄바꿈, 긴 영문 · 식별자는 넘치기 전에 끊는다 */
+.ui-kpi .k, .ui-kpi .s { word-break: keep-all; overflow-wrap: anywhere; }
 .ui-kpi.t-success .v { color: var(--gr-success); } .ui-kpi.t-success .k svg { color: var(--gr-success); }
 .ui-kpi.t-warning .v { color: var(--gr-warning); } .ui-kpi.t-warning .k svg { color: var(--gr-warning); }
 .ui-kpi.t-danger  .v, .ui-kpi.t-critical .v { color: var(--gr-danger); }

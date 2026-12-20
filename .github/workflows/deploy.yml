@@ -78,7 +78,15 @@ jobs:
           cd "$DEPLOY_PATH"
           # Wazuh 인증서는 compose 의 generate-indexer-certs 서비스(bundled/wazuh 프로필)가 멱등 생성한다.
           mkdir -p certs reports backups config/wazuh_indexer_ssl_certs
+          # 배포 전 백업 — DB 가 떠 있으면 먼저 덤프한다. 백업이 실패하면 배포하지 않는다(스키마 변경을 되돌릴 길이 없어진다).
+          # 처음 배포(DB 없음)는 건너뛴다. 복원: ./scripts/mori-restore.sh backups/<파일> — docs/UPGRADE.md
+          if docker compose ps soc-postgres --format json 2>/dev/null | grep -q '"State":"running"'; then
+            ./scripts/mori-backup.sh
+          else
+            echo "soc-postgres not running — skipping pre-deploy backup (first deploy)"
+          fi
           docker compose pull
-          docker compose up -d --build --remove-orphans
+          # 어떤 커밋이 떠 있는지 /health 에서 보이게 이미지에 넣는다
+          MORI_BUILD_COMMIT=${{ github.sha }} docker compose up -d --build --remove-orphans
           docker compose ps
           EOF

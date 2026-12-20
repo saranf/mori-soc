@@ -9,6 +9,52 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-20 — QA(2026-12-19) 반영 · 공개 준비
+
+계획 · 체크리스트: `docs/QA_FIX_PLAN_2026-12.ko.md`. **올리기 전에 `docs/UPGRADE.md` 의 "바뀐 기본값"을 꼭 읽는다** —
+기본 설치가 운영 모드가 되어, 예전 `.env` 그대로면 부팅이 거부될 수 있다.
+
+### Changed — 기본값(업그레이드 때 확인)
+- 기본 설치 = 운영 모드: compose 기본값 `MORI_DEMO_MODE=false` · `MORI_DEMO_SEED=0`, API 포트는 `127.0.0.1` 에만 묶는다(`MORI_BIND_ADDR`). `.env.example` 은 운영용. 데모는 `scripts/mori-start-demo.sh` 가 데모용 `.env` 를 만든다. `scripts/mori-init-env.sh` 가 무작위 비밀 값이 든 운영용 `.env` 를 만든다.
+- 운영 모드는 HTTPS 가 없으면 부팅을 거부한다(루프백 전용만 예외, `MORI_PROFILE=production` 은 예외 없음). `change_this_…` 그대로인 admin 비밀번호도 약한 값으로 본다.
+- 증적 번들: 운영 모드는 서명 키가 없으면 내보내지 않는다(503). Ed25519 서명(`MORI_EVIDENCE_SIGNING_PRIVATE_KEY`) — 받는 사람은 공개 키만으로 검증한다. 번들 해시 · 서명 여부가 원장에 남고, 매니페스트에 그 시점의 원장 끝이 들어간다. `docs/EVIDENCE_SIGNING.md`.
+- 위험 산정: 심각도가 Critical 이면 영향도를 한 단계 올린다(3×3 그대로). 중요도 '하' 자산의 Critical 이 "중간"(3점)에서 "높음"(6점)이 된다 — 올린 뒤 매트릭스의 칸 수가 바뀐다.
+- Trivy 취약점은 호스트 · CVE · 패키지 단위로 센다(설치 경로마다 한 줄이던 것). 조치 계획 · 예외 · 위험 결정은 그 단위로 이어받는다.
+- 내려받는 파일(CSV · PDF · 파일명)의 시각은 표시 시간대(`MORI_DISPLAY_TZ`, 기본 Asia/Seoul). JSON API 는 UTC 그대로.
+
+### Fixed — 보안
+- 감사 원장: 로그인 실패가 입력한 아이디를 행위자로 적던 것(인증 전 입력이 원장에) → 행위자 `anonymous`, 아이디는 잘라 상세에. 원장 항목 길이 상한 · 제어문자 제거.
+- 기록자: 화면의 "변경자" 입력란을 없애고 로그인 계정을 쓴다. 인증이 켜져 있으면 API 본문의 기록자 값을 쓰지 않는다.
+- 내려받기: 첨부 응답은 어느 경로든 원장에 `EXPORT` 로 남는다(예전엔 증적 번들 zip 만).
+- API: 모르는 `format` 400, 없는 리포트 · 통제 · 호스트 404. 로그인 · 위험 결정 · 조치 계획/예외 · 경보 분류 · 계정 호스트 연결은 모르는 필드 · 틀린 타입을 422 로 거절한다.
+
+### Fixed — 숫자
+- 자연어 질의가 닫힌 취약점까지 세던 것, `top` · `7d` 같은 질의어를 호스트명으로 잡던 것.
+- 오래된 커넥터 기준 한 곳(`MORI_<SRC>_STALE_SECONDS`), 코드 리뷰는 90일. 홈 · 콘솔 현황이 탭으로 돌아오면 1분 넘은 데이터를 새로 받는다.
+- 커버리지는 "지금 보고 중인 소스" 기준 한 정의. 계정 수집 호스트를 자산에 연결(`/accounts/host-links`).
+- 정합성 점검 16 → 17개(Trivy 식별 흔들림).
+
+### Fixed — 리포트
+- CSV 는 모두 BOM(엑셀 한글), 같은 수식 방어 규칙(값이 `-` 하나면 그대로), 사람이 읽는 머리글 · 상태 문구 · 요청 언어.
+- PDF 표가 쪽 너비에 맞고 글자가 칸 밖으로 넘치지 않는다. 머리말에 생성 시각 · 대상 기간, 끝에 작성 · 검토 · 승인 칸.
+- 리포트 6종 내용 보강(자산 점검의 점검 결과 · 이유, 계정의 기본 관리자 계정, 로그 수집의 경과 · 기준, 취약점의 CVE 순서, 위험 대장의 패키지 · 설치 위치, 월간의 기간).
+- 적용선언서: 상태를 정하지 않은 통제는 "미평가"(예전 "Planned"), 증적 기록은 따로 열, 한국어판.
+- 통제별 증적 문서: 자산 목록이 빈 이유, Trivy 스캔 대상, "수집자" → "내려받은 사람". 개인정보 흐름 PDF 글자 잘림. 미리보기 창 첫 열 고정.
+
+### Fixed — 화면
+- 카드 라벨이 단어 가운데서 줄바꿈되던 것. 용어 통일("미확인 경보" · "알 수 없음" · 특권 칩).
+- Trivy 탭 꼬리표가 호스트 수라 "취약점 N건"으로 읽히던 것 → 열린 취약점 수.
+- Loki: 주소가 있는데 조회가 실패한 것을 "연동 안 함"으로 보이던 것 → 오류와 이유를 적는다.
+- Zabbix: 며칠째 불가인 호스트에 "N일째 · 오류 문구"(호스트 상세 · 자산 점검 리포트). 번들 Zabbix 에 에이전트 서비스(`zabbix-agent`).
+
+### Added — 운영
+- 업그레이드 테스트(이전 릴리스 태그의 스키마 + 데이터 → 현재), 복구 리허설 테스트(pg_dump → pg_restore → 원장 체인 검증). CI 에서 실제 PostgreSQL 로 돈다.
+- `/health`(admin · security)에 `version` · `build`. 배포 워크플로가 배포 전에 백업한다(실패하면 중단). CI 산출물에 SBOM(CycloneDX).
+- `scripts/mori-clean-start.sh`(백업 후 DB 를 비운다), `docs/UPGRADE.md`.
+
+### 확인하지 못한 것
+- Docker 가 필요한 점검(`make check` · `make headless` · compose 로 실제 기동 · `zabbix-agent` 서비스)은 이 작업 환경에 Docker 가 없어 돌리지 못했다. CI 와 서버에서 확인한다.
+
 ## [Unreleased] — 2026-12-18 — Zabbix 에이전트 상태 · 오래된 열린 문제
 
 QA N12 · N13. 새 화면 · 스키마 변경 없음. 다음 수집 주기에 저장된 값이 스스로 바로잡힌다(일회성 작업 없음).

@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import _isoformat
 from mori_soc.api.routes.context import RouteContext
 from mori_soc.services.csv_export import csv_streaming_response
@@ -26,9 +27,18 @@ def register_incidents(ctx: RouteContext) -> None:
     _get_session_username = ctx.get_session_username
     _persist_incident = ctx.persist_incident
 
+    def _ledger(actor: str, action: str, incident: dict[str, Any], what: str) -> None:
+        """인시던트 변경을 해시체인 원장에도 남긴다 — 이력(ui_incidents)은 고칠 수 있는 표라 그것만으로는 변조를 못 잡는다.
+
+        노트 본문은 넣지 않는다(원장은 지울 수 없다 — 개인정보·민감 내용이 영구히 남지 않게 식별자와 길이만).
+        """
+        if ctx.log_action:
+            ctx.log_action(actor, action, f"{str(incident.get('incident_id', ''))[:8]} {what}")
+
     @app.get("/incidents", tags=["Incidents"])
     def incidents_list(request: Request, date_from: str = "", date_to: str = "", search: str = "", format: str = "json") -> Any:
         ctx.require_tab(request, "incidents", detail="사고 목록은 사고 탭 권한이 있는 사용자만 볼 수 있습니다.")
+        format = require_format(format, "json", "csv")
         all_items = list(incidents.values())
         # Date filtering on created_at
         if date_from:
@@ -58,19 +68,6 @@ def register_incidents(ctx: RouteContext) -> None:
                 or kw in i.get("analyst", "").lower()
                 or kw in i.get("status", "").lower()
             ]
-        if format == "csv":
-            fieldnames = ["인시던트ID", "제목", "상태", "생성일시", "수정일시", "상태변경일시", "경보수", "노트수"]
-            rows_csv = [{
-                "인시던트ID": inc.get("incident_id", ""),
-                "제목": inc.get("title", ""),
-                "상태": inc.get("status", ""),
-                "생성일시": inc.get("created_at", ""),
-                "수정일시": inc.get("updated_at", ""),
-                "상태변경일시": inc.get("status_updated_at", ""),
-                "경보수": len(inc.get("alert_ids", [])),
-                "노트수": len(inc.get("notes", [])),
-            } for inc in all_items]
-            return csv_streaming_response(rows_csv, {k: k for k in fieldnames}, "mori-incidents")
         # Enrich incidents with related host/owner info
         try:
             store = get_query_service().store
@@ -99,6 +96,32 @@ def register_incidents(ctx: RouteContext) -> None:
                     owners_list.append(label)
             item["related_owners"] = owners_list
             enriched.append(item)
+        if format == "csv":
+            # 화면과 같은 열(관련 호스트 · 자산 담당자 · 담당 분석가)을 싣는다 — 예전 CSV 엔 ID · 제목 · 시각뿐이었다(QA 2026-12-19).
+            # 상태는 화면 문구, 시각은 표시 시간대.
+            from mori_soc.services.labels import status_label
+            from mori_soc.util import display_tz_label, fmt_local, request_lang
+            lang = request_lang(request)
+            en, tz = lang == "en", display_tz_label()
+            header_map = {
+                "incident_id": "Incident ID" if en else "인시던트 ID", "title": "Title" if en else "제목",
+                "status": "Status" if en else "상태", "analyst": "Analyst" if en else "담당 분석가",
+                "hosts": "Related hosts" if en else "관련 호스트", "owners": "Asset owners" if en else "자산 담당자",
+                "created_at": f"Created ({tz})" if en else f"생성 ({tz})",
+                "updated_at": f"Updated ({tz})" if en else f"수정 ({tz})",
+                "status_updated_at": f"Status changed ({tz})" if en else f"상태 변경 ({tz})",
+                "alerts": "Alerts" if en else "경보 수", "notes": "Notes" if en else "노트 수",
+            }
+            rows_csv = [{
+                "incident_id": inc.get("incident_id", ""), "title": inc.get("title", ""),
+                "status": status_label("incident", inc.get("status", ""), lang),
+                "analyst": inc.get("analyst", ""),
+                "hosts": ", ".join(inc.get("related_hosts", [])), "owners": ", ".join(inc.get("related_owners", [])),
+                "created_at": fmt_local(inc.get("created_at", "")), "updated_at": fmt_local(inc.get("updated_at", "")),
+                "status_updated_at": fmt_local(inc.get("status_updated_at", "")),
+                "alerts": len(inc.get("alert_ids", [])), "notes": len(inc.get("notes", [])),
+            } for inc in enriched]
+            return csv_streaming_response(rows_csv, header_map, "mori-incidents")
         return {"incidents": enriched}
 
     @app.post("/incidents", tags=["Incidents"])
@@ -128,6 +151,7 @@ def register_incidents(ctx: RouteContext) -> None:
         }
         incidents[incident["incident_id"]] = incident
         _persist_incident(incident["incident_id"])
+        _ledger(incident["history"][0]["analyst"], "INCIDENT_CREATE", incident, title)
         return incident
 
     @app.patch("/incidents/{incident_id}", tags=["Incidents"])
@@ -139,6 +163,7 @@ def register_incidents(ctx: RouteContext) -> None:
         valid_statuses = {"open", "investigating", "resolved", "closed"}
         now_str = _isoformat(datetime.now(tz=timezone.utc))
         actor = ctx.actor(request, payload.get("actor"))
+        history_before = len(incident.get("history") or [])
         if "status" in payload:
             new_status = payload["status"]
             if new_status not in valid_statuses:
@@ -184,6 +209,13 @@ def register_incidents(ctx: RouteContext) -> None:
             incident["alert_ids"] = list(payload["alert_ids"] or [])
         incident["updated_at"] = now_str
         _persist_incident(incident_id)
+        # 이번 요청이 이력에 더한 변경(상태·담당자·조치자)만 원장에 — 바뀐 것이 없으면 남기지 않는다.
+        changes = []
+        for h in (incident.get("history") or [])[history_before:]:
+            kind = str(h.get("event", "")).replace("_changed", "")
+            changes.append(f"{kind}: {h.get(f'from_{kind}', '') or '-'}→{h.get(f'to_{kind}', '') or '-'}")
+        if changes:
+            _ledger(actor, "INCIDENT_UPDATE", incident, ", ".join(changes))
         return incident
 
     @app.post("/incidents/{incident_id}/notes", tags=["Incidents"])
@@ -204,6 +236,7 @@ def register_incidents(ctx: RouteContext) -> None:
         incident["notes"].append(note)
         incident["updated_at"] = note["created_at"]
         _persist_incident(incident_id)
+        _ledger(note["analyst"], "INCIDENT_NOTE", incident, f"note {note['note_id'][:8]} ({len(text)}자)")
         return note
 
 

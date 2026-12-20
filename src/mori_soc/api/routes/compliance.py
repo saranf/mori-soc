@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from mori_soc.api.http_helpers import pdf_response
+from mori_soc.api.http_helpers import pdf_response, require_format
 from mori_soc.api.payloads import (
     _isoformat,
     build_crosscheck_payload,
@@ -51,8 +51,8 @@ from mori_soc.services.reports import (
     report_to_csv,
     report_to_pdf,
 )
+from mori_soc.util import file_stamp, to_utf8_bom
 from mori_soc.util import now_iso as _now_iso
-from mori_soc.util import to_utf8_bom
 
 logger = logging.getLogger("mori_soc.api.compliance")
 
@@ -133,7 +133,8 @@ def register_compliance(ctx: RouteContext) -> None:
 
     def _evidence_document(control_id: str, user: str, host_lists: dict | None = None,
                            metrics: dict | None = None,
-                           catalog: dict | None = None) -> dict[str, Any] | None:
+                           catalog: dict | None = None,
+                           scan_hosts: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """다운로드용 '증적 문서' 구조 — 통제 팩이 아니라 증적(자산 인벤토리 + 문서화 증적)만.
 
         fleet/zabbix 는 실제 호스트 인벤토리 표로, 그 외 소스는 짧은 요약으로. 수기·자동 증적
@@ -153,6 +154,10 @@ def register_compliance(ctx: RouteContext) -> None:
                 for r in host_lists.get(src, []):
                     inventory.append({"hostname": r.get("hostname", ""), "ip": r.get("ip", ""),
                                       "status": r.get("status", ""), "source": src})
+        inv_sources = [x for x in srcs if x in ("fleet", "zabbix")]
+        inventory_reason = "" if inventory else ("no_hosts" if inv_sources else "no_inventory_source")
+        if scan_hosts is None:
+            scan_hosts = _trivy_scan_hosts() if "trivy" in srcs else []
         if metrics is None:
             metrics = _source_metrics(limit=200)
         live: list[dict[str, str]] = []
@@ -175,8 +180,30 @@ def register_compliance(ctx: RouteContext) -> None:
                         "intent_ko": control.get("intent_ko", "")},
             "status": ctx.control_status.get(control_id, {}).get("status") or "미정",
             "generated_at": datetime.now(tz=timezone.utc).isoformat(),
-            "collector": user or "", "inventory": inventory, "live": live, "records": records,
+            "collector": user or "", "sources": list(srcs), "inventory": inventory,
+            "inventory_reason": inventory_reason, "scan_hosts": scan_hosts if "trivy" in srcs else [],
+            "live": live, "records": records,
         }
+
+    def _trivy_scan_hosts() -> list[dict[str, Any]]:
+        """Trivy 로 스캔돼 열린 취약점이 있는 호스트(호스트명 · 열린 건수 · Critical · High) — 지표 스냅샷의 건 단위."""
+        try:
+            store = get_query_service().store
+            opened = ctx.metric_snapshot().vulns.open
+        except Exception:
+            return []
+        names = {h.host_id: h.hostname for h in getattr(store, "hosts", [])}
+        acc: dict[str, dict[str, Any]] = {}
+        for v in opened:
+            if getattr(v, "source", "") != "trivy":
+                continue
+            name = str(names.get(v.host_id, v.host_id))
+            row = acc.setdefault(name.lower(), {"hostname": name, "open": 0, "critical": 0, "high": 0})
+            row["open"] += 1
+            sev = str(getattr(v, "severity", "")).rsplit(".", 1)[-1].lower()
+            if sev in ("critical", "high"):
+                row[sev] += 1
+        return sorted(acc.values(), key=lambda r: (-r["open"], r["hostname"]))
 
     def _control_status_default(control_id: str) -> dict[str, Any]:
         return {
@@ -226,7 +253,7 @@ def register_compliance(ctx: RouteContext) -> None:
                 "kind": "vuln", "id": v.vuln_id, "label": getattr(v, "cve", None) or v.vuln_id,
                 "severity": getattr(v, "severity", "info"), "remediation_state": state,
                 "package_name": v.package_name or "", "installed_version": v.installed_version or "",
-                "fixed_version": v.fixed_version or "",
+                "fixed_version": v.fixed_version or "", "locations": vm.locations(v.vuln_id),
                 "exception_until": to_z(str(action.get("exception_until", "") or "")),
                 "plan_target_date": to_z(str(action.get("plan_target_date", "") or "")),
             }
@@ -320,14 +347,26 @@ def register_compliance(ctx: RouteContext) -> None:
         _maybe_run_scheduled_snapshot()
         from mori_soc.services.control_catalog import build_tree
         try:
-            # M2-8: base + admin/NLP 오버레이 병합본으로 트리 구성.
-            data = build_tree(_merged_catalog())
+            # M2-8: base + admin/NLP 오버레이 병합본으로 트리 구성. 커버리지는 지금 보고 중인 소스 기준(connected).
+            data = build_tree(_merged_catalog(), connected_sources=_connected_evidence_sources())
             # M2-7: 통제별 런타임 이행 상태(control_status)를 트리에 병기 → 화면에서 상태 뱃지/편집.
             data["status_map"] = {cid: dict(rec) for cid, rec in ctx.control_status.items()}
             data["can_edit"] = (not ctx.auth_enabled) or (_evidence_role(request) == "admin")
             return data
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"control catalog unavailable: {exc}") from exc
+
+    def _connected_evidence_sources() -> set[str]:
+        """이 환경에서 증적을 실제로 댈 수 있는 소스 — MORI 자체 기록 + 보고 중인 수집 소스(+ Loki 가 설정돼 있으면)."""
+        import os
+        connected = {"mori"}
+        try:
+            connected |= {str(r["source"]) for r in ctx.metric_snapshot().sources.reporting}
+        except Exception:
+            pass
+        if os.getenv("MORI_LOKI_URL", "").strip():
+            connected.add("loki")
+        return connected
 
     def _control_evidence_state(control_id: str, recs: list[dict[str, Any]] | None = None) -> tuple[bool, str]:
         """통제 증적 '집합'의 존재 여부 + aggregate content_hash. 증적이 하나라도 바뀌면 해시가 달라진다.
@@ -443,10 +482,12 @@ def register_compliance(ctx: RouteContext) -> None:
         )
         res["control_id"] = str(payload.get("control_id", "") or "")
         res["period"] = str(payload.get("period", "") or "")
+        from mori_soc.api.http_helpers import audit_chain_meta, bundle_signing
         from mori_soc.services.evidence_bundle import (
-            signing_config_from_env,
+            bundle_headers,
             write_bundle_with_manifest,
         )
+        secret, key_id = bundle_signing()   # 운영 모드 + 서명 키 없음 → 503(미서명 번들을 내주지 않는다)
         sample = res.pop("sample", [])
         cols: list[str] = []
         for item in sample:
@@ -455,17 +496,17 @@ def register_compliance(ctx: RouteContext) -> None:
                     cols.append(kk)
         files = {
             "manifest.json": _json.dumps(res, ensure_ascii=False, indent=2).encode("utf-8"),
-            "sample.csv": render_csv(sample, {c: c for c in cols}).encode("utf-8"),
+            "sample.csv": to_utf8_bom(render_csv(sample, {c: c for c in cols})),   # zip 안 CSV 도 엑셀에서 열린다
         }
-        secret, key_id = signing_config_from_env()
         now2 = datetime.now(tz=timezone.utc).isoformat()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            write_bundle_with_manifest(zf, files, generated_at=now2, secret=secret, key_id=key_id,
-                                       extra={"bundle": "audit-sample", "control_id": res["control_id"]})
+            manifest = write_bundle_with_manifest(
+                zf, files, generated_at=now2, secret=secret, key_id=key_id,
+                extra={"bundle": "audit-sample", "control_id": res["control_id"], **audit_chain_meta(request)})
         fname = "mori-audit-sample" + (f"-{res['control_id']}" if res["control_id"] else "") + ".zip"
         return _Response(content=buf.getvalue(), media_type="application/zip",
-                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+                         headers={"Content-Disposition": f'attachment; filename="{fname}"', **bundle_headers(manifest)})
 
     @app.post("/controls/evidence/{control_id}/transition", tags=["Compliance"])
     def evidence_transition(control_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -732,8 +773,8 @@ def register_compliance(ctx: RouteContext) -> None:
         try:
             from mori_soc.services.loki_client import access_log_summary
             lk = access_log_summary(target, now=now)
-        except Exception:
-            lk = {"available": False}
+        except Exception as exc:
+            lk = {"available": False, "state": "error", "error": type(exc).__name__}
         if lk.get("available"):
             rows = [r for r in rows if r["source"] != "loki"]
             rows.append({"source": "loki", "count": lk.get("count", 0), "oldest": lk.get("oldest"),
@@ -750,7 +791,10 @@ def register_compliance(ctx: RouteContext) -> None:
         span_days = int((now - overall_oldest).total_seconds() // 86400) if overall_oldest else None
         return {"target_days": target, "personal": personal, "span_days": span_days,
                 "sources": rows, "ok": span_days is not None and span_days >= target,
-                "observed": overall_oldest is not None, "loki_live": bool(lk.get("available"))}
+                "observed": overall_oldest is not None, "loki_live": bool(lk.get("available")),
+                # Loki 연동 상태: ok · not_configured(주소 없음) · error(주소는 있는데 조회 실패) — 화면이 둘을 가려 적는다
+                "loki_state": str(lk.get("state") or ("ok" if lk.get("available") else "not_configured")),
+                "loki_error": str(lk.get("error") or "")}
 
     def _source_metrics(limit: int = 8) -> dict[str, Any]:
         """증적 소스별 라이브 실데이터 집계 + **호스트↔통제 단위 breakdown**.
@@ -846,6 +890,14 @@ def register_compliance(ctx: RouteContext) -> None:
                          "summary_ko": f"접속기록 미관측 — 목표 보존 {tgt}일. 로그 수집 연동·retention 증빙 필요",
                          "summary_en": f"no access records observed — target {tgt}d; wire log collection & attach proof",
                          "breakdown": [], "more": 0}
+        # Loki 주소는 적혀 있는데 조회가 안 되는 것은 "연동 안 함"이 아니라 장애다 — 요약 앞에 적는다
+        if ret.get("loki_state") == "error":
+            why = ret.get("loki_error") or "unknown"
+            m["loki"]["state"] = "error"
+            m["loki"]["summary_ko"] = f"Loki 조회 오류({why}) — 아래는 다른 소스의 관측값입니다. " + m["loki"]["summary_ko"]
+            m["loki"]["summary_en"] = f"Loki query failed ({why}); figures below come from other sources. " + m["loki"]["summary_en"]
+        else:
+            m["loki"]["state"] = ret.get("loki_state") or "not_configured"
         # ── MORI: 최근 인시던트 ──
         inc_vals = list((ctx.incidents or {}).values())
         inc_sorted = sorted(inc_vals, key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
@@ -858,6 +910,12 @@ def register_compliance(ctx: RouteContext) -> None:
                      "summary_en": f"{len(inc_vals)} incidents · {risk} risk assessments · {audit} audit events",
                      "breakdown": inc_bd, "more": max(0, len(inc_vals) - limit)}
         return m
+
+    def _require_known_control(control_id: str) -> None:
+        """카탈로그에 없는 통제 ID 로는 기록을 만들지 않는다 — 404(예전엔 고아 증적 + 원장 항목이 생겼다)."""
+        valid_ids = {c.get("id") for c in _merged_catalog().get("controls", [])}
+        if valid_ids and control_id not in valid_ids:
+            raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
 
     @app.get("/controls/detail/{control_id}", tags=["Compliance"])
     def control_detail(control_id: str, request: Request) -> dict[str, Any]:
@@ -880,9 +938,7 @@ def register_compliance(ctx: RouteContext) -> None:
         변경은 control_status 에 write-through 영속(재시작 후 유지)되고, action-audit-log 에 기록된다.
         """
         _require_ev(request)
-        valid_ids = {c.get("id") for c in _merged_catalog().get("controls", [])}
-        if valid_ids and control_id not in valid_ids:
-            raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
+        _require_known_control(control_id)
         status = str(payload.get("status", "")).strip() or "미정"
         if status not in _CONTROL_STATUSES:
             raise HTTPException(status_code=400, detail=f"status must be one of {sorted(_CONTROL_STATUSES)}")
@@ -941,7 +997,8 @@ def register_compliance(ctx: RouteContext) -> None:
         if doc is None:
             raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
         safe = control_id.replace("/", "_")
-        return csv_text_response(evidence_document_csv(doc), f"mori-evidence-{safe}")
+        from mori_soc.util import request_lang
+        return csv_text_response(evidence_document_csv(doc, request_lang(request)), f"mori-evidence-{safe}")
 
     def _fw_label(fw: str) -> str:
         return {"isms-p": "ISMS-P", "iso27001": "ISO27001"}.get(fw, fw or "기타")
@@ -964,19 +1021,23 @@ def register_compliance(ctx: RouteContext) -> None:
         import io as io_mod
         import zipfile
 
+        from mori_soc.api.http_helpers import audit_chain_meta, bundle_signing
         from mori_soc.services.control_catalog import (
             evidence_document_csv,
             evidence_document_pdf,
         )
         from mori_soc.services.evidence_bundle import (
             BundleWriter,
-            signing_config_from_env,
+            bundle_headers,
+            bundle_ledger_note,
         )
+        secret, key_id = bundle_signing()   # 운영 모드 + 서명 키 없음 → 503(통제 문서를 만들기 전에 거절)
         user = ctx.get_session_username(request) if ctx.get_session_username else ""
         from mori_soc.util import request_lang
         bundle_lang = request_lang(request)
         catalog = _merged_catalog()
         host_lists = _evidence_host_lists()
+        bundle_scan_hosts = _trivy_scan_hosts()
         metrics = _source_metrics(limit=200)
         ev_by_control: dict[str, int] = {}
         for r in (ctx.control_evidence or {}).values():
@@ -986,7 +1047,6 @@ def register_compliance(ctx: RouteContext) -> None:
         want_all = str(scope).strip() == "all"
         index_rows = [["control_id", "title_ko", "framework", "assets", "records"]]
         n = 0
-        secret, key_id = signing_config_from_env()
         now_ts = _now_iso()
         buf = io_mod.BytesIO()
         # 스트리밍(M2): 통제별 PDF/CSV 를 생성 즉시 ZIP 에 쓰고 바이트는 버린다(files dict 미보관 → 메모리 절약).
@@ -1001,7 +1061,7 @@ def register_compliance(ctx: RouteContext) -> None:
                 if not want_all and not (has_ev or has_rec):
                     continue
                 doc = _evidence_document(cid, user or "", host_lists=host_lists,
-                                         metrics=metrics, catalog=catalog)
+                                         metrics=metrics, catalog=catalog, scan_hosts=bundle_scan_hosts)
                 if doc is None:
                     continue
                 folder = f"{_safe_name(_fw_label(c.get('framework')), 20)}/{_safe_name(cid, 24)}_{_safe_name(c.get('title_ko') or c.get('title_en'), 40)}"
@@ -1009,17 +1069,19 @@ def register_compliance(ctx: RouteContext) -> None:
                     writer.add(f"{folder}/evidence.pdf", evidence_document_pdf(doc, lang=bundle_lang))
                 except RuntimeError:
                     pass  # reportlab 미설치 시 PDF 생략(CSV는 유지)
-                writer.add(f"{folder}/evidence.csv", to_utf8_bom(evidence_document_csv(doc)))
+                writer.add(f"{folder}/evidence.csv", to_utf8_bom(evidence_document_csv(doc, bundle_lang)))
                 index_rows.append([cid, c.get("title_ko", ""), _fw_label(c.get("framework")),
                                    len(doc["inventory"]), len(doc["records"])])
                 n += 1
             sio = io_mod.StringIO()
             safe_writer(sio).writerows(index_rows)
             writer.add("INDEX.csv", to_utf8_bom(sio.getvalue()))
-            writer.finalize(generated_at=now_ts,
-                            extra={"bundle": "evidence-bundle", "scope": str(scope), "controls": n})
+            manifest = writer.finalize(
+                generated_at=now_ts,
+                extra={"bundle": "evidence-bundle", "scope": str(scope), "controls": n, **audit_chain_meta(request)})
         if ctx.log_action:
-            ctx.log_action(user or "system", "EVIDENCE_BUNDLE_ZIP", f"{scope}: {n}건")
+            # 번들 해시 · 서명 여부 · 키를 원장에 — 나중에 들고 온 zip 이 그때 내보낸 그 번들인지 맞춰 볼 수 있다
+            ctx.log_action(user or "system", "EVIDENCE_BUNDLE_ZIP", f"{scope}: {n}건 {bundle_ledger_note(manifest)}")
         # 온보딩 체크리스트 마지막 스텝(감사 패키지 내보내기) 완료 신호 — 최초 1회만 기록.
         if str(ctx.settings.get("onboarding_bundle_exported", "")).strip().lower() not in ("1", "true", "yes"):
             ctx.settings["onboarding_bundle_exported"] = "true"
@@ -1028,9 +1090,10 @@ def register_compliance(ctx: RouteContext) -> None:
                     ctx.persist_setting("onboarding_bundle_exported", user or "system")
                 except Exception:
                     pass  # 온보딩 진행 표기는 부가 기능 — 저장 실패로 번들 다운로드를 막지 않는다
-        ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d")
+        ts = file_stamp()[:8]   # 표시 시간대의 날짜(YYYYMMDD) — UTC 날짜면 한국 새벽에 받은 번들이 전날로 찍힌다
         return StreamingResponse(iter([buf.getvalue()]), media_type="application/zip",
-                                 headers={"Content-Disposition": f'attachment; filename="mori-evidence-bundle-{ts}.zip"'})
+                                 headers={"Content-Disposition": f'attachment; filename="mori-evidence-bundle-{ts}.zip"',
+                                          **bundle_headers(manifest)})
 
     # ── M2-8: 카탈로그 정본 편집 (admin 전용) ─────────────────────────────────────
     _CATALOG_FIELDS = ("framework", "version", "domain", "section", "title_ko", "title_en",
@@ -1211,6 +1274,7 @@ def register_compliance(ctx: RouteContext) -> None:
     def add_evidence_record(control_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
         """수기 증적 기록 추가 {title, body?, collected_by?, collected_at?, reference?}. admin·security."""
         _require_ev(request)
+        _require_known_control(control_id)
         import uuid
         title = str(payload.get("title", "")).strip()
         if not title:
@@ -1552,11 +1616,12 @@ def register_compliance(ctx: RouteContext) -> None:
     # ── SoA (ISO 27001 적용선언서, clause 6.1.3) — 카탈로그 + control_status 조립 ──────
     def _soa_rows() -> list[dict[str, Any]]:
         from mori_soc.services.soa import build_soa_rows
-        return build_soa_rows(_merged_catalog(), ctx.control_status)
+        # 증적 기록은 지표 스냅샷의 통제별 묶음(참고 기록 제외) — 통제 표 · PDCA 와 같은 숫자를 쓴다
+        return build_soa_rows(_merged_catalog(), ctx.control_status, ctx.metric_snapshot().evidence.by_control)
 
     @app.get("/compliance/soa", tags=["Compliance"])
     def compliance_soa(request: Request) -> dict[str, Any]:
-        """ISO 27001 적용선언서(SoA) — 통제별 적용여부·근거·이행상태. admin·security."""
+        """ISO 27001 적용선언서(SoA) — 통제별 적용여부·근거·이행상태·증적 기록. admin·security."""
         _require_ev(request)
         from mori_soc.services.soa import soa_summary
         rows = _soa_rows()
@@ -1566,15 +1631,17 @@ def register_compliance(ctx: RouteContext) -> None:
     def compliance_soa_csv(request: Request) -> Any:
         _require_ev(request)
         from mori_soc.services.soa import soa_to_csv
-        return csv_text_response(soa_to_csv(_soa_rows()), "mori-soa")
+        from mori_soc.util import request_lang
+        return csv_text_response(soa_to_csv(_soa_rows(), request_lang(request)), "mori-soa")
 
     @app.get("/compliance/soa.pdf", tags=["Compliance"])
     def compliance_soa_pdf(request: Request) -> Any:
         _require_ev(request)
         from mori_soc.services.soa import soa_summary, soa_to_pdf
+        from mori_soc.util import request_lang
         rows = _soa_rows()
         try:
-            pdf = soa_to_pdf(rows, soa_summary(rows))
+            pdf = soa_to_pdf(rows, soa_summary(rows), request_lang(request))
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"SoA PDF unavailable: {exc}") from exc
         return pdf_response(pdf, "mori-soa")
@@ -1604,6 +1671,7 @@ def register_compliance(ctx: RouteContext) -> None:
     @app.get("/compliance/pdca/pending.csv", tags=["Compliance"])
     def compliance_pdca_pending_csv() -> Any:
         """미조치 / 기한 초과 항목(PDCA Do 단계)을 CSV로 다운로드."""
+        from mori_soc.util import display_tz_label, fmt_local
         try:
             payload = build_pdca_payload(get_query_service(), metrics=ctx.metric_snapshot())
         except Exception as exc:
@@ -1615,7 +1683,7 @@ def register_compliance(ctx: RouteContext) -> None:
             "entity_id": "대상",
             "status": "상태",
             "owner": "담당자",
-            "checked_at": "점검일시(UTC)",
+            "checked_at": f"점검일시 ({display_tz_label()})",
             "remediation_due_at": "조치기한",
             "overdue": "기한초과",
             "note": "비고",
@@ -1624,7 +1692,8 @@ def register_compliance(ctx: RouteContext) -> None:
         rows_csv = []
         for item in payload.get("pending_remediations", []):
             row = {k: item.get(k, "") for k in fieldnames}
-            row["overdue"] = "Y" if item.get("overdue") else "N"
+            row["overdue"] = "예" if item.get("overdue") else "아니오"
+            row["checked_at"] = fmt_local(item.get("checked_at") or "")   # 표시 시간대(JSON 은 UTC 그대로)
             rows_csv.append(row)
         return csv_streaming_response(rows_csv, header_map, "mori-pdca-pending")
 
@@ -1673,9 +1742,10 @@ def register_compliance(ctx: RouteContext) -> None:
 
     @app.get("/compliance/reports/{report_type}", tags=["Compliance"])
     def compliance_report_get(report_type: str, request: Request, format: str = "json") -> Any:
-        """증적 리포트 생성. format=json|csv|pdf"""
+        """증적 리포트 생성. format=json|csv|pdf (그 밖의 값은 400), 없는 리포트 종류는 404."""
         if report_type not in REPORT_TYPES:
-            raise HTTPException(status_code=400, detail=f"Unknown report type: {report_type}. Valid: {', '.join(REPORT_TYPES)}")
+            raise HTTPException(status_code=404, detail=f"Unknown report type: {report_type}. Valid: {', '.join(REPORT_TYPES)}")
+        format = require_format(format, "json", "csv", "pdf")
         # 화면 권한과 같은 선 — 위험 대장은 위험평가 역할, 계정 권한 보고서는 계정 열람 역할만.
         if report_type == "risk_register":
             ctx.require_admin_or_security(request, detail="위험 대장은 admin/security 전용입니다.")
@@ -1697,11 +1767,14 @@ def register_compliance(ctx: RouteContext) -> None:
                 ctx.require_account_view(request)
             except HTTPException:
                 report["identity"] = {k: v for k, v in report["identity"].items() if not k.startswith("local_")}
+        # 내려받는 파일은 화면 언어 하나로(?lang= · mori_lang 쿠키) — 머리글 · 상태 문구가 한국어 또는 영어
+        from mori_soc.util import request_lang
+        lang = request_lang(request)
         if format == "csv":
-            return csv_text_response(report_to_csv(report), f"mori-{report_type.replace('_', '-')}")
+            return csv_text_response(report_to_csv(report, lang), f"mori-{report_type.replace('_', '-')}")
         if format == "pdf":
             try:
-                pdf_bytes = report_to_pdf(report)
+                pdf_bytes = report_to_pdf(report, lang)
             except RuntimeError as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
             except Exception as exc:

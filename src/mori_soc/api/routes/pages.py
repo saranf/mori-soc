@@ -44,6 +44,14 @@ def register_pages(ctx: RouteContext) -> None:
         role = ctx.session_role(request)
         return bool(role) and role in parse_account_view_roles(ctx.settings)
 
+    def _nlq_examples() -> list | None:
+        """질의 예시를 이 환경의 실제 호스트 · 소스로 — 저장소를 못 읽으면 None(템플릿이 기본 예시를 쓴다)."""
+        try:
+            from mori_soc.services.intent_parser import guide_example_items
+            return guide_example_items(ctx.get_query_service().store)
+        except Exception:
+            return None
+
     @app.get("/", include_in_schema=False)
     def index() -> Any:
         return RedirectResponse(url="/ui", status_code=307)
@@ -62,6 +70,7 @@ def register_pages(ctx: RouteContext) -> None:
             theme=theme_from_request(request),
             show_admin=(ctx.session_role(request) == "admin"),   # 왼쪽 메뉴 '관리 콘솔' 묶음 — 처음부터
             show_accounts=_can_view_accounts(request),
+            nlq_examples=_nlq_examples(),
         )
         return HTMLResponse(content=html, headers=_NO_STORE)
 
@@ -70,7 +79,7 @@ def register_pages(ctx: RouteContext) -> None:
         return HTMLResponse(
             content=render_query_console_html(
                 ctx.admin_dashboard_preferences["docs_url"], theme=theme_from_request(request),
-                show_accounts=_can_view_accounts(request)),
+                show_accounts=_can_view_accounts(request), nlq_examples=_nlq_examples()),
             headers=_NO_STORE,
         )
 
@@ -137,8 +146,13 @@ def register_pages(ctx: RouteContext) -> None:
         except Exception:
             pass
 
+        from mori_soc.version import __version__
         return {
             "status": "ok",
+            # 어떤 빌드가 떠 있는가 — 버전 + 커밋(이미지를 만들 때 MORI_BUILD_COMMIT 으로 넣는다, 없으면 unknown).
+            # QA 때 "고친 빌드가 배포됐는가"를 화면만으로 알 수 없었다. 로그인한 admin·security 에게만 보인다.
+            "version": __version__,
+            "build": os.getenv("MORI_BUILD_COMMIT", "").strip()[:40] or "unknown",
             "engine": type(query_service.store).__name__,
             "query_count": len(PHASE1_QUERY_CATALOG),
             "database": db_status,

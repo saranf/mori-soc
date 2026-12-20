@@ -209,6 +209,12 @@
       return payload;
     }
 
+    // 예시 한 줄 — 서버가 준 {id, params, text}(이 환경의 실제 호스트 · 소스로 채운 것). id 로 번역 문장을 찾고 같은 자리표시자를 채운다
+    function guideText(ex) {
+      if (!ex) return '';
+      if (typeof ex === 'string') return ex;
+      return window.MoriUI.t('admin.dyn.nlq_ex.' + ex.id, ex.text || '', ex.params || {});
+    }
     function normalizeGuideExamples(examples) {
       return Array.isArray(examples) && examples.length ? examples : guideExamples;
     }
@@ -217,11 +223,11 @@
       if (!container) return;
       const items = normalizeGuideExamples(examples);
       container.innerHTML = items.map((example, index) =>
-        `<button class="ui-btn sm" type="button" data-guide-index="${index}">${escapeHtml(tt('admin.dyn.nlq_ex.' + index, example))}</button>`).join('');
+        `<button class="ui-btn sm" type="button" data-guide-index="${index}">${escapeHtml(guideText(example))}</button>`).join('');
       container.querySelectorAll('[data-guide-index]').forEach((button) => {
         button.addEventListener('click', () => {
           const idx = Number(button.dataset.guideIndex);
-          const example = tt('admin.dyn.nlq_ex.' + idx, items[idx] || '');
+          const example = guideText(items[idx]);
           nlpTextEl.value = example;
           setQueryMode('natural');
           queryStatusEl.textContent = tt('admin.set.dev.st.guide_loaded', '예시를 넣었습니다: {text}', { text: example });
@@ -583,10 +589,24 @@
     }
     function _rerenderOverview() { _renderOverviewAll(); _renderOnboarding(); _renderHealth(); }
     // 현황 탭 첫 진입 — 요약 · 온보딩 · 데이터 현황을 따로(권한 · 실패가 서로 막지 않게). 새로고침 버튼은 각 로더를 직접 부른다
+    // 현황 숫자의 나이 — 받은 지 1분이 지났으면 현황 탭으로 돌아올 때 · 창을 다시 볼 때 · 뒤로 가기로 복원됐을 때 새로 받는다
+    // (예전엔 "처음 한 번"뿐이라 다른 탭에서 작업한 뒤 돌아와도 예전 숫자였다)
+    const OVERVIEW_STALE_MS = 60000;
+    let _ovLoadedAt = 0;
     function loadOverviewTab() {
       _tabLoaded.overview = true;
+      _ovLoadedAt = Date.now();
       loadDashboard(); loadOnboarding(); loadAdminPhase2Health();
     }
+    function _overviewIsStale() { return !_ovLoadedAt || (Date.now() - _ovLoadedAt) > OVERVIEW_STALE_MS; }
+    function _refreshOverviewIfStale(force) {
+      if (!document.getElementById('atab_overview')?.classList.contains('active')) return;
+      if (!force && !_overviewIsStale()) return;
+      if ((window.MoriUI.panel && window.MoriUI.panel.current && window.MoriUI.panel.current()) || document.querySelector('dialog[open]')) return;
+      loadOverviewTab();
+    }
+    window.addEventListener('pageshow', (e) => { if (e.persisted) _refreshOverviewIfStale(true); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _refreshOverviewIfStale(); });
 
     async function interpretNaturalText(options = {}) {
       const text = nlpTextEl.value.trim();
@@ -608,7 +628,7 @@
         }
         const data = await response.json();
         renderInterpretationHint(data);
-        const examples = normalizeGuideExamples(data.guide_examples);
+        const examples = normalizeGuideExamples(data.guide_example_items || data.guide_examples);
         renderGuideButtons(guideExamplesEl, examples);
         if (data.recognized === false) {
           if (options.openGuideOnUnrecognized !== false) {
@@ -665,16 +685,15 @@
       resultEl.innerHTML = MoriUI.alert('info', message);
     }
 
-    function downloadTextFile(text, filename, mimeType = 'text/csv;charset=utf-8') {
-      const blob = new Blob([text], { type: mimeType });
+    function downloadBlobFile(blob, filename) {
       const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function setResultText(msg) {
@@ -786,9 +805,10 @@
           queryStatusEl.textContent = tt('admin.set.dev.st.csv_fail', 'CSV 를 받지 못했습니다: {detail}', { detail: `HTTP ${response.status}` });
           return;
         }
-        const csvText = await response.text();
+        // 받은 바이트 그대로 저장한다 — text() 로 읽으면 맨 앞의 BOM 이 떨어져, 엑셀에서 한글이 깨진 파일이 저장됐다
+        const csvBlob = await response.blob();
         const filename = extractFilename(response);
-        downloadTextFile(csvText, filename, response.headers.get('content-type') || 'text/csv;charset=utf-8');
+        downloadBlobFile(csvBlob, filename);
         renderQueryResult(previewData);
         queryStatusEl.textContent = tt('admin.set.dev.st.csv_started', '{file} 내려받기를 시작했습니다', { file: filename });
       } catch (error) {
@@ -977,7 +997,8 @@
         // 수집된 전체 자산 기준(B8)
         const noOwner = d.assets_without_owner ?? '-';   // 서버 값만 — 등록 목록(다른 모집단)으로 대신하지 않는다(J-22)
         box.innerHTML = U.kpis([                       // 4장 모두 아이콘 (review 2-11 — 예전엔 첫 장만)
-            { label: tt('admin.own.kpi.total','등록 자산'), value: d.total_assets ?? 0, icon: 'infra_server' },
+            { label: tt('admin.own.kpi.total','담당자 등록 자산'), value: d.total_assets ?? 0, icon: 'infra_server', title: tt('ui.metric.assets_registered', ''),
+              sub: d.collected_assets != null ? U.t('admin.own.kpi.total_sub', '수집된 자산 {n}대 가운데', { n: d.collected_assets }) : '' },
             { label: tt('admin.dyn.scope_cov','인증범위 커버리지'), value: is.assets ? is.coverage_pct : '-', unit: is.assets ? '%' : '',
               sub: `${is.monitored || 0} / ${is.assets || 0}`, tone: { good: 'success', partial: 'warning', poor: 'danger', none: '' }[pct(is)], icon: 'people_shield' },
             { label: tt('admin.own.kpi.uncovered','미커버 자산'), value: is.unmonitored || 0, tone: is.unmonitored ? 'danger' : '', icon: 'status_warning' },
@@ -1345,7 +1366,7 @@
       if (tab === 'logs') { loadUnifiedLog(); }
       if (tab === 'remediation') { loadAdminRemediation(); }
       if (tab === 'assets') { _ownerGrid = null; loadOwners(); }   // B8 — 언어를 바꿀 때도 열 이름 · 칩을 다시 그림
-      if (tab === 'overview') { if (!_tabLoaded.overview) loadOverviewTab(); else if (_ovLang !== window.lang) _rerenderOverview(); }   // 다른 탭에서 언어를 바꿨으면 들고 있는 데이터로 다시 그림
+      if (tab === 'overview') { if (!_tabLoaded.overview || _overviewIsStale()) loadOverviewTab(); else if (_ovLang !== window.lang) _rerenderOverview(); }   // 받은 지 1분이 지났으면 새로, 아니고 언어만 바뀌었으면 들고 있는 데이터로 다시 그림
       if (tab === 'settings' && !_tabLoaded.settings) { _tabLoaded.settings = true; loadDashboardPreferences(); loadCatalog(); loadWebhooks(); loadGuideForEdit(guideEditSelectEl.value); }
       // 권한: 처음 한 번만(저장 안 한 행렬 · 체크가 탭을 오가도 남게 — §3-5). 가입 요청만은 들어올 때마다(대기 건수가 바뀌는 유일한 데이터 — §4-6)
       if (tab === 'access') { if (!_tabLoaded.access) { _tabLoaded.access = true; _loadAccessTab(); } else loadSignupRequests(); }
@@ -2446,10 +2467,12 @@
           render: (s) => escapeHtml(s.records_collected ?? 0) + `<span class="sub">${escapeHtml(U.t('admin.ov.saved_sub', '정규화 {env} · 저장 {save}', { env: s.envelopes_normalized ?? 0, save: s.entities_saved ?? 0 }))}</span>` },
         { key: 'message', label: tt('admin.dyn.col.message', '메시지'), render: (s) => `<span class="clip wide" title="${escapeHtml(s.message || '')}">${escapeHtml(s.message || '-')}</span>`
             + (s.last_error_at ? `<span class="sub"${s.last_error_message ? ` title="${escapeHtml(s.last_error_message)}"` : ''}>${escapeHtml(tt('admin.dyn.recent_error_prefix', '최근 에러: ') + formatTime(s.last_error_at)
-                + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '') },   // 메시지도(B22)
+                + (s.last_error_message ? ' — ' + String(s.last_error_message).slice(0, 120) : ''))}</span>` : '')
+            // 식별 흔들림(Trivy) — 같은 취약점이 스캔마다 새 행으로 들어오는 중. 숫자는 건 단위라 맞지만 스캔 범위를 고쳐야 한다
+            + ((s.identity_churn && s.identity_churn.suspected) ? `<span class="sub t-warning">${escapeHtml(U.t('admin.ov.identity_churn', '식별 흔들림 의심: 최근 30일에 닫힌 {n}행이 조치가 아니라 같은 취약점의 재스캔이에요(열린 {m}건). 스캔 범위와 호스트명을 확인하세요.', { n: s.identity_churn.superseded_rows, m: s.identity_churn.open_findings }))}</span>` : '') },   // 메시지도(B22)
       ], { rows: items || [], mobile: 'cards', empty: tt('admin.dyn.none_source_syncs', 'source_syncs 기록 없음'), emptyIcon: 'inbox', caption: tt('admin.h.collector_health', '수집기 상태') });
       // 진단 패널이 닫혀 있어도 이상을 알린다 — 오류 · 오래됨이 하나라도 있으면 독 · 여는 단추에 점 (후보 §2-9)
-      const bad = (items || []).some((x) => x.needs_attention);   // 오류 · 오래됨 판정은 서버(source_coverage[].needs_attention)
+      const bad = (items || []).some((x) => x.needs_attention || (x.identity_churn && x.identity_churn.suspected));   // 오류 · 오래됨 · 식별 흔들림 판정은 서버(source_coverage[])
       if (bad) MoriUI.panel.mark('diag'); else MoriUI.panel.unmark('diag');
     }
     document.getElementById('admin_reload_freshness')?.addEventListener('click', () => loadDashboard());

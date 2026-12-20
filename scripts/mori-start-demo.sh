@@ -17,10 +17,35 @@ echo "🚀 MORI SOC Demo Start"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 # 1) .env 확인
+#    .env.example 은 운영용(운영 모드 · placeholder 비밀번호)이라 그대로는 데모가 뜨지 않는다 —
+#    데모 값(데모 모드 · 샘플 시드 · admin/1234)으로 바꿔 넣는다. 이미 있는 .env 는 건드리지 않는다.
+set_env() {  # $1=이름 $2=값 — .env 의 그 줄을 바꾸고, 없으면 덧붙인다
+  if grep -q "^$1=" .env; then
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+name, value = sys.argv[1], sys.argv[2]
+text = open(".env", encoding="utf-8").read()
+open(".env", "w", encoding="utf-8").write(re.sub(rf"(?m)^{re.escape(name)}=.*$", lambda _m: f"{name}={value}", text))
+PY
+  else
+    printf '%s=%s\n' "$1" "$2" >> .env
+  fi
+}
 if [ ! -f .env ]; then
-  echo "📄 .env not found — copying from .env.example"
+  echo "📄 .env not found — creating a DEMO .env from .env.example"
   cp .env.example .env
-  echo "   ✅ .env created (edit passwords for production)"
+  set_env MORI_DEMO_MODE true
+  set_env MORI_DEMO_SEED 1
+  set_env MORI_ADMIN_PASSWORD 1234
+  set_env GRAFANA_ADMIN_PASSWORD 1234
+  echo "   ✅ demo .env created — 데모 전용(admin/1234 · 이 컴퓨터에서만 접속). 운영은 ./scripts/mori-init-env.sh 로 새로 만드세요."
+else
+  _mode="$(grep -E '^MORI_DEMO_MODE=' .env | tail -1 | cut -d= -f2 | tr '[:upper:]' '[:lower:]' || true)"
+  case "$_mode" in
+    true|1|yes|on) ;;
+    *) echo "   ⚠️  기존 .env 는 데모 모드가 아닙니다(MORI_DEMO_MODE=${_mode:-미설정 → 운영}). 데모 계정 · 샘플 시연 일부는 건너뜁니다."
+       echo "       데모로 보려면 .env 를 치우고 다시 실행하세요. 운영 데이터가 있는 곳에서는 실행하지 마세요." ;;
+  esac
 fi
 
 # 2) Build & start core services
@@ -58,8 +83,9 @@ bash "$SCRIPT_DIR/mori-seed-sample-data.sh"
 MORI_PORT="${MORI_API_PORT:-18000}"
 BASE="http://localhost:${MORI_PORT}"
 _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-IS_DEMO=1
-case "$(_lc "${MORI_DEMO_MODE:-}")" in false|0|no|off) IS_DEMO=0 ;; esac
+# compose 기본값이 운영 모드라, .env 에 MORI_DEMO_MODE 가 없으면 운영이다
+IS_DEMO=0
+case "$(_lc "${MORI_DEMO_MODE:-}")" in true|1|yes|on) IS_DEMO=1 ;; esac
 [ "$(_lc "${MORI_PROFILE:-}")" = "production" ] && IS_DEMO=0
 
 login_token() {  # $1=user $2=password → 세션 토큰(실패면 빈 문자열)

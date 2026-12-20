@@ -5,6 +5,8 @@ directory** and the **approval allow-list**, producing access-review findings:
 
 - ``leaver``          — local account matches a *disabled* directory account (퇴사자 잔존)
 - ``orphan_priv``     — privileged local account not in the directory (미등록 특권)
+- ``builtin_admin``   — the OS built-in superuser (root · Administrator) with no approval on record
+                        (기본 관리자 계정 · 등록 필요)
 - ``unapproved_sudo`` — sudo account not in the approval allow-list (미승인 sudo)
 - ``dormant``         — no login within the dormancy window (휴면)
 
@@ -20,7 +22,7 @@ from typing import Any
 from mori_soc.services.text_utils import parse_iso
 
 _DISABLED_STATUSES = {"disabled", "locked", "deleted", "inactive", "expired"}
-FINDING_KINDS = ("leaver", "orphan_priv", "unapproved_sudo", "dormant")
+FINDING_KINDS = ("leaver", "orphan_priv", "builtin_admin", "unapproved_sudo", "dormant")
 
 # 특권으로 보는 그룹. 로컬 계정 정규화(normalize_account)와 검출 로직이 함께 쓴다.
 PRIV_GROUPS = {"root", "wheel", "sudo", "admin", "adm", "domain admins", "administrators"}
@@ -34,6 +36,17 @@ def is_system_account(a: dict[str, Any]) -> bool:
         return False
     shell = str(a.get("shell") or "").strip().lower()
     return bool(a.get("disabled")) or any(shell.endswith(x) for x in NOLOGIN_SHELLS)
+
+
+def is_builtin_admin(a: dict[str, Any]) -> bool:
+    """OS 가 만드는 최고 권한 계정 — Linux · macOS 의 ``root``(uid 0), Windows 의 ``Administrator``(RID 500).
+
+    누가 만든 계정인지 모르는 "미등록 특권"과는 다르다: 정체는 분명하고 지울 수도 없다. 그래도 특수 계정이므로
+    (ISMS-P 2.5.5) 승인 대장에 등록해 두어야 한다 — 그래서 예외로 숨기지 않고 따로 표시한다.
+    이름만 같고 uid 가 다른 계정, uid 0 인데 이름이 다른 계정(예: toor)은 여기에 들지 않는다.
+    """
+    name, uid = str(a.get("username") or "").strip().lower(), str(a.get("uid") or "").strip()
+    return (name == "root" and uid == "0") or (name == "administrator" and uid == "500")
 
 
 def normalize_account(a: dict[str, Any], host_type: str) -> dict[str, Any]:
@@ -121,10 +134,12 @@ def reconcile(
             if un in disabled_dir:
                 tags.append("leaver")
             system_acct = is_system_account(a)
+            builtin = is_builtin_admin(a)
             # 로그인 불가 시스템 계정은 '미등록 특권'으로 세지 않는다(B23 — syslog(adm, nologin) 오탐).
             # 숨기지 않고 행에 system_account 로 남긴다.
+            # 기본 관리자 계정(root 등)은 '미등록 특권'이 아니라 '기본 관리자 계정 · 등록 필요' — 승인 1건이면 사라진다.
             if is_priv and not in_dir and not system_acct and not _approved(username, host_key, "account"):
-                tags.append("orphan_priv")
+                tags.append("builtin_admin" if builtin else "orphan_priv")
             if is_sudo and not _approved(username, host_key, "sudo"):
                 tags.append("unapproved_sudo")
             if login_age is not None and login_age > dormant_days:
@@ -133,7 +148,7 @@ def reconcile(
             row = {
                 "host_key": host_key, "host_type": host_type, "username": username,
                 "uid": a.get("uid"), "is_privileged": is_priv, "is_sudo": is_sudo,
-                "system_account": system_acct,
+                "system_account": system_acct, "builtin_account": builtin,
                 "disabled": bool(a.get("disabled")), "in_directory": in_dir,
                 "last_login": a.get("last_login"), "login_age_days": login_age,
                 "pwd_last_change": a.get("pwd_last_change"),
@@ -160,4 +175,4 @@ def reconcile(
     return {"accounts": accounts, "findings": findings, "counts": counts, "summary": summary}
 
 
-__all__ = ["reconcile", "FINDING_KINDS", "normalize_account", "PRIV_GROUPS", "is_system_account"]
+__all__ = ["reconcile", "FINDING_KINDS", "normalize_account", "PRIV_GROUPS", "is_builtin_admin", "is_system_account"]

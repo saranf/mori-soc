@@ -503,7 +503,7 @@ def render_design_preview_html(theme: str = DEFAULT_THEME, ctx: str = "") -> str
       + U.progress(100, {{ tone: 'success', label: tx('완료', 'Done') }}) + U.progress(55, {{ tone: 'warning', label: tx('주의', 'Warning') }}) + U.progress(20, {{ tone: 'danger', label: tx('위험', 'Danger') }});
     document.getElementById('kpis_sm').innerHTML = '<div class="ui-kpis sm">' + [
       {{ label: tx('조치 안 된 Critical/High', 'Open critical/high'), value: 4, tone: 'danger', icon: 'status_error', attrs: 'data-demo="1"' }},
-      {{ label: tx('미트리아지 alert', 'Untriaged alerts'), value: 3, tone: 'warning', icon: 'status_warning', attrs: 'data-demo="1"' }},
+      {{ label: tx('미확인 경보', 'Untriaged alerts'), value: 3, tone: 'warning', icon: 'status_warning', attrs: 'data-demo="1"' }},
       {{ label: tx('예외 만료 D-7 이내', 'Exceptions expiring in 7d'), value: 0, attrs: 'data-demo="1"' }},
       {{ label: tx('온라인', 'Online'), value: 9, icon: 'status_success' }},
     ].map(U.kpi).join('') + '</div>';

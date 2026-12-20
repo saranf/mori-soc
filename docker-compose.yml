@@ -66,6 +66,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 코어는 postgres 에만 의존한다(C7). LDAP 은 opt-in(identity 프로필) — 하드 의존 금지.
     depends_on:
@@ -81,22 +83,32 @@ services:
       MORI_DATABASE_URL: postgresql://${MORI_DB_USER:-mori}:${MORI_DB_PASSWORD:-mori}@soc-postgres:5432/${MORI_DB_NAME:-mori_soc}
       # 세션 인증 / 관리자 계정 / 데모 모드 — 컨테이너에 전달(미전달 시 코드 기본값 사용)
       MORI_AUTH_ENABLED: ${MORI_AUTH_ENABLED:-true}
+      # 기본은 운영 모드다 — 비밀번호를 정하지 않으면 약한 기본값(1234)으로 판정돼 앱이 부팅을 거부한다(fail-closed).
+      # 둘러보기용 데모(역할별 1234 계정 · 샘플 데이터)는 ./scripts/mori-start-demo.sh 로만 켠다.
       MORI_ADMIN_PASSWORD: ${MORI_ADMIN_PASSWORD:-1234}
-      MORI_DEMO_MODE: ${MORI_DEMO_MODE:-true}
+      MORI_DEMO_MODE: ${MORI_DEMO_MODE:-false}
+      # 포트를 묶은 주소 — 앱이 "이 컴퓨터 안에서만 열렸는가"를 판단한다(운영 모드는 루프백 전용이 아니면 HTTPS 필수)
+      MORI_BIND_ADDR: ${MORI_BIND_ADDR:-127.0.0.1}
+      # 내려받는 파일의 시각 표시 시간대(JSON 은 UTC)
+      MORI_DISPLAY_TZ: ${MORI_DISPLAY_TZ:-Asia/Seoul}
+      MORI_PUBLIC_URL: ${MORI_PUBLIC_URL:-}
+      MORI_BEHIND_TLS_PROXY: ${MORI_BEHIND_TLS_PROXY:-}
       # 세션 영속(M10 Phase A): postgres 면 재기동/다중 인스턴스에도 로그인 유지. 기본 memory(현행).
       MORI_SESSION_BACKEND: ${MORI_SESSION_BACKEND:-memory}
       # 쿼리 스냅샷 캐시(F1): >0 초면 대시보드 버스트의 풀스냅샷을 흡수. 기본 0=현행(매 호출).
       MORI_QUERY_CACHE_TTL: ${MORI_QUERY_CACHE_TTL:-10}
       # Trivy 원격 인제스트 토큰 — 설정 시 에이전트/CSOP가 세션 없이 Bearer/X-MORI-Token 로 push
       MORI_INGEST_TOKEN: ${MORI_INGEST_TOKEN:-}
-      # 증적 ZIP 서명 키 — 비우면 번들은 해시만(signed:false). 전에는 컨테이너로 전달되지 않아 서명이 늘 꺼져 있었다
+      # 증적 ZIP 서명 키 — 운영 모드는 키가 없으면 번들을 내주지 않는다(503). 데모는 해시만(signed:false).
+      # PRIVATE_KEY = Ed25519(권장, 받는 사람은 공개 키만으로 검증) · KEY = 예전 HMAC. 둘 다 있으면 Ed25519.
+      MORI_EVIDENCE_SIGNING_PRIVATE_KEY: ${MORI_EVIDENCE_SIGNING_PRIVATE_KEY:-}
       MORI_EVIDENCE_SIGNING_KEY: ${MORI_EVIDENCE_SIGNING_KEY:-}
       MORI_EVIDENCE_SIGNING_KEY_ID: ${MORI_EVIDENCE_SIGNING_KEY_ID:-default}
       # 운영 모드 /metrics 의 Prometheus bearer 토큰 · 내부 웹훅 허용 호스트(사설 주소 차단 예외)
       MORI_METRICS_TOKEN: ${MORI_METRICS_TOKEN:-}
       MORI_WEBHOOK_ALLOWED_HOSTS: ${MORI_WEBHOOK_ALLOWED_HOSTS:-}
-      # 데모 임팩트용 인메모리 시드(triage/asset owners/user profiles) — 운영에선 0으로 비활성화
-      MORI_DEMO_SEED: ${MORI_DEMO_SEED:-1}
+      # 데모용 인메모리 시드(triage/asset owners/user profiles) — 기본 꺼짐. 데모 스크립트가 1 로 켠다
+      MORI_DEMO_SEED: ${MORI_DEMO_SEED:-0}
       MORI_GRAFANA_URL: ${MORI_GRAFANA_URL:-${GRAFANA_URL:-http://localhost:13000}}
       MORI_ZABBIX_UI_URL: ${MORI_ZABBIX_UI_URL:-http://localhost:18081}
       MORI_FLEET_UI_URL: ${MORI_FLEET_UI_URL:-http://localhost:1337}
@@ -123,7 +135,9 @@ services:
       MORI_LDAP_BASE_DN: ${MORI_LDAP_BASE_DN:-ou=users,dc=mori,dc=local}
       MORI_LDAP_USER_ATTR: ${MORI_LDAP_USER_ATTR:-uid}
     ports:
-      - "${MORI_API_PORT:-18000}:8000"
+      # 기본은 이 컴퓨터에서만(127.0.0.1). 다른 컴퓨터에서 접속하게 하려면 HTTPS 프록시(--profile https)를 쓰거나,
+      # HTTPS 를 따로 붙인 뒤 MORI_BIND_ADDR=0.0.0.0 으로 연다(docs/HTTPS_SETUP.md).
+      - "${MORI_BIND_ADDR:-127.0.0.1}:${MORI_API_PORT:-18000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
       interval: 15s
@@ -156,6 +170,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 브라운필드: 소스 연결은 .env(URL/creds)로만 결정. 번들 zabbix-web 에 의존하지
     # 않는다(외부 Zabbix 를 가리킬 수 있어야 함) → 폴러는 매 주기 재시도한다.
@@ -192,6 +208,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     # 브라운필드: 외부 Zabbix 를 가리킬 수 있어야 하므로 번들 zabbix-web 에 의존하지 않음.
     depends_on:
@@ -219,6 +237,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     depends_on:
       soc-postgres:
@@ -239,6 +259,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        MORI_BUILD_COMMIT: ${MORI_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     depends_on:
       soc-postgres:
@@ -363,6 +385,21 @@ services:
     ports:
       - "10051:10051"
     networks: [soc]
+
+  # 번들 Zabbix 의 기본 호스트 "Zabbix server" 는 127.0.0.1:10050 의 에이전트를 본다. 에이전트가 없으면 그 호스트가
+  # 처음부터 "에이전트 불가"로 떠서 MORI 자산 화면에 오프라인 서버 1대가 늘 보였다(QA 2026-12-19).
+  # 서버 컨테이너와 네트워크를 같이 써서(127.0.0.1) 그 호스트의 에이전트 구실을 한다. 외부 Zabbix 를 쓰면 뜨지 않는다.
+  zabbix-agent:
+    profiles: ["bundled", "zabbix"]
+    image: zabbix/zabbix-agent2:alpine-7.4-latest
+    restart: unless-stopped
+    depends_on:
+      zabbix-server:
+        condition: service_started
+    network_mode: "service:zabbix-server"
+    environment:
+      ZBX_HOSTNAME: Zabbix server
+      ZBX_SERVER_HOST: 127.0.0.1
 
   zabbix-web:
     profiles: ["bundled", "zabbix"]

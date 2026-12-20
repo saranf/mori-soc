@@ -260,7 +260,7 @@ def check_i3(get: Fetch) -> list[str]:
 
 
 def check_i4(get: Fetch) -> list[str]:
-    """미트리아지 타일(높음 이상) ≤ 전체 미확인 = 분류 화면 "미확인". 분류 화면 건수는 서버 counts."""
+    """미확인 경보 타일(높음 이상) ≤ 전체 미확인 = 분류 화면 "미확인". 분류 화면 건수는 서버 counts."""
     g, al, s, out = get(GAPS), get(ALERTS), get(SUMMARY), []
     rows, counts = al["alerts"], al["counts"]
     if g["gaps"]["untriaged_alerts"] > g["untriaged_alerts_all"]:
@@ -402,6 +402,21 @@ def check_i15(get: Fetch) -> list[str]:
     return out
 
 
+def check_i16(get: Fetch) -> list[str]:
+    """취약점 식별 안정 — 같은 취약점이 스캔마다 새 행으로 들어오고 있지 않다(Trivy).
+
+    숫자(열린 수 · 신규 · 해결)는 건 단위(호스트 · CVE · 패키지)라 흔들려도 맞지만, 흔들리면 행이 스캔마다 쌓이고
+    설치 위치 목록이 매번 바뀐다. 원인은 대개 스캔 범위(컨테이너 저장소 · /proc 포함)나 스캔마다 다른 호스트명이다.
+    """
+    row = next((r for r in get(SUMMARY)["source_coverage"] if r.get("source") == "trivy"), None)
+    churn = (row or {}).get("identity_churn") or {}
+    if churn.get("suspected"):
+        return [f"trivy: {churn.get('superseded_rows')} rows closed in the period were not fixes but the same finding "
+                f"re-ingested under a new row (open findings: {churn.get('open_findings')}) — check the scan scope "
+                "(--skip-dirs for container storage) and that every scan sends the same hostname"]
+    return []
+
+
 def _walk_times(node: Any, path: str, out: list[str]) -> None:
     if isinstance(node, dict):
         for k, v in node.items():
@@ -428,7 +443,8 @@ def check_i12(get: Fetch) -> list[str]:
 CHECKS: tuple[tuple[str, Callable[[Fetch], list[str]]], ...] = (
     ("I1", check_i1), ("I2", check_i2), ("I3", check_i3), ("I4", check_i4), ("I5", check_i5), ("I6", check_i6),
     ("I7", check_i7), ("I8", check_i8), ("I9", check_i9), ("I10", check_i10), ("I11", check_i11),
-    ("I12", check_i12), ("I13", check_i13), ("I14", check_i14), ("I15", check_i15), ("D-05", check_rates),
+    ("I12", check_i12), ("I13", check_i13), ("I14", check_i14), ("I15", check_i15), ("I16", check_i16),
+    ("D-05", check_rates),
 )
 
 

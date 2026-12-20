@@ -2,21 +2,88 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from mori_soc.api.contracts import QueryRequest, QueryScope
 
 from .query_catalog import get_template_query
 
-QUERY_GUIDE_EXAMPLES = (
-    "오프라인 호스트 보여줘",
-    "최근 24시간 wazuh high alert 요약",
-    "host-1 타임라인 보여줘",
-    "mbp-01 호스트 최근 활동 보여줘",
-    "fleet 체크인 안 한 호스트 보여줘",
-    "host-1 fleet query 결과 보여줘",
-    "취약점 많은 호스트 top 5",
-    "최근 7일 trivy high 취약점 보여줘",
-)
+# 질의 예시 — id → 기본(한국어) 문장. {host} · {source} 는 **이 환경에 실제로 있는** 호스트 · 소스로 채운다
+# (guide_example_items). 화면은 id 로 번역 문장(i18n ``…nlq_ex.<id>``)을 찾고, 같은 자리표시자를 채운다.
+EXAMPLE_TEMPLATES: dict[str, str] = {
+    "offline": "오프라인 호스트 보여줘",
+    "alerts": "최근 24시간 {source} high alert 요약",
+    "timeline": "{host} 타임라인 보여줘",
+    "activity": "{host} 호스트 최근 활동 보여줘",
+    "fleet_checkin": "fleet 체크인 안 한 호스트 보여줘",
+    "fleet_query": "{host} 호스트 fleet query 결과 보여줘",
+    "top_vuln": "취약점 많은 호스트 top 5",
+    "new_vulns": "최근 7일 {source} high 취약점 보여줘",
+    "risky": "위험한 호스트 보여줘",
+    "collection": "수집 오류 보여줘",
+}
+# 데이터가 없어도 뜻이 통하는 예시(호스트 · 소스 이름이 들어가지 않는다) — store 없이 부를 때의 목록.
+_ALWAYS = ("offline", "top_vuln", "risky", "collection")
+_ALERT_SOURCES = ("wazuh", "zabbix")
+_VULN_SOURCES = ("trivy", "fleet")
+
+
+def _host_token(name: str) -> str:
+    """예시 문장에 넣을 호스트명 — 해석기가 그대로 읽는 모양이면 그대로, 공백 · 특수문자가 있으면 따옴표로 감싼다."""
+    plain = re.fullmatch(r"[A-Za-z0-9._-]+", name) and _looks_like_hostname(name) and not _is_reserved_word(name)
+    return name if plain else f"'{name}'"
+
+
+def guide_example_items(store: Any = None) -> list[dict[str, Any]]:
+    """이 환경에서 실제로 동작하는 질의 예시 — ``[{id, params, text}]`` (text = 자리표시자를 채운 한국어 문장).
+
+    예전 예시는 host-1 · mbp-01 · wazuh 처럼 환경에 없는 대상을 가리켰다. 호스트가 들어가는 예시는 수집된 호스트가
+    있을 때만, 소스가 들어가는 예시는 그 소스가 보고 중일 때만 싣는다. ``store`` 가 없으면 이름이 필요 없는 예시만.
+    """
+    picked: list[tuple[str, dict[str, str]]] = []
+    host = fleet_host = alert_source = vuln_source = None
+    fleet_reporting = False
+    if store is not None:
+        from mori_soc.services.metrics import (
+            canonical_hosts,
+            hosts_by_source,
+            is_scan_artifact,
+            source_rows,
+        )
+        hosts = [h for h in canonical_hosts(store) if h.hostname and not is_scan_artifact(h.hostname)]
+        activity: dict[str, int] = {}
+        for a in store.alerts:
+            if a.host_id:
+                activity[a.host_id] = activity.get(a.host_id, 0) + 1
+        hosts.sort(key=lambda h: (-activity.get(h.host_id, 0), h.hostname.lower()))
+        host = hosts[0].hostname if hosts else None
+        by_source = hosts_by_source(store)
+        reporting = {r["source"] for r in source_rows(store) if r["status"] != "inactive" or r["host_count"] > 0}
+        fleet_reporting = "fleet" in reporting
+        fleet_host = next((h.hostname for h in hosts if h.host_id in by_source.get("fleet", ())), None)
+        alert_sources = {a.source for a in store.alerts}
+        alert_source = next((s for s in _ALERT_SOURCES if s in reporting or s in alert_sources), None)
+        vuln_sources = {v.source for v in store.vulnerabilities}
+        vuln_source = next((s for s in _VULN_SOURCES if s in vuln_sources), None)
+    picked.append(("offline", {}))
+    if alert_source:
+        picked.append(("alerts", {"source": alert_source}))
+    if host:
+        picked.append(("timeline", {"host": _host_token(host)}))
+        picked.append(("activity", {"host": _host_token(host)}))
+    if fleet_reporting:
+        picked.append(("fleet_checkin", {}))
+    if fleet_host:
+        picked.append(("fleet_query", {"host": _host_token(fleet_host)}))
+    picked.append(("top_vuln", {}))
+    if vuln_source:
+        picked.append(("new_vulns", {"source": vuln_source}))
+    picked += [(i, {}) for i in ("risky", "collection")]
+    return [{"id": i, "params": params, "text": EXAMPLE_TEMPLATES[i].format(**params)} for i, params in picked]
+
+
+# store 없이 쓰는 기본 목록(이름이 필요 없는 예시만) — 페이지를 그릴 때 데이터가 아직 없으면 이것을 쓴다.
+QUERY_GUIDE_EXAMPLES = tuple(EXAMPLE_TEMPLATES[i] for i in _ALWAYS)
 
 
 @dataclass(slots=True)
@@ -161,15 +228,15 @@ def _extract_hostname(question: str, matched_rules: list[str]) -> str | None:
         (r"([A-Za-z0-9._-]+)\s*(?:타임라인|timeline|최근 활동|활동 이력|이력|history)", "scope:hostname(activity)"),
     )
     for pattern, rule in contextual_patterns:
-        match = re.search(pattern, question, re.IGNORECASE)
-        if not match:
-            continue
-        candidate = match.group(1)
-        if _looks_like_host_id(candidate):
-            continue
-        if _looks_like_hostname(candidate):
-            matched_rules.append(rule)
-            return candidate
+        # 문맥으로 뽑은 후보는 예약어(top · high · trivy · 7d …)가 아니어야 한다 — "취약점 많은 호스트 top 5" 의 top 이
+        # 호스트명이 되던 것. 첫 후보가 예약어면 같은 패턴의 다음 후보를 본다. 따옴표 · hostname= 로 준 이름은 그대로 믿는다.
+        for match in re.finditer(pattern, question, re.IGNORECASE):
+            candidate = match.group(1)
+            if _looks_like_host_id(candidate) or _is_reserved_word(candidate):
+                continue
+            if _looks_like_hostname(candidate):
+                matched_rules.append(rule)
+                return candidate
     return None
 
 
@@ -242,4 +309,22 @@ def _looks_like_host_id(value: str) -> bool:
     return bool(re.fullmatch(r"host-[A-Za-z0-9_-]+", value))
 
 
-__all__ = ["InterpretationResult", "NaturalLanguageQueryParser", "QUERY_GUIDE_EXAMPLES"]
+# 호스트명이 아닌 질의어 — 문맥 패턴("호스트 X" · "X host")이 이런 단어를 호스트명으로 집지 않게 한다.
+_NOT_HOSTNAMES = frozenset({
+    "top", "most", "all", "any", "every", "each", "list", "show", "the", "a", "an", "of", "for", "in", "on", "by", "with",
+    "per", "and", "or", "to", "from", "new", "recent", "last", "latest", "count", "summary", "status", "name", "names",
+    "critical", "high", "medium", "low", "info", "wazuh", "fleet", "zabbix", "trivy", "osquery", "loki", "ldap",
+    "alert", "alerts", "query", "queries", "result", "results", "timeline", "history", "activity", "offline", "online",
+    "unknown", "stale", "risky", "vuln", "vulns", "vulnerability", "vulnerabilities", "vulnerable", "cve", "cves",
+    "host", "hosts", "hostname", "checkin", "check-in", "gap",
+})
+
+
+def _is_reserved_word(value: str) -> bool:
+    """질의어 · 기간(7d · 24h) · 순위(top5) 표현인가 — 호스트명 후보에서 뺀다."""
+    word = value.strip().lower()
+    return word in _NOT_HOSTNAMES or bool(re.fullmatch(r"\d+\s*[hdmw]|top\d+", word))
+
+
+__all__ = ["EXAMPLE_TEMPLATES", "InterpretationResult", "NaturalLanguageQueryParser", "QUERY_GUIDE_EXAMPLES",
+           "guide_example_items"]

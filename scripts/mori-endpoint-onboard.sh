@@ -284,8 +284,12 @@ if [ "$SKIP_TRIVY" != "1" ]; then
     mkdir -p "$TRIVY_OUTDIR"
     OUT="${TRIVY_OUTDIR}/trivy-${HOSTNAME_VAL}-$(date +%Y%m%d).json"
     log "Trivy 파일시스템 스캔 → $OUT (수 분 소요)"
-    trivy filesystem --scanners vuln --format json --output "$OUT" / 2>/dev/null \
-      || trivy rootfs --format json --output "$OUT" / 2>/dev/null \
+    # 컨테이너 저장소 · 가상 파일시스템은 뺀다 — 그 밑의 경로(레이어 id · pid)는 스캔할 때마다 달라져서, 같은 취약점이
+    # 매번 새 건으로 들어오고 지난 건은 "해결"로 닫힌다. 컨테이너 이미지는 이미지 스캔(trivy image)으로 따로 본다.
+    TRIVY_SKIP=(--skip-dirs /proc --skip-dirs /sys --skip-dirs /dev --skip-dirs /run
+                --skip-dirs /var/lib/docker --skip-dirs /var/lib/containerd --skip-dirs /var/lib/kubelet)
+    trivy filesystem --scanners vuln "${TRIVY_SKIP[@]}" --format json --output "$OUT" / 2>/dev/null \
+      || trivy rootfs "${TRIVY_SKIP[@]}" --format json --output "$OUT" / 2>/dev/null \
       || warn "Trivy 스캔 실패"
     if [ -f "$OUT" ]; then
       N=$(grep -o '"VulnerabilityID"' "$OUT" 2>/dev/null | wc -l | tr -d ' ')
@@ -294,8 +298,11 @@ if [ "$SKIP_TRIVY" != "1" ]; then
       if [ -n "${MORI_INGEST_URL:-}" ]; then
         log "MORI 로 Trivy 리포트 전송 → ${MORI_INGEST_URL%/}/ingest/trivy"
         AUTH=(); [ -n "${MORI_INGEST_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer ${MORI_INGEST_TOKEN}")
+        # 호스트명을 함께 보낸다 — 없으면 MORI 가 스캔 대상 이름("/")을 호스트로 삼아, 이 서버의 다른 수집 기록과
+        # 이어지지 않고 지난 스캔의 취약점을 닫지도 못한다(헤더로 보내 URL 인코딩이 필요 없다).
         code=$(curl -s -o "$WORK/mori_ingest_resp" -w "%{http_code}" -X POST "${MORI_INGEST_URL%/}/ingest/trivy" \
-          -H "Content-Type: application/json" "${AUTH[@]}" --data-binary "@$OUT" 2>/dev/null || echo 000)
+          -H "Content-Type: application/json" -H "X-MORI-Hostname: ${HOSTNAME_VAL}" "${AUTH[@]}" \
+          --data-binary "@$OUT" 2>/dev/null || echo 000)
         if [ "$code" = "200" ]; then ok "MORI 인제스트 성공: $(cat "$WORK/mori_ingest_resp" 2>/dev/null)"
         else warn "MORI 인제스트 실패(HTTP $code) — MORI_INGEST_URL/토큰 확인 또는 수동 scp"; fi
       fi

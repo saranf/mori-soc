@@ -351,7 +351,11 @@
     dialog.ui-modal.csv-preview { width: min(1080px, calc(100vw - 32px)); }
     .csv-preview-wrap { max-height: 60vh; }
     .csv-preview-wrap td { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .csv-preview-wrap th { white-space: nowrap; }
+    /* 머리글은 줄바꿈(긴 머리글 하나가 표를 밀어내지 않게), 첫 열은 옆으로 넘겨도 남는다 — 어느 행인지 잃지 않게 */
+    .csv-preview-wrap th { white-space: normal; word-break: keep-all; min-width: 64px; max-width: 160px; vertical-align: bottom; }
+    .csv-preview-wrap td:first-child { position: sticky; left: 0; z-index: 1; background: var(--gr-card); box-shadow: 1px 0 0 var(--gr-line); }
+    .csv-preview-wrap thead th { z-index: 2; }
+    .csv-preview-wrap thead th:first-child { left: 0; z-index: 3; box-shadow: 1px 0 0 var(--gr-line); }
     .ui-modal .m-head .m-acts { display: flex; flex-wrap: wrap; gap: 6px; }
     /* 자산 모달 보조 — 정보 상자 · 부제 · 등급 줄 (M4 · M6 · M7) */
     .ui-modal .m-meta { margin-bottom: 12px; padding: 8px 10px; border: 1px solid var(--gr-line); border-radius: var(--gr-r-field); background: var(--gr-surface); font-size: 13px; }

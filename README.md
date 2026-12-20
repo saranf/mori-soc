@@ -155,7 +155,7 @@ docker compose up -d mori-worker      # re-apply
 > Wazuh TLS certificates are generated automatically by the `generate-indexer-certs` service — nothing to do by hand. **Never bind-mount certificates file by file: if the file does not exist yet, Docker creates an empty directory with that name and the service dies with `is a directory`.** Mount the directory. See [Wazuh certificates](docs/WAZUH_CERTS.en.md).
 > Full steps in the [Brownfield connect guide](docs/BROWNFIELD_CONNECT.en.md).
 
-> **Demo credentials** — `admin`/`security`/`monitor` (password `1234`) are for the **isolated demo only**. For any real deployment, change `MORI_ADMIN_PASSWORD` in `.env` and set `MORI_DEMO_MODE=false`.
+> **Demo credentials** — `admin`/`security`/`monitor` (password `1234`) are for the **isolated demo only**. They exist only when the demo script creates a demo `.env`. A plain install is **production mode**: run `./scripts/mori-init-env.sh` to create a `.env` with random secrets, and put HTTPS in front before opening it beyond this machine ([HTTPS_SETUP](docs/HTTPS_SETUP.md) · [evidence signing](docs/EVIDENCE_SIGNING.md)).
 
 ---
 

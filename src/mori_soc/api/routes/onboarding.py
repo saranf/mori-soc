@@ -131,7 +131,9 @@ def register_onboarding(ctx: RouteContext) -> None:
         # 강한 admin = insecure_defaults 목록에 MORI_ADMIN_PASSWORD 가 없음.
         strong_admin = "MORI_ADMIN_PASSWORD" not in (ctx.insecure_defaults or [])
         has_real_source = any(c.get("state") == "connected" for c in connectors)
+        from mori_soc.services.evidence_bundle import signing_config_from_env
         return build_go_live(
+            evidence_signing=bool(signing_config_from_env()[0]),
             demo_seed_active=demo_seed,
             production_mode=_production_mode(),
             https_ok=_https_ok(),
@@ -186,7 +188,7 @@ def register_onboarding(ctx: RouteContext) -> None:
 
         elapsed_ms = int((time.monotonic() - started) * 1000)
         if ctx.log_action:
-            ctx.log_action(actor or "admin", "CONNECTOR_TEST",
+            ctx.log_action(actor or "anonymous", "CONNECTOR_TEST",
                            f"{source} ok={ok} sample={sample} {elapsed_ms}ms")
         return {"ok": ok, "source": source, "sample_count": sample,
                 "elapsed_ms": elapsed_ms, "error": error}

@@ -19,8 +19,10 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from mori_soc.api.http_helpers import require_format
 from mori_soc.api.payloads import _assets_csv, _isoformat, build_assets_payload
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.services.csv_export import csv_text_response
 
 logger = logging.getLogger("mori_soc.api")
 
@@ -65,7 +67,11 @@ def register_assets(ctx: RouteContext) -> None:
         cov = compute_scope_coverage(asset_owners.values(), monitored)
         cov["known_tags"] = list(DEFAULT_SCOPE_TAGS)
         # "담당자 없음" KPI 는 등록 자산이 아니라 수집된 전체 자산 기준(B8)
-        cov["assets_without_owner"] = len(ctx.metric_snapshot().hosts.without_owner) if store is not None else 0
+        hosts = ctx.metric_snapshot().hosts if store is not None else None
+        cov["assets_without_owner"] = len(hosts.without_owner) if hosts is not None else 0
+        # total_assets 는 담당자 기록 수(등록한 자산)다 — 수집된 자산 수(collected_assets)와 다른 모집단이라 같이 싣는다.
+        # 예전엔 "등록 자산 0" 만 보여, 자산이 2대 수집돼 있는데 자산이 없는 것처럼 읽혔다(QA 2026-12-19).
+        cov["collected_assets"] = hosts.assets_total if hosts is not None else 0
         return cov
 
     def _audit(hostname: str, field: str, old_val: str, new_val: str, changed_by: str, now_str: str) -> None:
@@ -180,6 +186,7 @@ def register_assets(ctx: RouteContext) -> None:
     # ── Asset Collection Board ───────────────────────────────────────────────
     @app.get("/assets", tags=["Assets"])
     def assets_get(request: Request, format: str = "json", source: str = "all") -> Any:
+        format = require_format(format, "json", "csv")
         try:
             service = get_query_service()
             snap = ctx.metric_snapshot(service)
@@ -193,14 +200,8 @@ def register_assets(ctx: RouteContext) -> None:
             valid_sources = {"fleet", "zabbix", "trivy"}
             if source not in valid_sources:
                 raise HTTPException(status_code=400, detail=f"source must be one of: {', '.join(sorted(valid_sources))}")
-            csv_content = _assets_csv(payload, source)
-            timestamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            filename = f"mori-assets-{source}-{timestamp}.csv"
-            return StreamingResponse(
-                iter([csv_content]),
-                media_type="text/csv; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-            )
+            # 공용 CSV 응답 — BOM(엑셀 한글) · 표시 시간대 파일명. 예전엔 여기서 손으로 만들어 BOM 이 빠졌다
+            return csv_text_response(_assets_csv(payload, source), f"mori-assets-{source}")
         return payload
 
     # ── On-demand 수집 (사용자 새로고침 시 즉시 폴링) ──────────────────────

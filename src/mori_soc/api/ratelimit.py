@@ -20,6 +20,8 @@ _LIMITED = (
     ("/ingest/", "MORI_RATELIMIT_INGEST_MAX", 300),
     ("/auth/login", "MORI_RATELIMIT_LOGIN_MAX", 60),
     ("/auth/signup-request", "MORI_RATELIMIT_SIGNUP_MAX", 10),
+    # 화면이 탭 이동·질의를 원장에 남기는 경로 — 로그인한 누구나 부를 수 있어 원장을 채울 수 있다.
+    ("/admin/action-audit-log", "MORI_RATELIMIT_AUDIT_MAX", 240),
 )
 
 
