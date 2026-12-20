@@ -9,7 +9,7 @@
 건너뛰는 경우: Postgres 가 없을 때(로컬), 태그가 없는 얕은 체크아웃, pg_dump/pg_restore 가 PATH · MORI_PG_BIN 에 없을 때,
 서버와 같은 메이저 버전의 도구가 없고 있는 도구가 서버보다 새로울 때(운영의 mori-backup.sh · mori-restore.sh 는 soc-postgres
 컨테이너 안에서 서버와 같은 버전으로 돈다 — 새 클라이언트의 덤프는 옛 서버에 복원되지 않는다. 예: PG17 의
-`SET transaction_timeout`). CI 는 postgresql-client-16 을 깔아 서버(16)와 맞춘다.
+`SET transaction_timeout`). CI 는 서비스와 같은 postgres:16-alpine 이미지의 도구를 MORI_PG_BIN 으로 쓴다.
 """
 from __future__ import annotations
 
