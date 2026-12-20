@@ -42,6 +42,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # 복구 리허설(test_upgrade_and_restore)은 서버(postgres:16)와 같은 메이저의 pg_dump/pg_restore 가 필요하다.
+      # 러너 기본 클라이언트가 더 새로우면(17+) 덤프에 SET transaction_timeout 이 들어가 16 서버에 복원되지 않는다.
+      # 운영(mori-backup.sh · mori-restore.sh)도 soc-postgres 컨테이너 안의 같은 버전 도구를 쓴다. → /usr/lib/postgresql/16/bin
+      - name: Install PostgreSQL 16 client (same major as the service)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+          /usr/lib/postgresql/16/bin/pg_restore --version
+
       - name: Lint (ruff — config in pyproject)
         run: ruff check src tests
 
