@@ -20,7 +20,7 @@ from functools import cached_property
 from typing import Any
 
 from mori_soc.services.account_recon import reconcile
-from mori_soc.services.evidence import content_hash, is_reference_record
+from mori_soc.services.evidence import content_hash, is_excluded_record
 from mori_soc.services.risk_assessment import level_for_score, vuln_risk
 from mori_soc.services.scan_diff import SUPERSEDED, latest_scan_findings, scan_of
 from mori_soc.services.vuln_findings import FindingIndex, build_finding_index
@@ -275,8 +275,8 @@ def pct_int(part: int, whole: int) -> int | None:
 
 
 def counts_as_evidence(rec: Mapping[str, Any]) -> bool:
-    """증적 개수·신선도·월별 변경·번들·온보딩에 세는 기록인가 — 참고 기록(재분류)은 제외."""
-    return not is_reference_record(rec)  # type: ignore[arg-type]
+    """증적 개수·신선도·월별 변경·번들·온보딩에 세는 기록인가 — 참고 기록(재분류)·무효 기록은 제외."""
+    return not is_excluded_record(rec)  # type: ignore[arg-type]
 
 
 def is_scan_artifact(hostname: str) -> bool:

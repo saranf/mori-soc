@@ -23,6 +23,13 @@ from mori_soc.api.payloads import (
     build_pdca_payload,
 )
 from mori_soc.api.routes.context import RouteContext
+from mori_soc.api.schemas import EvidenceVoidBody
+from mori_soc.services.control_catalog import (
+    SOURCE_CONNECTED,
+    SOURCE_ERROR,
+    SOURCE_NOT_COLLECTED,
+    source_metric,
+)
 from mori_soc.services.csv_export import (
     csv_streaming_response,
     csv_text_response,
@@ -41,6 +48,7 @@ from mori_soc.services.evidence_approval import (
 from mori_soc.services.metrics import (
     MetricSnapshot,
     counts_as_evidence,
+    source_rows,
     to_z,
     z_times,
 )
@@ -164,7 +172,7 @@ def register_compliance(ctx: RouteContext) -> None:
         for src in srcs:
             if src in ("fleet", "zabbix"):
                 continue  # 이미 인벤토리 표로 나옴
-            summ = (metrics.get(src) or {}).get("summary_ko") or ""
+            summ = source_metric(control_id, src, metrics).get("summary_ko") or ""
             if summ:
                 live.append({"label": src, "summary": summ})
         records = []
@@ -726,9 +734,9 @@ def register_compliance(ctx: RouteContext) -> None:
     def _log_retention_status() -> dict[str, Any]:
         """접속기록 보존 현황 — MORI가 **실제 관측한 기록의 시간 범위**로 보존 하한을 추정.
 
-        주의(정직성): 이는 'MORI가 관측한 기록 범위'이지 로그시스템(Loki 등)의 실제
-        retention 설정값이 아니다. 법정 보존기간(기본 1년, 고유식별정보 처리 시 2년)
-        충족 판단은 로그시스템 retention 설정 증빙과 **병행**해야 한다.
+        span_days·ok 는 Loki 가 연결돼 조회될 때만 값이 있다(미연결·오류 = None = 측정 불가).
+        sources 의 경보·취약점 행과 event_span_days 는 'MORI 가 관측한 이벤트 범위'라는 참고 값일 뿐
+        로그 보관기간이 아니다. 법정 보존기간 충족 판단은 로그시스템 retention 설정 증빙과 병행한다.
         """
         target, personal = _retention_cfg()
         now = datetime.now(tz=timezone.utc)
@@ -769,6 +777,7 @@ def register_compliance(ctx: RouteContext) -> None:
                          "oldest": old.strftime("%Y-%m-%d") if old else None, "span_days": span})
             if old and (overall_oldest is None or old < overall_oldest):
                 overall_oldest = old
+        event_oldest = overall_oldest
         # ── Loki 라이브 접속기록(설정 시): 관측 추정 대신 실쿼리 결과로 loki 행 승격 ──
         try:
             from mori_soc.services.loki_client import access_log_summary
@@ -780,18 +789,15 @@ def register_compliance(ctx: RouteContext) -> None:
             rows.append({"source": "loki", "count": lk.get("count", 0), "oldest": lk.get("oldest"),
                          "span_days": lk.get("span_days"), "accepted": lk.get("accepted"),
                          "failed": lk.get("failed"), "live": True})
-            if lk.get("oldest"):
-                try:
-                    old_dt = datetime.strptime(lk["oldest"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                    if overall_oldest is None or old_dt < overall_oldest:
-                        overall_oldest = old_dt
-                except ValueError:
-                    pass
         rows.sort(key=lambda r: (r["span_days"] is None, -(r["span_days"] or 0)))
-        span_days = int((now - overall_oldest).total_seconds() // 86400) if overall_oldest else None
+        # 보관기간은 실제 로그 저장소(Loki) 조회값으로만 판정한다. 경보·취약점의 관측 범위는 로그 보관기간이
+        # 아니므로 event_span_days(참고)로만 내보낸다 — Loki 미연결이면 span_days=None("측정 불가").
+        event_span = int((now - event_oldest).total_seconds() // 86400) if event_oldest else None
+        span_days = lk.get("span_days") if lk.get("available") else None
         return {"target_days": target, "personal": personal, "span_days": span_days,
+                "event_span_days": event_span,
                 "sources": rows, "ok": span_days is not None and span_days >= target,
-                "observed": overall_oldest is not None, "loki_live": bool(lk.get("available")),
+                "observed": span_days is not None, "loki_live": bool(lk.get("available")),
                 # Loki 연동 상태: ok · not_configured(주소 없음) · error(주소는 있는데 조회 실패) — 화면이 둘을 가려 적는다
                 "loki_state": str(lk.get("state") or ("ok" if lk.get("available") else "not_configured")),
                 "loki_error": str(lk.get("error") or "")}
@@ -821,6 +827,9 @@ def register_compliance(ctx: RouteContext) -> None:
         def _top(rows: list[dict], key: str, n: int = limit) -> tuple[list[dict], int]:
             rows.sort(key=lambda r: r.get(key, 0), reverse=True)
             return rows[:n], max(0, len(rows) - n)
+
+        def _unusable(state: str, ko: str, en: str) -> dict[str, Any]:
+            return {"count": None, "state": state, "summary_ko": ko, "summary_en": en, "breakdown": [], "more": 0}
 
         m: dict[str, Any] = {}
         # ── Trivy: 호스트별 미조치 Critical/High ──
@@ -870,45 +879,58 @@ def register_compliance(ctx: RouteContext) -> None:
         m["wazuh"] = _alert_metric("wazuh", "탐지", "detections")
         m["fleet"] = {"count": fleet_hosts, "summary_ko": f"수집 자산 {fleet_hosts}",
                       "summary_en": f"{fleet_hosts} collected assets", "breakdown": [], "more": 0}
-        # ── Loki/접속기록: 관측 기록 범위 기반 보존현황(안전조치 제8조) ──
+        # 연결 판정은 커버리지와 같은 source_rows 한 곳(P0-1): 미연결 소스의 "0건"은 수치가 아니라 "수집 안 됨",
+        # 오류·오래된 소스도 정상 0건으로 취급하지 않는다. 연결된 소스의 0건만 증적이다.
+        rows = {r["source"]: r for r in source_rows(store, now)}
+        for src in ("trivy", "zabbix", "wazuh", "fleet"):
+            row = rows.get(src)
+            if row is None or not row["reporting"]:
+                m[src] = _unusable(SOURCE_NOT_COLLECTED, "수집 안 됨 — 소스가 연결되지 않아 근거로 쓰지 않습니다",
+                                   "Not collected — source is not connected, so it is not used as evidence")
+            elif row["needs_attention"]:
+                m[src] = _unusable(SOURCE_ERROR, "수집 오류 또는 오래된 데이터 — 수치를 근거로 쓰지 않습니다",
+                                   "Collection error or stale data — figures are not used as evidence")
+            else:
+                m[src]["state"] = SOURCE_CONNECTED
+        # ── Loki 접속기록 보관기간(안전조치 제8조) — Loki 조회값으로만. 미연결·오류면 측정 불가 ──
         ret = _log_retention_status()
-        if ret.get("observed"):
-            span, tgt = ret["span_days"], ret["target_days"]
-            badge_ko = "충족" if ret["ok"] else "미달"
-            badge_en = "meets" if ret["ok"] else "below"
-            m["loki"] = {"count": span,
-                         "summary_ko": f"관측 기록 범위 {span}일 / 목표 {tgt}일 — {badge_ko}"
+        tgt = ret["target_days"]
+        loki_state = ret.get("loki_state") or "not_configured"
+        if loki_state == "error":
+            why = ret.get("loki_error") or "unknown"
+            m["loki"] = _unusable(SOURCE_ERROR, f"조회 오류({why}) — 로그 보관기간 측정 불가",
+                                  f"Query failed ({why}) — log retention cannot be measured")
+        elif not ret.get("loki_live"):
+            m["loki"] = _unusable(SOURCE_NOT_COLLECTED, f"측정 불가 — Loki 미연결 (목표 보존 {tgt}일)",
+                                  f"Cannot be measured — Loki is not connected (target {tgt}d)")
+        elif ret.get("observed"):
+            span = ret["span_days"]
+            m["loki"] = {"count": span, "state": SOURCE_CONNECTED,
+                         "summary_ko": f"Loki 보관 범위 {span}일 / 목표 {tgt}일 — {'충족' if ret['ok'] else '미달'}"
                                        " (로그시스템 retention 설정 증빙 병행)",
-                         "summary_en": f"observed record span {span}d / target {tgt}d — {badge_en}"
+                         "summary_en": f"Loki retention span {span}d / target {tgt}d — {'meets' if ret['ok'] else 'below'}"
                                        " (attach log-system retention proof)",
                          "breakdown": [{"label": r["source"],
                                         "value": f"{r['oldest'] or '-'} · {r['span_days']}d · {r['count']}건"}
-                                       for r in ret["sources"][:limit]], "more": 0}
+                                       for r in ret["sources"] if r.get("live")], "more": 0}
         else:
-            tgt = ret["target_days"]
-            m["loki"] = {"count": 0,
-                         "summary_ko": f"접속기록 미관측 — 목표 보존 {tgt}일. 로그 수집 연동·retention 증빙 필요",
-                         "summary_en": f"no access records observed — target {tgt}d; wire log collection & attach proof",
-                         "breakdown": [], "more": 0}
-        # Loki 주소는 적혀 있는데 조회가 안 되는 것은 "연동 안 함"이 아니라 장애다 — 요약 앞에 적는다
-        if ret.get("loki_state") == "error":
-            why = ret.get("loki_error") or "unknown"
-            m["loki"]["state"] = "error"
-            m["loki"]["summary_ko"] = f"Loki 조회 오류({why}) — 아래는 다른 소스의 관측값입니다. " + m["loki"]["summary_ko"]
-            m["loki"]["summary_en"] = f"Loki query failed ({why}); figures below come from other sources. " + m["loki"]["summary_en"]
-        else:
-            m["loki"]["state"] = ret.get("loki_state") or "not_configured"
-        # ── MORI: 최근 인시던트 ──
+            m["loki"] = {"count": 0, "state": SOURCE_CONNECTED, "breakdown": [], "more": 0,
+                         "summary_ko": f"Loki 연결됨 · 접속기록 0건 — 보관기간 측정 불가 (목표 {tgt}일)",
+                         "summary_en": f"Loki connected · 0 access records — retention cannot be measured (target {tgt}d)"}
+        # ── MORI 운영 기록: 종류별로만 센다. 어느 통제가 어느 종류를 근거로 쓰는지는 MORI_RECORD_KINDS ──
         inc_vals = list((ctx.incidents or {}).values())
         inc_sorted = sorted(inc_vals, key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
         inc_bd = [{"label": (i.get("title") or i.get("incident_id") or "-"), "value": str(i.get("status") or "")}
                   for i in inc_sorted[:limit]]
-        risk = len(ctx.risk_register or {})
-        audit = len(ctx.action_audit_log or [])
-        m["mori"] = {"count": len(inc_vals),
-                     "summary_ko": f"인시던트 {len(inc_vals)} · 위험평가 {risk} · 감사이벤트 {audit}",
-                     "summary_en": f"{len(inc_vals)} incidents · {risk} risk assessments · {audit} audit events",
-                     "breakdown": inc_bd, "more": max(0, len(inc_vals) - limit)}
+        status_n = sum(1 for v in (ctx.control_status or {}).values() if str(v.get("status") or "미정") != "미정")
+        m["mori_kinds"] = {
+            "incidents": {"count": len(inc_vals), "ko": "인시던트", "en": "incidents",
+                          "breakdown": inc_bd, "more": max(0, len(inc_vals) - limit)},
+            "vuln_actions": {"count": len(ctx.vuln_actions or {}), "ko": "취약점 조치 기록", "en": "remediation records"},
+            "action_plans": {"count": len(ctx.action_plans or {}), "ko": "조치 계획", "en": "action plans"},
+            "control_status": {"count": status_n, "ko": "통제 이행 상태 점검", "en": "control status reviews"},
+            "account_approvals": {"count": len(ctx.account_approvals or {}), "ko": "계정 승인 대장", "en": "account approvals"},
+        }
         return m
 
     def _require_known_control(control_id: str) -> None:
@@ -1354,8 +1376,13 @@ def register_compliance(ctx: RouteContext) -> None:
         lines.append("")
         lines.append("■ 실증적 (수집 시점):")
         any_ev = False
+        excluded: list[str] = []
         for e in detail.get("evidence_live", []):
             summ = e.get("summary_ko") or e.get("summary_en") or ""
+            if e.get("state") != SOURCE_CONNECTED:
+                # 미연결·오류·관련 기록 없음 — 근거가 아니다. 수치 대신 빠진 이유만 따로 적는다(P0-1·2)
+                excluded.append(f"  ({e.get('label_ko') or e.get('source','')}) {summ}")
+                continue
             if summ:
                 any_ev = True
                 lines.append(f"  [{e.get('label_ko') or e.get('source','')}] {summ}")
@@ -1372,12 +1399,19 @@ def register_compliance(ctx: RouteContext) -> None:
                     lines.append(f"    … 외 {e.get('more')}건")
         if not any_ev:
             lines.append("  (현재 수집된 라이브 증적 없음)")
+        if excluded:
+            lines += ["", "■ 근거에서 제외한 소스:", *excluded]
         return "\n".join(lines)
 
     def _snapshot_control(control_id: str, detail: dict[str, Any], user: str,
-                          host_lists: dict[str, list[dict[str, str]]], kind: str = "auto") -> dict[str, Any]:
-        """detail 로부터 상세 스냅샷 증적 레코드 생성·영속. kind: auto(수동) | scheduled(일정)."""
+                          host_lists: dict[str, list[dict[str, str]]], kind: str = "auto") -> dict[str, Any] | None:
+        """detail 로부터 상세 스냅샷 증적 레코드 생성·영속. kind: auto(수동) | scheduled(일정).
+
+        근거로 쓸 수 있는 소스(연결됨)가 하나도 없으면 만들지 않고 None — 근거 없는 증적 금지(P0).
+        """
         import uuid
+        if not any(e.get("state") == SOURCE_CONNECTED for e in detail.get("evidence_live", [])):
+            return None
         status = ctx.control_status.get(control_id, {})
         now = datetime.now(tz=timezone.utc)
         today = now.strftime("%Y-%m-%d")
@@ -1407,6 +1441,10 @@ def register_compliance(ctx: RouteContext) -> None:
             raise HTTPException(status_code=404, detail=f"control '{control_id}' not found")
         user = ctx.get_session_username(request) if ctx.get_session_username else ""
         rec = _snapshot_control(control_id, detail, user or "", _evidence_host_lists(), kind="auto")
+        if rec is None:
+            why = " / ".join(f"{e.get('label_ko') or e.get('source')}: {e.get('summary_ko')}" for e in detail.get("evidence_live", []))
+            raise HTTPException(status_code=409, detail="근거로 쓸 수 있는 증적 소스가 없어 스냅샷을 만들지 않았습니다. "
+                                                        + (why or "이 통제에는 증적 소스가 매핑되어 있지 않습니다."))
         if ctx.log_action:
             ctx.log_action(user or "system", "CONTROL_EVIDENCE_AUTO", control_id)
         return rec
@@ -1457,8 +1495,8 @@ def register_compliance(ctx: RouteContext) -> None:
             detail = build_control_detail(cid, gaps=gaps, metrics=metrics, catalog=catalog)
             if detail is None:
                 continue
-            _snapshot_control(cid, detail, user or "system", host_lists, kind=kind)
-            count += 1
+            if _snapshot_control(cid, detail, user or "system", host_lists, kind=kind) is not None:
+                count += 1
         ctx.settings[_SNAP_LAST_KEY] = now.isoformat()
         if ctx.persist_setting:
             ctx.persist_setting(_SNAP_LAST_KEY, user or "system")
@@ -1496,6 +1534,88 @@ def register_compliance(ctx: RouteContext) -> None:
                 "ids": [r.get("id") for r in targets][:500]}
 
     ctx.reclassify_unmapped_evidence = _reclassify_unmapped
+
+    def _evidence_controls() -> list[str]:
+        return sorted({str(r.get("control_id")) for r in (ctx.control_evidence or {}).values() if counts_as_evidence(r)})
+
+    @app.post("/controls/evidence/void-invalid", tags=["Compliance"])
+    def void_invalid_evidence(body: EvidenceVoidBody, request: Request) -> dict[str, Any]:
+        """근거 없이 만들어진 증적을 '무효'로 표시(원본·해시 유지, 집계·내보내기에서 제외). admin 전용.
+
+        대상: ① 연결된 적 없는 소스의 수치가 적힌 자동 스냅샷 ② 통제와 무관한 공통 운영 기록 요약이
+        적힌 자동 스냅샷 ③ ``repos`` 로 지정한 심사 범위 밖 저장소의 코드 리뷰.
+        {apply: false}(기본) = 대상 건수·통제 목록·사유와 적용 전후 '증적 있음' 통제 목록만 돌려준다.
+        {apply: true} = classification="void" + classification_history 에 누가·언제·왜. 감사 로그 EVIDENCE_VOID.
+        {undo: true} = 무효 기록을 되돌린다(이력은 남는다). {resnapshot: true} = 무효 처리한 통제 중
+        연결된 소스가 있는 통제는 새 규칙으로 스냅샷을 다시 찍는다. apply·undo·resnapshot 은 JSON boolean 만(아니면 422).
+        """
+        ctx.require_role(request, {"admin"}, detail="증적 무효 처리는 admin 전용입니다.")
+        flags = {"apply": body.apply, "undo": body.undo, "resnapshot": body.resnapshot}
+        repos = body.repos
+        from mori_soc.services.control_catalog import _SOURCE_META, build_control_detail
+        from mori_soc.services.evidence import (
+            classify_as_void,
+            is_void_record,
+            restore_void,
+            void_reasons,
+        )
+        user = ctx.session_username(request) or "admin"
+        now = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        before = _evidence_controls()
+        records = list((ctx.control_evidence or {}).values())
+        metrics = _source_metrics(limit=200)
+        if flags["undo"]:
+            targets = [(r, ["무효 처리 되돌리기"]) for r in records if is_void_record(r)]
+        else:
+            # 지금 한 번도 수집된 적 없는 소스만 — 연결 상태를 알 수 없으면(metrics 없음) 아무것도 잡지 않는다
+            labels = {_SOURCE_META[s]["ko"]: s for s in ("trivy", "zabbix", "wazuh", "fleet", "loki")
+                      if (metrics.get(s) or {}).get("state") == SOURCE_NOT_COLLECTED}
+            scope = frozenset(r.strip() for r in repos if r.strip())
+            targets = [(r, why) for r in records if counts_as_evidence(r)
+                       and (why := void_reasons(r, unconnected_labels=labels, out_of_scope_repos=scope))]
+        targets.sort(key=lambda t: (str(t[0].get("control_id")), str(t[0].get("created_at"))))
+        target_ids = {t[0].get("id") for t in targets}
+        controls = sorted({str(r.get("control_id")) for r, _ in targets})
+        if flags["undo"]:
+            after = sorted(set(before) | set(controls))
+        else:
+            after = sorted({str(r.get("control_id")) for r in records
+                            if counts_as_evidence(r) and r.get("id") not in target_ids})
+        by_reason: dict[str, int] = {}
+        for _r, why in targets:
+            for w in why:
+                by_reason[w] = by_reason.get(w, 0) + 1
+        resnapshot: list[str] = []
+        if flags["apply"] and targets:
+            for rec, why in targets:
+                (restore_void if flags["undo"] else classify_as_void)(rec, by=user, reason=" / ".join(why), at=now)
+                if ctx.persist_control_evidence:
+                    ctx.persist_control_evidence(rec["id"])
+            if flags["resnapshot"] and not flags["undo"]:
+                catalog, gaps, host_lists = _merged_catalog(), _live_gaps(), _evidence_host_lists()
+                for cid in controls:
+                    detail = build_control_detail(cid, gaps=gaps, metrics=metrics, catalog=catalog)
+                    if detail and _snapshot_control(cid, detail, user, host_lists, kind="auto") is not None:
+                        resnapshot.append(cid)
+                after = sorted(set(after) | set(resnapshot))
+            if ctx.log_action:
+                ctx.log_action(user, "EVIDENCE_VOID", f"{len(targets)}건 {'void → evidence (되돌리기)' if flags['undo'] else '→ void'}"
+                                                      f" · 통제 {len(controls)}개 · 재스냅샷 {len(resnapshot)}개")
+        return {**flags, "count": len(targets), "controls": controls, "by_reason": by_reason,
+                "evidence_controls_before": before, "evidence_controls_after": after,
+                "controls_losing_evidence": sorted(set(before) - set(after)),
+                "resnapshot_controls": resnapshot,
+                "records": [{"id": r.get("id"), "control_id": r.get("control_id"), "title": r.get("title"),
+                             "collected_at": r.get("collected_at"), "reasons": why} for r, why in targets][:500]}
+
+    @app.get("/controls/evidence/voided", tags=["Compliance"])
+    def list_voided_evidence(request: Request) -> dict[str, Any]:
+        """무효 처리된 증적 목록 — 원본 기록과 무효 사유 이력(누가·언제·왜). admin·security."""
+        _require_ev(request)
+        from mori_soc.services.evidence import is_void_record
+        rows = sorted((r for r in (ctx.control_evidence or {}).values() if is_void_record(r)),
+                      key=lambda r: (str(r.get("control_id")), str(r.get("created_at"))))
+        return {"total": len(rows), "records": rows}
 
     _snap_busy = threading.Lock()
 
@@ -1588,11 +1708,12 @@ def register_compliance(ctx: RouteContext) -> None:
         ret = _log_retention_status()
         now = datetime.now(tz=timezone.utc)
         today, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
-        badge = "충족" if ret.get("ok") else ("미관측" if not ret.get("observed") else "미달")
+        badge = "충족" if ret.get("ok") else ("측정 불가" if not ret.get("observed") else "미달")
         lines = [f"■ 접속기록 월간 점검 ({month}) — 안전성 확보조치 기준 제8조",
                  f"· 목표 보존기간: {ret['target_days']}일" + (" (개인정보 처리: 2년 기준)" if ret.get("personal") else ""),
-                 f"· 관측 기록 범위: {ret['span_days'] if ret.get('span_days') is not None else '미관측'}일 → {badge}",
-                 "· 소스별 현황:"]
+                 (f"· 로그 저장소(Loki) 보관 범위: {ret['span_days']}일 → {badge}" if ret.get("observed")
+                  else f"· 로그 저장소(Loki) 보관 범위: 측정 불가 (Loki {ret.get('loki_state') or 'not_configured'})"),
+                 "· 참고 — MORI 가 관측한 이벤트 범위(로그 보관기간 아님):"]
         for r in ret.get("sources", []):
             lines.append(f"   - {r['source']}: 최古 {r['oldest'] or '-'} · {r['span_days']}일 · {r['count']}건")
         lines.append("· 이상징후 검토: (심야접근·대량조회·미승인IP 등 검토 결과 기입)")

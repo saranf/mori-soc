@@ -545,7 +545,7 @@ def register_privacy(ctx: RouteContext) -> None:
                 f" · 저장위치: {', '.join(stores[:8]) or '미기재'}"
                 f" · 제3자제공 {len(third)}건 · 국외이전 {len(overseas)}건"
                 f" · 수집→저장→이용→파기 흐름도 첨부(/privacy/data-flow.svg)")
-        from mori_soc.services.evidence import is_reference_record, stamp_evidence
+        from mori_soc.services.evidence import is_excluded_record, stamp_evidence
         promoted = 0
         for cid in PRIVACY_FLOW_CONTROL_IDS:
             ev_id = "pdf-ev-" + hashlib.sha1(f"privacy-flow|{cid}".encode("utf-8")).hexdigest()[:16]
@@ -557,7 +557,7 @@ def register_privacy(ctx: RouteContext) -> None:
             stamp_evidence(rec)   # content_hash·version·generated_at (#21)
             prev = ctx.control_evidence.get(ev_id)
             if (prev is not None and prev.get("content_hash") != rec["content_hash"]
-                    and not is_reference_record(prev) and _in_approved_set(cid)):
+                    and not is_excluded_record(prev) and _in_approved_set(cid)):
                 # 승인된 증적 집합의 레코드는 덮어쓰지 않는다 — 새 레코드로 추가(통제는 재검토 대상이 된다).
                 ev_id = f"{ev_id}-{rec['content_hash'][:8]}"
                 rec["id"] = ev_id   # source_event_id 는 content_hash 입력이라 그대로 둔다

@@ -236,6 +236,43 @@ _SOURCE_META: dict[str, dict[str, str]] = {
 }
 
 
+# 통제별로 근거가 되는 MORI 운영 기록 종류. 여기 없는 통제는 mori 근거가 없다("증적 없음") —
+# 전체 건수 요약(인시던트 N · 감사이벤트 N)은 어느 통제의 증적도 아니다.
+MORI_RECORD_KINDS: dict[str, tuple[str, ...]] = {
+    "1.3.1": ("vuln_actions", "action_plans"),   # 보호대책 구현 — 취약점 조치 기록·조치 계획
+    "1.4.2": ("control_status",),                # 관리체계 점검 — 통제 이행 상태 점검 기록
+    "2.5.1": ("account_approvals",),             # 사용자 계정 관리 — 계정 승인 대장
+    "2.5.6": ("account_approvals",),             # 접근권한 검토
+    "2.11.1": ("incidents",),                    # 사고 예방 및 대응체계
+    "2.11.5": ("incidents",),                    # 사고 대응 및 복구
+    "A.5.18": ("account_approvals",),
+    "A.8.2": ("account_approvals",),
+    "A.5.25": ("incidents",),
+    "A.5.26": ("incidents",),
+}
+SOURCE_CONNECTED = "connected"          # 근거로 쓸 수 있음(0건 포함)
+SOURCE_NOT_COLLECTED = "not_collected"  # 소스 미연결 — 수치 없음
+SOURCE_ERROR = "error"                  # 수집 오류·오래된 데이터 — 0건으로 취급하지 않음
+SOURCE_NO_RECORDS = "no_records"        # mori: 이 통제와 관련된 운영 기록 없음
+
+
+def source_metric(control_id: str, source: str, metrics: dict[str, Any]) -> dict[str, Any]:
+    """한 통제의 한 소스 근거(요약·건수·state). mori 는 통제별 매핑 기록만 센다."""
+    if source != "mori":
+        return metrics.get(source) or {}
+    kinds = metrics.get("mori_kinds") or {}
+    parts = [kinds[k] for k in MORI_RECORD_KINDS.get(control_id, ()) if (kinds.get(k) or {}).get("count")]
+    if not parts:
+        return {"count": 0, "state": SOURCE_NO_RECORDS, "breakdown": [], "more": 0,
+                "summary_ko": "관련 운영 기록 없음 — 증적 없음",
+                "summary_en": "No related operational records — no evidence"}
+    return {"count": sum(x["count"] for x in parts), "state": SOURCE_CONNECTED,
+            "summary_ko": " · ".join(f"{x['ko']} {x['count']}건" for x in parts),
+            "summary_en": " · ".join(f"{x['count']} {x['en']}" for x in parts),
+            "breakdown": [r for x in parts for r in x.get("breakdown") or []],
+            "more": sum(x.get("more", 0) for x in parts)}
+
+
 def build_control_detail(control_id: str, gaps: dict[str, Any] | None = None,
                          metrics: dict[str, Any] | None = None,
                          catalog: dict[str, Any] | None = None,
@@ -257,10 +294,10 @@ def build_control_detail(control_id: str, gaps: dict[str, Any] | None = None,
     evidence_live: list[dict[str, Any]] = []
     for s in control.get("evidence_sources") or []:
         meta = _SOURCE_META.get(s, {})
-        m = metrics.get(s) or {}
+        m = source_metric(control_id, s, metrics)
         evidence_live.append({
             "source": s, "label_ko": meta.get("ko", s), "label_en": meta.get("en", s),
-            "tab": meta.get("tab", ""),
+            "tab": meta.get("tab", ""), "state": m.get("state", ""),
             "summary_ko": m.get("summary_ko", ""), "summary_en": m.get("summary_en", ""),
             "count": m.get("count"),
             "breakdown": m.get("breakdown") or [], "more": m.get("more", 0),

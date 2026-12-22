@@ -72,11 +72,10 @@ class RouteTests(unittest.TestCase):
         dry = self.c.post("/controls/evidence/reclassify-unmapped", json={}).json()
         self.assertNotIn("1.1.1", dry["controls"])
         before = dry["count"]
-        # 사람이 1.1.1 에 자동 스냅샷을 찍었다면 → 재분류 대상
-        self.assertEqual(self.c.post("/controls/detail/1.1.1/evidence-records/auto").status_code, 200)
+        # 사람이 1.1.1 에 자동 스냅샷을 찍으려 해도 근거 소스가 없어 만들지 않는다(409)
+        self.assertEqual(self.c.post("/controls/detail/1.1.1/evidence-records/auto").status_code, 409)
         dry = self.c.post("/controls/evidence/reclassify-unmapped", json={}).json()
-        self.assertIn("1.1.1", dry["controls"])
-        self.assertEqual(dry["count"], before + 1)
+        self.assertEqual(dry["count"], before)
         done = self.c.post("/controls/evidence/reclassify-unmapped", json={"apply": True}).json()
         self.assertTrue(done["apply"])
         again = self.c.post("/controls/evidence/reclassify-unmapped", json={}).json()
@@ -93,7 +92,7 @@ class RouteTests(unittest.TestCase):
     def test_pdca_reports_controls_with_evidence(self) -> None:
         # B18 — 점검 결과가 없어도 증적이 연결된 통제 수를 따로 싣는다
         self.assertEqual(self.c.get("/compliance/pdca").json().get("controls_with_evidence"), 0)
-        self.assertEqual(self.c.post("/controls/detail/2.9.1/evidence-records/auto").status_code, 200)
+        self.assertEqual(self.c.post("/controls/detail/2.9.1/evidence-records", json={"title": "변경 승인 대장"}).status_code, 200)
         self.assertEqual(self.c.get("/compliance/pdca").json().get("controls_with_evidence"), 1)
 
     def test_reclassify_admin_only(self) -> None:

@@ -9,6 +9,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-22 — 증적 신뢰성 (수정 의뢰 1차 · P0)
+
+원칙: "0건"과 "수집 안 됨"을 구분한다. 근거 데이터가 없으면 증적을 만들지 않는다. **"증적 있음" 통제 수가 줄어드는 것이 정상이다.**
+
+### Fixed — 증적
+- 미연결 소스가 증적으로 기록되던 문제: Wazuh 가 미설정인데 "[Wazuh 탐지] 최근 7일 탐지 0건", Fleet 이 "수집 자산 0" 으로 스냅샷에 적혔다. 소스별 근거(`_source_metrics`)가 커버리지와 같은 연결 판정(`metrics.source_rows`)을 쓴다 — 미연결은 "수집 안 됨"(`state=not_collected`), 오류 · 오래된 데이터는 정상 0건으로 취급하지 않고(`state=error`), 연결된 소스의 0건만 증적이다. 통제 상세 · 증적 문서(CSV · PDF) · 번들(ZIP) · 스냅샷이 같은 값을 쓴다.
+- 통제와 무관한 공통 문구("인시던트 N · 위험평가 N · 감사이벤트 N")가 "MORI 운영 기록" 증적으로 찍히던 문제: 통제별로 근거가 되는 운영 기록 종류를 매핑했다(`control_catalog.MORI_RECORD_KINDS`). 매핑이 없거나 해당 기록이 0건이면 "관련 운영 기록 없음 — 증적 없음"이다.
+- 로그 보관기간이 Loki 와 무관하게 표시되던 문제: Loki 미연결인데 Zabbix 경보의 가장 오래된 날짜로 "관측 기록 범위 237일"이 나왔다. `span_days` · 충족 여부는 Loki 조회값으로만 계산하고, 미연결 · 오류면 "측정 불가"다. 이벤트 관측 범위는 `event_span_days`(참고)로만 내보낸다(`GET /compliance/log-review`).
+- 스냅샷은 연결된 소스만 근거로 적고 빠진 소스를 "근거에서 제외한 소스"에 따로 적는다. 근거로 쓸 소스가 하나도 없는 통제에는 만들지 않는다 — 통제별 "자동 스냅샷"은 409 와 이유를 돌려주고, 일괄 · 일정 스냅샷은 건너뛴다.
+
+### Added — 기존 기록 무효 처리
+- 증적 분류에 "무효"(`classification = void`)를 추가했다. 원본 기록과 `content_hash` 는 그대로 두고 사유를 `classification_history` 에 남기며, 증적 개수 · 신선도 · 월별 변경 · 번들 · 승인 집합에서 뺀다(참고 기록과 같은 단일 판정 `is_excluded_record`).
+- `POST /controls/evidence/void-invalid`(admin) · `scripts/void_invalid_evidence.py`: 기본은 dry-run 이고 대상 건수 · 사유 · 통제 목록과 **적용 전후 "증적 있음" 통제 목록**을 돌려준다. `--repo` 로 심사 범위 밖 저장소의 코드 리뷰도 무효 처리한다. `--undo` 로 되돌린다. 부팅 때 자동으로 돌지 않는다. `GET /controls/evidence/voided` 로 무효 기록과 사유를 본다. 절차는 `docs/GETTING_STARTED.md` §5-2.
+
+### Changed — 동작 변화(업그레이드 때 확인)
+- 근거 소스가 없는 통제의 "자동 스냅샷" 단추가 실패(409)로 답한다. 수기 증적은 그대로 추가할 수 있다.
+- `GET /compliance/log-review` 의 `span_days` · `ok` · `observed` 가 Loki 미연결이면 `null` · `false` · `false` 다(예전엔 경보 기준 일수).
+- `mori` 근거가 있던 통제 29개 중 운영 기록이 매핑된 것은 10개다(1.3.1 · 1.4.2 · 2.5.1 · 2.5.6 · 2.11.1 · 2.11.5 · A.5.18 · A.5.25 · A.5.26 · A.8.2). 나머지는 맞는 운영 기록 종류가 MORI 에 없어 "증적 없음"이다.
+
 ## [Unreleased] — 2026-12-20 — QA(2026-12-19) 반영 · 공개 준비
 
 계획 · 체크리스트: `docs/QA_FIX_PLAN_2026-12.ko.md`. **올리기 전에 `docs/UPGRADE.md` 의 "바뀐 기본값"을 꼭 읽는다** —

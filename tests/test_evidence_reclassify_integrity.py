@@ -56,10 +56,15 @@ class RouteTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
         self.repo = InMemoryStateRepository()
+        # 1.1.1 = 증적 소스 없음·draft 통제에 예전 코드가 남긴 자동 스냅샷 → 재분류 대상
+        # (지금은 근거 소스 없는 통제에 스냅샷을 만들지 않으므로 저장소에 직접 넣는다). 2.9.1 = 정상(수기) 증적.
+        from mori_soc.services.evidence import stamp_evidence
+        self.repo.save_control_evidence("old-auto", stamp_evidence({
+            "id": "old-auto", "control_id": "1.1.1", "title": "실증적 자동 스냅샷 (2026-12-01)", "body": "■ 통제",
+            "collected_by": "admin", "collected_at": "2026-12-01", "reference": "auto:auto 라이브 증적 스냅샷",
+            "source": "auto", "created_at": "2026-12-01T00:00:00+00:00", "created_by": "admin"}))
         self.c = self._client()
-        # 1.1.1 = 증적 소스 없음·draft → 자동 스냅샷은 재분류 대상. 2.9.1 = 정상 증적.
-        for cid in ("1.1.1", "2.9.1"):
-            self.assertEqual(self.c.post(f"/controls/detail/{cid}/evidence-records/auto").status_code, 200)
+        self.assertEqual(self.c.post("/controls/detail/2.9.1/evidence-records", json={"title": "변경 승인 대장"}).status_code, 200)
 
     def _client(self):
         from fastapi.testclient import TestClient

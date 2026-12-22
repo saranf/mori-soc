@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 
 class _Body(BaseModel):
@@ -22,6 +22,14 @@ class _Body(BaseModel):
     def as_payload(self) -> dict[str, Any]:
         """보낸 필드만 담은 dict — 핸들러의 ``payload.get(...)`` 가 예전과 같이 동작한다."""
         return self.model_dump(exclude_unset=True)
+
+
+class EvidenceVoidBody(_Body):
+    """근거 없는 증적 무효 처리 — 기본은 dry-run. 문자열 "true" 같은 값은 422(실수로 적용되지 않게)."""
+    apply: StrictBool = False
+    undo: StrictBool = False
+    resnapshot: StrictBool = False
+    repos: list[str] = []
 
 
 class LoginBody(_Body):
