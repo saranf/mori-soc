@@ -153,6 +153,21 @@ export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD
 |---|---|---|
 | `cleanup_duplicate_vulnerabilities.py` | Duplicate vulnerability rows created by Trivy rescans before 2026-12-03 (another row for the same host, image, path, package, version and CVE outlived the row) → `resolved_reason = duplicate_superseded` (`schema/037`) | Left out of "Resolved (in period)" and "New in 30d" in the vulnerability and monthly reports; the count appears as "Rescan duplicates excluded". Open vulnerability counts do not change |
 | `cleanup_unmapped_snapshots.py` | Automatic snapshots attached to controls with no evidence source or still in draft → reference records (`classification = reference`) | Left out of evidence counts, freshness, the monthly change report and bundles. Audit log `EVIDENCE_RECLASSIFY` |
+| `void_invalid_evidence.py` | Evidence created without supporting data → void (`classification = void`): (1) automatic snapshots that record figures for a source that was never connected (Wazuh, Fleet, Loki, …), (2) automatic snapshots that record the generic operational summary unrelated to the control, (3) code reviews of out-of-scope repositories named with `--repo` | Left out of evidence counts, freshness, the monthly change report, bundles and per-control evidence lists. The original record and hash are kept; `GET /controls/evidence/voided` lists them with the reason history. Audit log `EVIDENCE_VOID` |
+
+**Voiding evidence never runs at boot** — it changes the production database, so run it yourself after checking the dry run.
+
+```bash
+docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" -t control_evidence "$POSTGRES_DB" > control_evidence.before.sql   # backup
+./scripts/void_invalid_evidence.py --dry-run --repo shopping_mall_test     # counts, reasons, controls, before/after "has evidence" lists
+./scripts/void_invalid_evidence.py --apply --repo shopping_mall_test --resnapshot
+./scripts/void_invalid_evidence.py --undo                                   # roll back (history is kept)
+```
+
+- How to read it: the `'증적 있음' 통제: 29개 → 12개` line is the before/after comparison of controls that have evidence. Controls that lose evidence are those whose only basis was an unconnected source or the generic summary. A lower number is expected.
+- `--resnapshot` re-takes a snapshot, under the new rule, only for voided controls that have a connected source. New snapshots cite connected sources only and list the others under "근거에서 제외한 소스" (sources left out).
+- The decision uses the source connection state at run time. Snapshots of a source that was connected in the past and is disconnected now are not caught.
+- To keep out-of-scope repositories from becoming evidence again, narrow `MORI_OIDC_ALLOWED_REPOS` to the repositories under audit.
 
 - Sample output (`--dry-run`; the script prints Korean): `대상(dry-run): 35건 → resolved_reason=duplicate_superseded (삭제 없음), 호스트 2대` (35 target rows, nothing deleted, 2 hosts) / `Trivy 행: 열림 8 · 닫힘 37 (그중 이미 표시됨 0)` (Trivy rows: 8 open, 37 closed, 0 already marked) / per-host counts.
   "closed − targets" is what still counts as resolved afterwards. Targets being most of the closed rows is the expected picture (rescan duplicates); 0 targets means there is nothing to do.

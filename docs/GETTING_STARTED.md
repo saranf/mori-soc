@@ -153,6 +153,22 @@ export MORI_URL=http://127.0.0.1:18000 MORI_ADMIN_USER=admin MORI_ADMIN_PASSWORD
 | `cleanup_duplicate_vulnerabilities.py` | 2026-12-03 이전 Trivy 재스캔이 만든 중복 취약점 행(같은 호스트 · 이미지 · 경로 · 패키지 · 버전 · CVE 의 다른 행이 그 행보다 오래 살아 있음) → `resolved_reason = duplicate_superseded` (`schema/037`) | 취약점 리포트 · 월간 리포트의 "해결(기간 내)" · "30일 신규"에서 빠지고 "재스캔중복제외"에 건수가 나옵니다. 열린 취약점 수는 그대로입니다 |
 | `cleanup_unmapped_snapshots.py` | 증적 소스가 없거나 초안인 통제에 찍힌 자동 스냅샷 → 참고 기록(`classification = reference`) | 증적 개수 · 신선도 · 월별 변경 · 번들에서 빠집니다. 감사 로그 `EVIDENCE_RECLASSIFY` |
 
+| `void_invalid_evidence.py` | 근거 없이 만들어진 증적 → 무효(`classification = void`). ① 연결된 적 없는 소스(Wazuh · Fleet · Loki 등)의 수치가 적힌 자동 스냅샷 ② 통제와 무관한 공통 운영 기록 요약이 적힌 자동 스냅샷 ③ `--repo` 로 지정한 심사 범위 밖 저장소의 코드 리뷰 | 증적 개수 · 신선도 · 월별 변경 · 번들 · 통제별 증적 목록에서 빠집니다. 원본과 해시는 그대로이고 `GET /controls/evidence/voided` 에 사유 이력과 함께 남습니다. 감사 로그 `EVIDENCE_VOID` |
+
+**증적 무효 처리는 부팅 때 자동으로 돌지 않습니다** — 운영 DB 를 바꾸는 작업이라 확인 뒤 직접 실행합니다.
+
+```bash
+docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" -t control_evidence "$POSTGRES_DB" > control_evidence.before.sql   # 백업
+./scripts/void_invalid_evidence.py --dry-run --repo shopping_mall_test     # 대상 건수 · 사유 · 통제 목록 · 전후 "증적 있음" 목록
+./scripts/void_invalid_evidence.py --apply --repo shopping_mall_test --resnapshot
+./scripts/void_invalid_evidence.py --undo                                   # 되돌리기(이력은 남음)
+```
+
+- 읽는 법: `'증적 있음' 통제: 29개 → 12개` 가 수정 전후 비교입니다. "증적이 없어지는 통제"는 근거가 미연결 소스나 공통 문구뿐이던 통제입니다. 숫자가 줄어드는 것이 정상입니다.
+- `--resnapshot` 은 무효 처리한 통제 중 연결된 소스가 있는 통제만 새 규칙으로 다시 찍습니다. 새 스냅샷 본문은 연결된 소스만 근거로 적고, 빠진 소스는 "근거에서 제외한 소스"에 따로 적습니다.
+- 판정은 실행 시점의 소스 연결 상태 기준입니다. 과거에 연결됐다가 지금 끊긴 소스의 스냅샷은 잡지 않습니다.
+- 심사 범위 밖 저장소가 다시 증적으로 들어오지 않게 하려면 `MORI_OIDC_ALLOWED_REPOS` 를 심사 대상 저장소로 좁히세요.
+
 - 출력 예(`--dry-run`): `대상(dry-run): 35건 → resolved_reason=duplicate_superseded (삭제 없음), 호스트 2대` / `Trivy 행: 열림 8 · 닫힘 37 (그중 이미 표시됨 0)` / 호스트별 건수.
   "닫힘 − 대상" 이 표시 뒤에도 "해결"로 남는 수입니다. 대상이 닫힌 행의 대부분이면 예상한 모습이고(재스캔 중복), 대상 0건이면 할 일이 없습니다.
 - 판정 규칙 전문은 `./scripts/cleanup_duplicate_vulnerabilities.py --help`. 닫힌 뒤에 다시 나타난 취약점(조치 후 재발)과 혼자 닫힌 행(실제 해결)은 표시하지 않습니다.

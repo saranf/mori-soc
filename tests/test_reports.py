@@ -355,8 +355,8 @@ class LogCollectionReportTests(unittest.TestCase):
         # QA: 다섯 달 전 code_review 가 success 로만 나왔다 — 오래됨 · 경과 · 기준이 같이 나와야 한다
         self.store.source_syncs.append(SourceSync("code_review", "success", NOW - timedelta(days=150),
                                                   last_success_at=NOW - timedelta(days=150)))
-        self.store.source_syncs.append(SourceSync("ldap", "success", NOW - timedelta(minutes=5),
-                                                  last_success_at=NOW - timedelta(minutes=5)))
+        recent = datetime.now(tz=timezone.utc) - timedelta(minutes=5)   # 모듈 NOW 는 느린 CI 에서 1분 넘게 묵는다
+        self.store.source_syncs.append(SourceSync("ldap", "success", recent, last_success_at=recent))
         report = R.build_log_collection_report(QueryService(self.store))
         rows = {r["소스"]: r for r in csv.DictReader(io.StringIO(R.report_to_csv(report)))}
         self.assertEqual(rows["code_review"]["상태"], "정상 · 오래됨")

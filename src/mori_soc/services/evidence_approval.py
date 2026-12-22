@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 from mori_soc.services.evidence import content_hash as _record_hash
-from mori_soc.services.evidence import is_reference_record
+from mori_soc.services.evidence import is_excluded_record
 from mori_soc.services.hashing import short_id
 
 STATUSES = ("draft", "reviewed", "approved", "superseded", "revoked")
@@ -47,7 +47,7 @@ def evidence_set(records: Any, control_ids: Any) -> list[dict[str, Any]]:
     승인 해시·승인 스냅샷·삭제 잠금·주기 통제 판단 근거가 모두 이 한 집합을 본다.
     """
     ids = {control_ids} if isinstance(control_ids, str) else set(control_ids)
-    return [r for r in records if str(r.get("control_id")) in ids and not is_reference_record(r)]
+    return [r for r in records if str(r.get("control_id")) in ids and not is_excluded_record(r)]
 
 
 def evidence_set_hash(recs: list[dict[str, Any]]) -> str:
