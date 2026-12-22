@@ -5,5 +5,9 @@ domain: "2. 보호대책 요구사항"
 section: "2.5 인증 및 권한관리"
 title_ko: "특수 계정 및 권한 관리"
 title_en: "Privileged account and rights management"
-evidence_sources: []
-status: "draft"
+intent_ko: "관리자 등 특수 목적 계정과 권한은 최소한으로 부여하고 별도로 식별·통제한다."
+intent_en: "Grant privileged accounts and rights minimally, and identify and control them separately."
+evidence_hint_ko: "MORI 계정 탭의 특권 계정 · 미승인 sudo · 미등록 특권 대사 결과(서버·PC 로컬 계정)."
+evidence_hint_en: "Privileged accounts, unapproved sudo and unregistered privilege findings from the MORI accounts tab (local server/PC accounts)."
+evidence_sources: [mori]
+status: reviewed

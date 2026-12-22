@@ -171,6 +171,10 @@ def reconcile(
         "privileged": sum(1 for a in accounts if a["is_privileged"]),
         "directory": len(dir_by_user),
         "flagged": sum(1 for a in accounts if a["findings"]),
+        # 휴면 판정은 로그인 기록이 있는 계정만 할 수 있다 — 기록이 없으면 "휴면 아님"이 아니라 "판정 불가"다.
+        # (로그인할 수 없는 시스템 계정은 대상이 아니라 어느 쪽에도 세지 않는다)
+        "dormant_assessable": sum(1 for a in accounts if a["login_age_days"] is not None),
+        "dormant_undetermined": sum(1 for a in accounts if a["login_age_days"] is None and not a["system_account"]),
     }
     return {"accounts": accounts, "findings": findings, "counts": counts, "summary": summary}
 

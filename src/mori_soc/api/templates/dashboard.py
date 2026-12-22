@@ -152,6 +152,8 @@ __TAB_DASHBOARD____TAB_TRIAGE____TAB_INCIDENTS____TAB_ASSETS____TAB_COMPLIANCE__
         <div class="field"><label for="incident_modal_edit_handler" data-i18n="dash.f.handler">조치자</label><input id="incident_modal_edit_handler" />
           <p class="hint" data-i18n="dash.ph.no_change_hint">비워 두면 바꾸지 않아요.</p></div>
       </div>
+      <div class="field"><label><input id="incident_modal_is_test" type="checkbox" /> <span data-i18n="dash.inc.is_test">테스트 인시던트로 표시</span></label>
+        <p class="hint" data-i18n="dash.inc.is_test_hint">연습 · 점검용이면 표시하세요. 기록은 남고, 사고 대응 통제의 증적과 위 집계 숫자에서만 빠져요.</p></div>
     </div>
     <div class="m-section">
       <h3 data-i18n="dash.modal.notes_title">조사 노트</h3>

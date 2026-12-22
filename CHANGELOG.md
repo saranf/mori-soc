@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/); this is an alpha
 > continuity — they are the changelog milestone counter, not the package version. New entries use
 > the package version.
 
+## [Unreleased] — 2026-12-22 — 데이터 연결과 판정 (수정 의뢰 2차 · P1)
+
+### Fixed
+- 수집한 계정 데이터가 2.5.x 증적에 들어가지 않던 문제: 2.5.1(수집 계정 현황 · 승인 대장) · 2.5.5(특권 계정 · 미승인 sudo · 미등록 특권) · 2.5.6(대사 결과 · 승인 대장) 증적이 계정 화면과 같은 함수(`account_governance`)의 같은 시점 값을 쓴다. 2.5.5 는 증적 소스가 없는 초안이었다 — `mori` 소스를 붙이고 검토 완료로 올렸다(검토 완료 통제 58 → 59). 2.5.2(식별) · 2.5.3(인증)은 맞는 데이터를 수집하지 않아 증적을 만들지 않는다.
+- 휴면 계정 0건이 "휴면 없음"으로 읽히던 문제: 로그인 기록이 없는 계정은 휴면이 아니라 **판정 불가**다. `summary.dormant_undetermined`(로그인 가능한 계정 중 기록 없음) · `dormant_assessable`(기록 있음)을 싣고, 계정 탭의 휴면 KPI 아래 · 계정 리포트 · 월간 리포트(`local_dormant_undetermined`) · 2.5.6 증적에 적는다.
+- 테스트 인시던트가 증적에 섞이던 문제: 인시던트 상세에서 "테스트 인시던트로 표시"를 켜면(`PATCH /incidents/{id}` `is_test`, `schema/038`) 사고 대응 통제의 증적과 집계에서 빠진다. 기록과 목록에는 남고 "테스트 · 증적 제외" 표시가 붙는다. 제목으로 자동 판정하지 않는다. `GET /incidents` 가 `total`(테스트 제외) · `test_total` 을 싣는다.
+- 교차 점검 "소스 커버리지"의 합이 맞지 않던 문제(전체 2 · 수집 2 · 미수집 1): 자산과 연결되지 않은 계정 수집 호스트를 미수집에만 세고 전체에는 세지 않았다. 전체 = 수집 + 미수집. 연결은 계정 탭의 "자산 연결"(관리자 수동, 이름이 비슷하다고 자동 연결하지 않음)에서 한다.
+
 ## [Unreleased] — 2026-12-22 — 증적 신뢰성 (수정 의뢰 1차 · P0)
 
 원칙: "0건"과 "수집 안 됨"을 구분한다. 근거 데이터가 없으면 증적을 만들지 않는다. **"증적 있음" 통제 수가 줄어드는 것이 정상이다.**

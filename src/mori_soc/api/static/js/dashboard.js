@@ -1186,13 +1186,14 @@
       const sum = document.getElementById('incident_summary');
       const U = MoriUI;
       if (!sum) return;
-      const cnt = (b) => _incidents.filter((i) => _incBucketOf(i) === b).length;
+      const real = _incidents.filter((i) => !i.is_test);   // 테스트로 표시한 인시던트는 집계에서 뺀다(목록에는 남는다)
+      const cnt = (b) => real.filter((i) => _incBucketOf(i) === b).length;
       const item = (key, label, value, tone, icon) => U.kpi({
         label, value, tone, icon, attrs: `data-ifilter="${key}" aria-pressed="${_incFilter === key ? 'true' : 'false'}"`,
       });
       const focusedI = sum.contains(document.activeElement) ? document.activeElement.getAttribute('data-ifilter') : null;
       sum.innerHTML =
-        item('', tt('dash.inc.sum_all', '전체'), _incidents.length, '', 'nav_list')
+        item('', tt('dash.inc.sum_all', '전체'), real.length, '', 'nav_list')
         + item('open', tt('dash.inc.sum_open', '열림'), cnt('open'), 'warning', U.statusMeta('incident', 'open').icon)
         + item('investigating', tt('dash.inc.sum_investigating', '조사 중'), cnt('investigating'), 'info', U.statusMeta('incident', 'investigating').icon)
         + item('done', tt('dash.inc.sum_done', '해결 · 종결'), cnt('done'), 'success', U.statusMeta('incident', 'resolved').icon);
@@ -1211,7 +1212,7 @@
       return [
         // UUID 는 목록에서 숨김(상세 패널에 있음) — 제목만
         { key: 'title', label: tt('dash.f.title', '제목'), sortable: true, primary: true,
-          render: (i) => `<strong>${escapeHtml(i.title || '-')}</strong>` },
+          render: (i) => `<strong>${escapeHtml(i.title || '-')}</strong>` + (i.is_test ? ' ' + U.chip(tt('dash.inc.test_chip', '테스트 · 증적 제외')) : '') },
         { key: 'status', label: tt('dash.dyn.lbl.status', '상태'), sortable: true, value: (i) => ['open', 'investigating', 'resolved', 'closed'].indexOf(i.status),
           render: (i) => U.statusBadge('incident', i.status, { small: true }) },
         { key: 'hostname', label: tt('dash.dyn.lbl.host', '호스트'), sortable: true, value: (i) => i.hostname || (i.related_hosts || []).join(', '),
@@ -1278,8 +1279,10 @@
     let _incBaseStatus = '';
     const _INC_INPUTS = ['incident_modal_note_text', 'incident_modal_edit_analyst', 'incident_modal_edit_handler'];
     const _INC_RECORDER = ['incident_modal_analyst', 'incident_modal_status_analyst'];
+    let _incBaseTest = false;
     const _incDirty = () => _isOpen(incidentModalEl) && (_INC_INPUTS.some((id) => ((document.getElementById(id) || {}).value || '').trim())
-      || (document.getElementById('incident_modal_status') || {}).value !== _incBaseStatus);
+      || (document.getElementById('incident_modal_status') || {}).value !== _incBaseStatus
+      || !!(document.getElementById('incident_modal_is_test') || {}).checked !== _incBaseTest);
     let _incOpenSeq = 0;
     // grid: 표의 행에서 열었을 때(↑/↓ = 표의 이전/다음 인시던트). 저장 뒤 다시 그리기는 grid 없이(↑/↓ 유지)
     async function openIncidentModal(incidentId, grid) {
@@ -1302,7 +1305,8 @@
       if (seq !== _incOpenSeq) return;                     // ↑/↓ 로 빨리 넘기면 늦게 온 응답은 버린다
       if (inc) {
         title = inc.title;
-        if (U) document.getElementById('incident_modal_badge').innerHTML = U.statusBadge('incident', inc.status);
+        if (U) document.getElementById('incident_modal_badge').innerHTML = U.statusBadge('incident', inc.status)
+          + (inc.is_test ? ' ' + U.chip(tt('dash.inc.test_chip', '테스트 · 증적 제외')) : '');
         const row = (k, v, cls) => v ? `<dt>${escapeHtml(k)}</dt><dd${cls ? ` class="${cls}"` : ''}>${escapeHtml(v)}</dd>` : '';
         document.getElementById('incident_modal_info').innerHTML = `<dl class="ui-desc">`
           // 폴리시 ④ — UUID 전체 대신 앞 8자리 + …(전체 값은 title). 목록에는 원래 없음
@@ -1324,6 +1328,9 @@
         document.getElementById('incident_modal_notes').innerHTML = '';
       }
       _incBaseStatus = (document.getElementById('incident_modal_status') || {}).value || '';
+      _incBaseTest = !!(inc && inc.is_test);
+      const testEl = document.getElementById('incident_modal_is_test');
+      if (testEl) testEl.checked = _incBaseTest;
       _dlgOpen('incident_modal', Object.assign({ title, guard: _incDirty }, grid ? { grid } : {}));
     }
 
@@ -1334,6 +1341,8 @@
       const newHandler = document.getElementById('incident_modal_edit_handler').value.trim();
       const sl = document.getElementById('incident_modal_status_line');
       const body = { status };   // 기록자는 보내지 않는다 — 서버가 로그인한 계정으로 남긴다
+      const testEl = document.getElementById('incident_modal_is_test');
+      if (testEl) body.is_test = !!testEl.checked;
       if (newAnalyst) body.analyst = newAnalyst;
       if (newHandler) body.handler = newHandler;
       _note(sl, 'info', tt('dash.dyn.saving', '저장 중...'));
@@ -5380,7 +5389,9 @@
       ];
       _ACC_FIND_KEYS.forEach((k) => {
         const v = c[k] || 0;
-        items.push(U.kpi({ label: _accFindLabel(k), value: v, tone: v ? tone[k] : '', icon: U.statusMeta('account', k).icon,
+        // 휴면은 로그인 기록이 있는 계정만 판정한다 — 기록 없는 계정 수를 같이 적는다(0건을 "휴면 없음"으로 읽지 않게)
+        const sub = (k === 'dormant' && s.dormant_undetermined) ? `${tt('dash.acc.dormant_undet', '판정 불가')} ${s.dormant_undetermined}` : undefined;
+        items.push(U.kpi({ label: _accFindLabel(k), value: v, tone: v ? tone[k] : '', icon: U.statusMeta('account', k).icon, sub,
           attrs: `data-acc-filter="${k}"${pressed(k)}` }));
       });
       return items;

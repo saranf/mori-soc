@@ -260,6 +260,7 @@ class AccountReportTests(unittest.TestCase):
         ident = self.client.get("/compliance/reports/monthly_operations").json()["identity"]
         self.assertEqual(ident, {"local_accounts": 5, "local_privileged": 3, "local_leaver": 1, "local_orphan_priv": 1,
                                  "local_builtin_admin": 1, "local_unapproved_sudo": 1, "local_dormant": 1,
+                                 "local_dormant_undetermined": 3,
                                  "directory_accounts": 5, "directory_privileged_accounts": 4})
         self.assertEqual([str(v) for v in metric_invariants.check_all(lambda p: self.client.get(p).json(), ("I15",))], [])
 

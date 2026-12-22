@@ -111,6 +111,7 @@ def register_incidents(ctx: RouteContext) -> None:
                 "updated_at": f"Updated ({tz})" if en else f"수정 ({tz})",
                 "status_updated_at": f"Status changed ({tz})" if en else f"상태 변경 ({tz})",
                 "alerts": "Alerts" if en else "경보 수", "notes": "Notes" if en else "노트 수",
+                "is_test": "Test (excluded from evidence)" if en else "테스트(증적 제외)",
             }
             rows_csv = [{
                 "incident_id": inc.get("incident_id", ""), "title": inc.get("title", ""),
@@ -120,9 +121,12 @@ def register_incidents(ctx: RouteContext) -> None:
                 "created_at": fmt_local(inc.get("created_at", "")), "updated_at": fmt_local(inc.get("updated_at", "")),
                 "status_updated_at": fmt_local(inc.get("status_updated_at", "")),
                 "alerts": len(inc.get("alert_ids", [])), "notes": len(inc.get("notes", [])),
+                "is_test": ("Yes" if en else "예") if inc.get("is_test") else "",
             } for inc in enriched]
             return csv_streaming_response(rows_csv, header_map, "mori-incidents")
-        return {"incidents": enriched}
+        # total = 테스트로 표시한 것을 뺀 수(집계용). 목록에는 테스트도 그대로 싣는다
+        tests = sum(1 for i in enriched if i.get("is_test"))
+        return {"incidents": enriched, "total": len(enriched) - tests, "test_total": tests}
 
     @app.post("/incidents", tags=["Incidents"])
     def incidents_create(payload: dict[str, Any], request: Request) -> dict[str, Any]:
@@ -143,6 +147,7 @@ def register_incidents(ctx: RouteContext) -> None:
             "analyst": analyst,
             "handler": handler or analyst,
             "alert_ids": list(payload.get("alert_ids") or []),
+            "is_test": False,
             "notes": [],
             "history": [{"event": "created", "to_status": "open", "analyst": ctx.actor(request, analyst),
                          "changed_at": now_str}],
@@ -205,6 +210,16 @@ def register_incidents(ctx: RouteContext) -> None:
                 incident["handler"] = new_handler
         if "title" in payload:
             incident["title"] = str(payload["title"]).strip()
+        if "is_test" in payload:
+            # 테스트 표시는 사람이 한다(제목으로 자동 판정하지 않는다) — 증적·집계에서만 빠지고 기록은 남는다
+            if not isinstance(payload["is_test"], bool):
+                raise HTTPException(status_code=400, detail="is_test must be a JSON boolean")
+            if payload["is_test"] != bool(incident.get("is_test")):
+                incident.setdefault("history", []).append({
+                    "event": "test_changed", "from_test": str(bool(incident.get("is_test"))).lower(),
+                    "to_test": str(payload["is_test"]).lower(), "analyst": actor, "changed_at": now_str,
+                })
+                incident["is_test"] = payload["is_test"]
         if "alert_ids" in payload:
             incident["alert_ids"] = list(payload["alert_ids"] or [])
         incident["updated_at"] = now_str

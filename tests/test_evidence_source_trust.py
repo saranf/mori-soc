@@ -180,3 +180,68 @@ class EvidenceSourceTrustTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(FASTAPI_AVAILABLE, "requires fastapi")
+class EvidenceDataLinkTests(unittest.TestCase):
+    """2차(P1) — 계정 데이터 → 2.5.x 증적, 휴면 판정 불가, 테스트 인시던트 제외, 자산 집계 합."""
+
+    def setUp(self) -> None:
+        from mori_soc.api.routes.auth import _LOGIN_FAILURES
+        _LOGIN_FAILURES.clear()
+        env = patch.dict(os.environ, {
+            "MORI_DEMO_SEED": "0", "MORI_DEMO_MODE": "", "MORI_AUTH_ENABLED": "1", "MORI_ADMIN_USER": "admin",
+            "MORI_ADMIN_PASSWORD": "1234", "MORI_LDAP_ENABLED": "", "MORI_LOGIN_MAX_FAILURES": "100",
+            "MORI_INGEST_TOKEN": "", "MORI_DATABASE_URL": "", "MORI_LOKI_URL": ""}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        from mori_soc.api.server import create_app
+        from mori_soc.repositories.state_memory import InMemoryStateRepository
+        from mori_soc.services.query_service import InMemoryQueryStore, QueryService
+        repo = InMemoryStateRepository()
+        login = (NOW - timedelta(days=3)).isoformat()
+        repo.save_host_accounts("ubuntu", [
+            {"username": "root", "uid": 0, "is_privileged": True, "is_sudo": False, "host_type": "server"},
+            {"username": "deploy", "uid": 1001, "is_privileged": True, "is_sudo": True, "host_type": "server", "last_login": login},
+            {"username": "alice", "uid": 1002, "host_type": "server"},
+        ])
+        self.c = TestClient(create_app(QueryService(InMemoryQueryStore()), state_repo=repo))
+        self.assertEqual(self.c.post("/auth/login", json={"username": "admin", "password": "1234"}).status_code, 200)
+
+    def test_account_data_reaches_2_5_x_evidence_with_the_screen_numbers(self) -> None:
+        ov = self.c.get("/accounts/overview").json()
+        s, cnt = ov["summary"], ov["counts"]
+        for cid, needle in (("2.5.1", f"수집 계정 {s['accounts']}개"), ("2.5.5", f"특권 계정 {s['privileged']}개"),
+                            ("2.5.6", f"이상 {s['flagged']}개")):
+            r = self.c.post(AUTO.format(cid))
+            self.assertEqual(r.status_code, 200, (cid, r.text))
+            self.assertIn(needle, r.json()["body"], cid)
+        self.assertIn(f"미승인 sudo {cnt['unapproved_sudo']}건", self.c.get("/controls/detail/2.5.5").json()["evidence_live"][0]["summary_ko"])
+        # 2.5.2(식별) · 2.5.3(인증)은 맞는 데이터가 없어 증적을 만들지 않는다
+        for cid in ("2.5.2", "2.5.3"):
+            self.assertEqual(self.c.post(AUTO.format(cid)).status_code, 409, cid)
+
+    def test_accounts_without_login_record_are_undetermined_not_clean(self) -> None:
+        ov = self.c.get("/accounts/overview").json()
+        self.assertEqual(ov["counts"]["dormant"], 0)
+        # root · alice 는 로그인 기록이 없다 → 휴면 0 이 아니라 판정 불가 2, 판정 가능 1(deploy)
+        self.assertEqual((ov["summary"]["dormant_assessable"], ov["summary"]["dormant_undetermined"]), (1, 2))
+        self.assertIn("휴면 판정 불가 2", self.c.post(AUTO.format("2.5.6")).json()["body"])
+
+    def test_test_incident_is_excluded_only_when_marked(self) -> None:
+        iid = self.c.post("/incidents", json={"title": "테스트"}).json()["incident_id"]
+        # 제목이 "테스트"여도 자동으로 빼지 않는다
+        self.assertEqual(self.c.get("/controls/detail/2.11.5").json()["evidence_live"][0]["state"], "connected")
+        self.assertEqual(self.c.patch(f"/incidents/{iid}", json={"is_test": "yes"}).status_code, 400)
+        inc = self.c.patch(f"/incidents/{iid}", json={"is_test": True}).json()
+        self.assertTrue(inc["is_test"])
+        self.assertEqual(inc["history"][-1]["event"], "test_changed")
+        lst = self.c.get("/incidents").json()
+        self.assertEqual((len(lst["incidents"]), lst["total"], lst["test_total"]), (1, 0, 1))   # 목록엔 남고 집계에서 빠진다
+        self.assertEqual(self.c.get("/controls/detail/2.11.5").json()["evidence_live"][0]["state"], "no_records")
+        self.assertEqual(self.c.post(AUTO.format("2.11.5")).status_code, 409)
+
+    def test_coverage_total_is_collected_plus_uncollected(self) -> None:
+        chk = next(c for c in self.c.get("/compliance/crosscheck").json()["checks"] if c["id"] == "source_coverage")
+        self.assertEqual(chk["uncovered_hosts"], 1)            # 자산과 연결 안 된 계정 수집 호스트 ubuntu
+        self.assertEqual(chk["total_hosts"], chk["covered_hosts"] + chk["uncovered_hosts"])

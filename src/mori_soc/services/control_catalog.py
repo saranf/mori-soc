@@ -241,8 +241,10 @@ _SOURCE_META: dict[str, dict[str, str]] = {
 MORI_RECORD_KINDS: dict[str, tuple[str, ...]] = {
     "1.3.1": ("vuln_actions", "action_plans"),   # 보호대책 구현 — 취약점 조치 기록·조치 계획
     "1.4.2": ("control_status",),                # 관리체계 점검 — 통제 이행 상태 점검 기록
-    "2.5.1": ("account_approvals",),             # 사용자 계정 관리 — 계정 승인 대장
-    "2.5.6": ("account_approvals",),             # 접근권한 검토
+    "2.5.1": ("accounts", "account_approvals"),  # 사용자 계정 관리 — 수집 계정 현황 · 계정 승인 대장
+    "2.5.5": ("privileged_accounts",),           # 특수 계정 및 권한 관리 — 특권 계정 · 미승인 sudo
+    "2.5.6": ("account_findings", "account_approvals"),   # 접근권한 검토 — 대사 결과 · 승인(검토) 대장
+    # 2.5.2(식별) · 2.5.3(인증)은 맞는 데이터(계정 유일성 · 인증 정책)를 MORI 가 수집하지 않아 매핑하지 않는다
     "2.11.1": ("incidents",),                    # 사고 예방 및 대응체계
     "2.11.5": ("incidents",),                    # 사고 대응 및 복구
     "A.5.18": ("account_approvals",),
@@ -267,8 +269,8 @@ def source_metric(control_id: str, source: str, metrics: dict[str, Any]) -> dict
                 "summary_ko": "관련 운영 기록 없음 — 증적 없음",
                 "summary_en": "No related operational records — no evidence"}
     return {"count": sum(x["count"] for x in parts), "state": SOURCE_CONNECTED,
-            "summary_ko": " · ".join(f"{x['ko']} {x['count']}건" for x in parts),
-            "summary_en": " · ".join(f"{x['count']} {x['en']}" for x in parts),
+            "summary_ko": " · ".join(x.get("summary_ko") or f"{x['ko']} {x['count']}건" for x in parts),
+            "summary_en": " · ".join(x.get("summary_en") or f"{x['count']} {x['en']}" for x in parts),
             "breakdown": [r for x in parts for r in x.get("breakdown") or []],
             "more": sum(x.get("more", 0) for x in parts)}
 
