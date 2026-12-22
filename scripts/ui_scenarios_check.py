@@ -979,7 +979,7 @@ def scenario_step4_english(browser) -> None:
 # ── 계정 거버넌스 공통 (16–18) ─────────────────────────
 _ACC_TABS = ["list", "trail", "approvals", "ip"]
 _ACC_BOXES = {"list": "#acc_table", "trail": "#acc_trail", "approvals": "#acc_approvals", "ip": "#acc_ip_list"}
-_ACC_FINDINGS = ["leaver", "orphan_priv", "unapproved_sudo", "dormant"]
+_ACC_FINDINGS = ["leaver", "orphan_priv", "builtin_admin", "unapproved_sudo", "dormant"]
 _ACC_RAW = re.compile(r"\b(undefined|null|NaN)\b")
 _XSS = '"><img src=x onerror=window.__xss=1>'
 _EVIL_USER = "o'brien" + _XSS
@@ -1273,7 +1273,7 @@ def scenario_accounts_fake(browser) -> None:
         kv = page.evaluate("() => Object.fromEntries([...document.querySelectorAll('#acc_kpis [data-acc-filter]')]"
                            ".map((b) => [b.getAttribute('data-acc-filter'), b.querySelector('.v').textContent.trim()]))")
         want_kv = {"": str(total), "privileged": str(mock.overview["summary"]["privileged"]),
-                   **{k: str(v) for k, v in mock.overview["counts"].items()}}
+                   **{k: str(mock.overview["counts"].get(k, 0)) for k in _ACC_FINDINGS}}
         expect(kv == want_kv, f"#acc_kpis values = {kv} (expected {want_kv})")
         pend = (page.text_content('#acc_kpis [data-acc-goto="approvals"] .v') or "").strip()
         expect(pend == "2", f'#acc_kpis [data-acc-goto="approvals"] value = {pend!r} (expected \'2\' pending)')
@@ -3247,7 +3247,7 @@ def scenario_compliance_roles(browser) -> None:
             else:
                 expect(keys == ["todo", "catalog", "evidence", "privacy", "scan", "reports"], f"[{role}] tabs = {keys}")
                 page.wait_for_selector("#soa_card:not(.hidden) #soa_summary .ui-kpi")
-                expect(page.locator("#soa_summary .ui-kpi").count() == 5, f"[{role}] SoA KPI != 5")
+                expect(page.locator("#soa_summary .ui-kpi").count() == 7, f"[{role}] SoA KPI != 7")
                 page.click("#cmp_tab_catalog")
                 expect(_vis(page, "#control_tree_card"), f"[{role}] #control_tree_card hidden")
                 page.wait_for_function("document.querySelectorAll('#control_tree_box .cmp-ctl, #control_tree_box [onclick^=\"toggleControlDetail\"]').length > 0")

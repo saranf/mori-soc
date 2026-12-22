@@ -445,13 +445,13 @@ class PostgresStateRepository(StateRepository):
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT incident_id, title, status, status_updated_at, hostname, analyst, handler, "
-                "alert_ids, notes, history, created_at, updated_at FROM ui_incidents"
+                "alert_ids, notes, history, created_at, updated_at, is_test FROM ui_incidents"
             )
             return {
                 r[0]: {"incident_id": r[0], "title": r[1], "status": r[2], "status_updated_at": r[3],
                        "hostname": r[4], "analyst": r[5], "handler": r[6], "alert_ids": list(r[7] or []),
                        "notes": list(r[8] or []), "history": list(r[9] or []),
-                       "created_at": r[10], "updated_at": r[11]}
+                       "created_at": r[10], "updated_at": r[11], "is_test": bool(r[12])}
                 for r in cur.fetchall()
             }
 
@@ -460,19 +460,19 @@ class PostgresStateRepository(StateRepository):
             cur.execute(
                 """
                 INSERT INTO ui_incidents (incident_id, title, status, status_updated_at, hostname, analyst,
-                                          handler, alert_ids, notes, history, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                          handler, alert_ids, notes, history, created_at, updated_at, is_test)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (incident_id) DO UPDATE SET
                     title = EXCLUDED.title, status = EXCLUDED.status, status_updated_at = EXCLUDED.status_updated_at,
                     hostname = EXCLUDED.hostname, analyst = EXCLUDED.analyst, handler = EXCLUDED.handler,
                     alert_ids = EXCLUDED.alert_ids, notes = EXCLUDED.notes, history = EXCLUDED.history,
-                    created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at
+                    created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at, is_test = EXCLUDED.is_test
                 """,
                 (incident_id, record.get("title", ""), record.get("status", "open"),
                  record.get("status_updated_at"), record.get("hostname", ""), record.get("analyst", ""),
                  record.get("handler", ""), _jsonb(record.get("alert_ids", [])),
                  _jsonb(record.get("notes", [])), _jsonb(record.get("history", [])),
-                 record.get("created_at"), record.get("updated_at")),
+                 record.get("created_at"), record.get("updated_at"), bool(record.get("is_test"))),
             )
 
     # ── risk_register (R-2) ────────────────────────────────────────────────────

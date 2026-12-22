@@ -249,6 +249,7 @@ def build_account_privilege_report(service: QueryService, metrics: MetricSnapsho
             "local_hosts": gov["summary"]["hosts"],
             "local_flagged": gov["summary"]["flagged"],
             "local_findings": dict(gov["counts"]),   # leaver · orphan_priv · unapproved_sudo · dormant
+            "local_dormant_undetermined": gov["summary"]["dormant_undetermined"],
         },
         "accounts": sorted(accounts_data, key=lambda x: (-x["privilege_count"], x["username"])),
         "local_accounts": local_rows,
@@ -520,6 +521,7 @@ def build_monthly_operations_report(service: QueryService, metrics: MetricSnapsh
             "local_accounts": gov["summary"]["accounts"],
             "local_privileged": gov["summary"]["privileged"],
             **{f"local_{k}": n for k, n in gov["counts"].items()},
+            "local_dormant_undetermined": gov["summary"]["dormant_undetermined"],
             "directory_accounts": len(store.directory_accounts),
             "directory_privileged_accounts": sum(1 for d in m.directory if d["is_privileged"]),
         },
@@ -805,6 +807,7 @@ _MONTHLY_METRICS = {
     "local_leaver": ("퇴사자 잔존", "Leaver accounts"), "local_orphan_priv": ("미등록 특권", "Unregistered privilege"),
     "local_builtin_admin": ("기본 관리자 계정(등록 필요)", "Built-in admin (register)"),
     "local_unapproved_sudo": ("미승인 sudo", "Unapproved sudo"), "local_dormant": ("휴면 계정", "Dormant accounts"),
+    "local_dormant_undetermined": ("휴면 판정 불가(로그인 기록 없음)", "Dormancy undetermined (no login record)"),
     "directory_accounts": ("디렉터리 계정 수", "Directory accounts"),
     "directory_privileged_accounts": ("디렉터리 특권 계정", "Directory privileged"),
 }

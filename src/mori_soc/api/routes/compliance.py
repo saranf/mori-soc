@@ -47,6 +47,7 @@ from mori_soc.services.evidence_approval import (
 )
 from mori_soc.services.metrics import (
     MetricSnapshot,
+    account_governance,
     counts_as_evidence,
     source_rows,
     to_z,
@@ -918,7 +919,7 @@ def register_compliance(ctx: RouteContext) -> None:
                          "summary_ko": f"Loki 연결됨 · 접속기록 0건 — 보관기간 측정 불가 (목표 {tgt}일)",
                          "summary_en": f"Loki connected · 0 access records — retention cannot be measured (target {tgt}d)"}
         # ── MORI 운영 기록: 종류별로만 센다. 어느 통제가 어느 종류를 근거로 쓰는지는 MORI_RECORD_KINDS ──
-        inc_vals = list((ctx.incidents or {}).values())
+        inc_vals = [i for i in (ctx.incidents or {}).values() if not i.get("is_test")]   # 테스트 표시는 증적에서 제외
         inc_sorted = sorted(inc_vals, key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
         inc_bd = [{"label": (i.get("title") or i.get("incident_id") or "-"), "value": str(i.get("status") or "")}
                   for i in inc_sorted[:limit]]
@@ -931,6 +932,26 @@ def register_compliance(ctx: RouteContext) -> None:
             "control_status": {"count": status_n, "ko": "통제 이행 상태 점검", "en": "control status reviews"},
             "account_approvals": {"count": len(ctx.account_approvals or {}), "ko": "계정 승인 대장", "en": "account approvals"},
         }
+        # 계정 수집 데이터(2.5.1 · 2.5.5 · 2.5.6) — 계정 화면과 같은 함수(account_governance)의 같은 시점 값
+        gov = account_governance(store, ctx.host_accounts or {}, ctx.account_approvals or {}, ctx.settings, now)
+        gs, gc = gov["summary"], gov["counts"]
+        if gs["accounts"]:
+            n = gs["accounts"]
+            m["mori_kinds"].update({
+                "accounts": {"count": n,
+                             "summary_ko": f"수집 계정 {n}개(호스트 {gs['hosts']}대) · 특권 {gs['privileged']}개",
+                             "summary_en": f"{n} collected accounts ({gs['hosts']} hosts) · {gs['privileged']} privileged"},
+                "privileged_accounts": {"count": n,
+                                        "summary_ko": f"특권 계정 {gs['privileged']}개 · 미승인 sudo {gc['unapproved_sudo']}건"
+                                                      f" · 미등록 특권 {gc['orphan_priv']}건 · 기본 관리자 계정(등록 필요) {gc['builtin_admin']}건",
+                                        "summary_en": f"{gs['privileged']} privileged accounts · {gc['unapproved_sudo']} unapproved sudo"
+                                                      f" · {gc['orphan_priv']} unregistered privilege · {gc['builtin_admin']} built-in admin (register)"},
+                "account_findings": {"count": n,
+                                     "summary_ko": f"계정 대사 {n}개 중 이상 {gs['flagged']}개(퇴사자 잔존 {gc['leaver']} · 미승인 sudo {gc['unapproved_sudo']}"
+                                                   f" · 휴면 {gc['dormant']} · 휴면 판정 불가 {gs['dormant_undetermined']})",
+                                     "summary_en": f"{gs['flagged']} of {n} reconciled accounts flagged ({gc['leaver']} leaver · {gc['unapproved_sudo']} unapproved sudo"
+                                                   f" · {gc['dormant']} dormant · {gs['dormant_undetermined']} dormancy undetermined)"},
+            })
         return m
 
     def _require_known_control(control_id: str) -> None:

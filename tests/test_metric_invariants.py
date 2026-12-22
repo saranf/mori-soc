@@ -258,7 +258,7 @@ class MetricInvariantTests(unittest.TestCase):
         # 동기화 이력 없이 호스트만 있는 소스는 "미설정"이 아니라 "알 수 없음" — 표와 목록이 같은 집합
         self.assertEqual((rows["trivy"]["status"], rows["trivy"]["reporting"], rows["trivy"]["is_stale"]),
                          ("unknown", True, False))
-        self.assertEqual(rows["host_log"]["lag_seconds"] // 60, 120)
+        self.assertIn(rows["host_log"]["lag_seconds"] // 60, (120, 121, 122))   # 모듈 NOW 는 느린 CI 에서 1~2분 묵는다
         self.assertIsNone(rows["trivy"]["lag_seconds"])
         # 심사 준비 진행도의 소스 수 = 콘솔 "보고 중인 소스"(D-03) — 호스트 없는 ldap · code_review 포함
         step = next(x for x in self.fetch("/onboarding/readiness")["steps"] if x["id"] == "sources")

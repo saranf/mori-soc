@@ -275,7 +275,8 @@ def build_crosscheck_payload(service: QueryService, account_hosts: Any = None,
                 "id": "source_coverage",
                 "title": "소스 커버리지 vs 전체 자산",
                 "description": "모든 수집 소스에서 한 번도 관측되지 않은 자산을 찾습니다.",
-                "total_hosts": len(all_host_ids),
+                # 전체 = 수집 + 미수집. 자산과 연결되지 않은 계정 수집 호스트도 미수집에 세므로 전체에도 넣는다
+                "total_hosts": len(any_source) + rec.unmapped_assets,
                 "covered_hosts": len(any_source),
                 "uncovered_hosts": rec.unmapped_assets,
                 # 계정 수집 호스트 중 자산과 연결 안 된 것(호스트명이 Zabbix/Fleet 자산명과 다름) — B16
